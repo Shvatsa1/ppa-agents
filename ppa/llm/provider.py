@@ -153,16 +153,21 @@ class LLMClient:
             t0 = time.monotonic()
             record = {"agent": req.agent, "purpose": req.purpose, "call_id": req.call_id,
                       "attempt": attempt, "provider": self.provider.name, "role": req.role}
+            self._verbatim(req, attempt, "prompt", prompt)
             try:
                 raw = self.provider.attempt(req, prompt, schema_json)
             except PolicyDenied as exc:
+                self._verbatim(req, attempt, "error", str(exc))
                 self._log(req, record | {"ok": False, "policy_denied": True, "error": str(exc)[:500],
                                          "duration_ms": int((time.monotonic() - t0) * 1000)})
                 raise
             except LLMError as exc:
+                self._verbatim(req, attempt, "error", str(exc))
                 self._log(req, record | {"ok": False, "error": str(exc)[:500],
                                          "duration_ms": int((time.monotonic() - t0) * 1000)})
                 raise
+            self._verbatim(req, attempt, "response", raw.text if raw.payload is None
+                           else json.dumps(raw.payload, ensure_ascii=False, indent=1))
             total_cost += raw.cost_usd or 0.0
             record |= {"model": raw.model, "cost_usd": raw.cost_usd, "input_tokens": raw.input_tokens,
                        "output_tokens": raw.output_tokens, "cache_read_tokens": raw.cache_read_tokens,
@@ -180,6 +185,15 @@ class LLMClient:
             self._log(req, record | {"ok": True})
             return LLMResult(data=data, raw=raw, attempts=attempt, total_cost_usd=total_cost)
         raise AssertionError("unreachable")
+
+    @staticmethod
+    def _verbatim(req: LLMRequest, attempt: int, kind: str, text: str) -> None:
+        """Every prompt sent and every reply received, unprocessed, beside calls.jsonl. The system prompt
+        is the agent's prompt.md (or system_prompt.md in the same folder). Never fails the call."""
+        try:
+            (req.cwd / f"{req.call_id}_a{attempt}_{kind}.txt").write_text(text or "", encoding="utf-8")
+        except Exception:
+            pass
 
     def _log(self, req: LLMRequest, record: dict) -> None:
         with (req.cwd / "calls.jsonl").open("a", encoding="utf-8") as fh:
