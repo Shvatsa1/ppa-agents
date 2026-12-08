@@ -12,6 +12,9 @@ from pathlib import Path, PurePosixPath
 
 BLOCKED_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".pdf", ".docx", ".doc", ".jpeg", ".jpg", ".png"}
 ALLOWED_DATA_PREFIX = "fixtures/synthetic/"
+# Saved filings (e.g. an SPA from EDGAR) are HTML; only the app's own templates may be HTML.
+HTML_EXT = {".htm", ".html"}
+ALLOWED_HTML_PREFIX = "app/templates/"
 BLOCKED_PREFIXES = ("local/", "data/", "Master SHeet refernce/")
 
 
@@ -23,6 +26,8 @@ def violations(paths: list[str]) -> list[str]:
             bad.append(f"{p}: files under local/ or data/ must never be committed")
         elif PurePosixPath(p).suffix.lower() in BLOCKED_EXT and not p.startswith(ALLOWED_DATA_PREFIX):
             bad.append(f"{p}: data files are only allowed under {ALLOWED_DATA_PREFIX}")
+        elif PurePosixPath(p).suffix.lower() in HTML_EXT and not p.startswith((ALLOWED_DATA_PREFIX, ALLOWED_HTML_PREFIX)):
+            bad.append(f"{p}: HTML documents are only allowed under {ALLOWED_DATA_PREFIX} (or app templates)")
     return bad
 
 

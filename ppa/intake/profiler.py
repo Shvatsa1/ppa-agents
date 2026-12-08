@@ -27,7 +27,7 @@ PERIOD_RE = re.compile(r"\b(?:FY\s?'?\d{2,4}|CY\s?\d{2,4}|20\d{2}(?:-\d{2})?|Q[1
 def kind_of(name: str) -> str:
     ext = Path(name).suffix.lower()
     return {".xlsx": "excel", ".xlsm": "excel", ".xls": "excel", ".csv": "csv",
-            ".pdf": "pdf", ".docx": "word"}.get(ext, "other")
+            ".pdf": "pdf", ".docx": "word", ".htm": "html", ".html": "html"}.get(ext, "other")
 
 
 def detect_unit(texts: list[str]) -> str | None:

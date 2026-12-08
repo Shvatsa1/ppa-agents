@@ -19,7 +19,8 @@ def safe_name(name: str) -> str:
 
 def guess_role(name: str, kind: str) -> str:
     low = name.lower()
-    if kind in ("pdf", "word") and re.search(r"(\bspa\b|share purchase|purchase agreement)", low.replace("_", " ")):
+    if kind in ("pdf", "word", "html") and re.search(r"(\bspa\b|share purchase|share subscription|purchase agreement)",
+                                                     low.replace("_", " ").replace("-", " ")):
         return "spa"
     spaced = low.replace("_", " ")
     if kind == "excel" and re.search(r"\b(template|skeleton)\b", spaced):

@@ -65,6 +65,13 @@ class DealMeta(BaseModel):
     base_unit: str = "INR_mn"
     valuation_date: str | None = None
     client: str = ""
+    # Filled from the SPA when the analyst left them empty (see SpaReaderAgent._deal_fields).
+    sellers: str = ""
+    pct_acquired: float | None = None
+    deal_structure: str | None = None
+    # field name -> agent that filled it. An agent may update a field only while it is listed here as
+    # that agent's; a value typed by the analyst is never listed, so it is never overwritten.
+    prefilled: dict[str, str] = {}
     created_at: str = Field(default_factory=now_iso)
 
 
@@ -83,7 +90,7 @@ class SheetProfile(BaseModel):
 class FileRecord(BaseModel):
     name: str                                   # stored file name under the deal's upload folder
     original_name: str
-    kind: Literal["excel", "csv", "pdf", "word", "other"]
+    kind: Literal["excel", "csv", "pdf", "word", "html", "other"]
     size_bytes: int
     uploaded_at: str = Field(default_factory=now_iso)
     # client_data: financials, projections, customer list, order book, headcount, fixed asset register
@@ -154,6 +161,16 @@ class Consideration(BaseModel):
     pct_acquired: Val[float] | None = None
     adjustments: list[dict[str, Any]] = []             # net debt, working capital, leakage
     non_compete: dict[str, Any] | None = None
+    # PPA inputs from the SPA; each entry carries verified + source like adjustments
+    deal_structure: Val[str] | None = None
+    currency: Val[str] | None = None
+    earn_out_terms: list[dict[str, Any]] = []
+    working_capital_peg: dict[str, Any] | None = None
+    transaction_costs: list[dict[str, Any]] = []
+    share_consideration: list[dict[str, Any]] = []
+    pre_existing_relationships: list[dict[str, Any]] = []
+    specific_indemnities: list[dict[str, Any]] = []
+    governing_law: Val[str] | None = None
     source_file: str | None = None
     source_files: list[str] = []                       # SPA first, then any deal documents read
     terms: dict[str, Any] = {}
