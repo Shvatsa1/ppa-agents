@@ -20,6 +20,21 @@ Extract:
 - Price adjustments (working capital, net debt, cash, leakage) and the price mechanism
   (completion accounts, locked box or fixed).
 - Non-compete or non-solicit covenants: who, duration as written, scope.
+- Deal structure: `share_purchase` (existing shares bought), `share_subscription` (new shares issued
+  by the target; a subscription *and* purchase agreement has both, pick the one that carries most of
+  the price and note the other in `open_points`), `business_transfer_slump_sale`, `asset_purchase`,
+  `merger`, or `other`. Cite the clause that shows it.
+- The currency the price is stated in, as written (`currency_text`).
+- Earn-out terms in `earn_out_terms`, one entry per earn-out: metric (and where it is defined),
+  measurement periods, thresholds or targets, payout formula, cap and payment dates, all as written.
+- The working-capital peg (target or normalised working capital), as written.
+- Transaction costs: who bears them and any stated amounts.
+- Shares issued as consideration: issuer, number of shares and issue price, as written.
+- Settlement of pre-existing relationships between buyer and target (existing contracts, loans,
+  balances settled at closing).
+- Specific indemnities for named liabilities (for example a tax demand or litigation), with any
+  escrow, holdback or cap amount as written.
+- Governing law.
 
 Rules:
 - Every `quote` must be copied character for character from the excerpts. Keep it under 200

@@ -146,7 +146,9 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="spa_reader", title="SPA Reader", phase=1,
-        reads=["files", "deal.base_unit"], writes=["consideration", "deal.valuation_date"], required=["files"],
+        reads=["files", "deal.base_unit"],
+        writes=["consideration", "deal.valuation_date", "deal.target", "deal.acquirer", "deal.sellers",
+                "deal.pct_acquired", "deal.deal_structure", "deal.prefilled"], required=["files"],
         purpose="Extract the consideration and key deal terms from the SPA and deal documents, every item "
                 "with clause, page and a verified quote.",
         responsibilities=[
@@ -158,9 +160,17 @@ SPECS: list[AgentSpec] = [
             "Sum the price excluding contingent consideration in Python; never add the earn-out or a "
             "carved-out escrow.",
             "Suggest the valuation date (= closing date) unless the analyst has set one.",
+            "Deal structure (share purchase, subscription, business transfer, asset purchase, merger), price "
+            "currency, earn-out terms (metric, periods, thresholds, formula, cap, dates), working-capital peg, "
+            "transaction costs, share consideration, settlement of pre-existing relationships, specific "
+            "indemnities and governing law, each with a verified quote.",
+            "Fill the deal set-up (target, acquirer, sellers, % acquired, structure) where the analyst left it "
+            "empty; never overwrite an analyst value.",
         ],
         tasks=[
-            "Split SPA into clause/page passages; short docs are read whole, long ones by keyword section search.",
+            "Split SPA (PDF, Word or HTML) into clause/page passages, long clauses cut into parts; short docs "
+            "are read whole, long ones by keyword search with every topic (price, earn-out, closing, "
+            "adjustments, structure, covenants, indemnities, law) guaranteed a place in the excerpt.",
             "Append relevant passages from deal documents.",
             "One model call returning SpaExtraction (amounts as text, quotes, clause refs).",
             "Verify each quote verbatim against the documents; unverified = low confidence.",
@@ -170,9 +180,9 @@ SPECS: list[AgentSpec] = [
         outcome="consideration: components with Val amounts + sources, total excl. contingent, earn-out "
                 "maximum (face value, flagged), dates, adjustments, covenants; suggested valuation date.",
         inputs=[
-            In("Share purchase agreement", "upload:spa", "files", "Text PDF or .docx", True),
+            In("Share purchase agreement", "upload:spa", "files", "Text PDF, .docx or .htm/.html", True),
             In("Funds flow / closing statement / disclosure letter", "upload:deal_doc", "files",
-               "Text PDF or .docx", False),
+               "Text PDF, .docx or .htm/.html", False),
             In("Deal base unit and currency", "deal", "deal.base_unit", "", True),
         ],
         outputs=[
@@ -188,6 +198,20 @@ SPECS: list[AgentSpec] = [
                 "Reco for excess"),
             Out("Non-compete covenants", "consideration.non_compete", "{covenants: [{who, duration, scope}]}"),
             Out("Suggested valuation date", "deal.valuation_date", "ISO date", "Inputs - valuation date"),
+            Out("Deal structure and price currency", "consideration.deal_structure",
+                "Val[str] (+ consideration.currency Val[str] ISO code)", "Inputs header"),
+            Out("Earn-out terms", "consideration.earn_out_terms",
+                "list[{metric, periods, thresholds_text, payout_formula_text, cap_text, payment_dates_text, "
+                "verified, source}]", "Earnout inputs"),
+            Out("Working-capital peg, transaction costs, share consideration", "consideration.working_capital_peg",
+                "{text, verified, source}; transaction_costs / share_consideration lists", "Reco for excess"),
+            Out("Pre-existing relationships, specific indemnities, governing law",
+                "consideration.specific_indemnities",
+                "lists of {description|matter, amount_text, verified, source}; governing_law Val[str]",
+                "Query (SPA section)"),
+            Out("Deal set-up from the SPA", "deal.target",
+                "target, acquirer, sellers, pct_acquired, deal_structure; deal.prefilled records what the agent "
+                "filled", "Inputs header"),
         ],
         checks=[
             Check("SPA has no machine-readable text", "Blocking question: upload text PDF/Word", True),
@@ -199,10 +223,12 @@ SPECS: list[AgentSpec] = [
             Check("Deferred consideration present", "Question: discount to PV?"),
             Check("Completion adjustments present", "Question: final adjustment agreed?"),
             Check("No closing date stated", "Question for the valuation date"),
+            Check("SPA currency differs from deal currency", "Question: which currency to use"),
+            Check("Analyst already set a deal field", "Field left as entered; SPA value kept in consideration"),
             Check("Deal document conflicts with SPA", "Model reports it in open points -> question; SPA wins"),
             Check("Model call blocked by policy", "Blocking question to enter terms manually; never retried", True),
         ],
-        tools=["clause/page splitter (pdfplumber, python-docx)", "keyword section search", "verbatim quote "
+        tools=["clause/page splitter (pdfplumber, python-docx, stdlib HTML parser)", "keyword section search", "verbatim quote "
                "locator", "amount parser + unit converter"],
         model="Opus (judgement): one call per run.",
         tabs=["Consideration", "Fund Flow_Final", "Reco for excess", "Inputs (header)", "Query (SPA section)"],

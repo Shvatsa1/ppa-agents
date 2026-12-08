@@ -1,6 +1,6 @@
 """SPA Reader agent (CLAUDE.md 8.2): consideration and key terms, each with clause, page and quote.
 
-  1. text    PDF/Word -> clause-numbered passages with page numbers           ppa.intake.doc_text
+  1. text    PDF/Word/HTML -> clause-numbered passages with page numbers      ppa.intake.doc_text
              SPA first, then any file tagged `deal_doc` (funds flow, closing statement)
   2. search  score passages by section keywords; send the preamble + relevant clauses only
              (the whole text when it is short)
@@ -32,10 +32,28 @@ KEYWORDS = {
     "non-compete": 2, "non compete": 2, "restrictive covenant": 2, "compete": 1, "solicit": 1,
     "shares": 1, "per cent": 1, "%": 1, "inr": 1, "rs.": 1, "usd": 1, "payable": 1, "contingent": 2,
     "definitions": 1, "means": 0.5,
+    # deal structure, currency and terms needed downstream (PPA inputs)
+    "subscription": 2, "subscribe": 1, "slump sale": 3, "business transfer": 3, "going concern": 1,
+    "asset purchase": 2, "merger": 1, "amalgamation": 1, "peg": 2, "target working capital": 3,
+    "normalised working capital": 2, "normalized working capital": 2, "transaction costs": 2,
+    "transaction expenses": 2, "indemnif": 2, "specific indemnit": 3, "governing law": 2,
+    "consideration shares": 3, "issue price": 2, "allot": 1, "ebitda": 2, "revenue target": 3,
+    "milestone": 2, "tranche": 2, "pre-existing": 1, "settlement of": 1,
+}
+# Topics that must each get passages even when one long section scores higher (see doc_text.select).
+TOPICS = {
+    "price": ["purchase price", "consideration", "subscription amount", "subscription price"],
+    "earn_out": ["earn-out", "earn out", "earnout", "milestone", "contingent consideration", "deferred consideration"],
+    "closing": ["closing date", "completion date", "closing shall", "completion shall"],
+    "adjustment": ["working capital", "net debt", "locked box", "leakage", "adjustment amount"],
+    "structure": ["slump sale", "business transfer", "subscribe", "sale shares", "asset purchase"],
+    "covenants": ["non-compete", "non compete", "restrictive covenant"],
+    "indemnity": ["specific indemnit", "escrow", "holdback", "retention amount"],
+    "law": ["governing law"],
 }
 SHORT_DOC_CHARS = 18_000
 DEAL_DOC_CHARS = 6_000
-MAX_EXCERPT_CHARS = 16_000
+MAX_EXCERPT_CHARS = 36_000
 ADDS_TO_PRICE = {"cash_at_close", "deferred", "equity_issued", "seller_note"}
 
 
@@ -48,7 +66,8 @@ class SpaReaderAgent(Agent):
     title = "SPA reader"
     phase = 1
     reads = ["files", "deal.base_unit"]
-    writes = ["consideration", "deal.valuation_date"]
+    writes = ["consideration", "deal.valuation_date", "deal.target", "deal.acquirer", "deal.sellers",
+              "deal.pct_acquired", "deal.deal_structure", "deal.prefilled"]
     description = ("Consideration components, payment dates and deal terms from the SPA and deal documents, "
                    "each with clause, page and quote.")
 
@@ -61,7 +80,7 @@ class SpaReaderAgent(Agent):
         notes: list[str] = []
         questions: list[Question] = []
         spas = sorted((f for f in state.files if f.role == "spa"),
-                      key=lambda f: {"pdf": 0, "word": 1}.get(f.kind, 2))
+                      key=lambda f: {"pdf": 0, "word": 1, "html": 2}.get(f.kind, 3))
         f = spas[0]
         if len(spas) > 1:
             notes.append(f"Read {f.original_name}; also tagged as SPA but not read: "
@@ -85,14 +104,8 @@ class SpaReaderAgent(Agent):
             chosen = ps
             notes.append(f"{f.original_name}: {len(pages)} page(s), {len(ps)} clauses: short enough to read in full.")
         else:
-            ranked = sorted(range(len(ps)), key=lambda i: -doc_text.score(ps[i], KEYWORDS))
-            keep, size = {0, 1}, len(ps[0].text) + (len(ps[1].text) if len(ps) > 1 else 0)
-            for i in ranked:
-                if doc_text.score(ps[i], KEYWORDS) < 2 or size > MAX_EXCERPT_CHARS:
-                    break
-                keep.add(i)
-                size += len(ps[i].text)
-            chosen = [ps[i] for i in sorted(keep) if i < len(ps)]
+            chosen = doc_text.select(ps, KEYWORDS, TOPICS, MAX_EXCERPT_CHARS)
+            size = sum(len(p.text) for p in chosen)
             notes.append(f"{f.original_name}: {len(pages)} pages, {len(ps)} clauses; sent {len(chosen)} relevant "
                          f"clauses ({size:,} chars) to the model.")
         excerpt = "\n\n".join(f"[p.{p.page} · {('clause ' + p.clause) if p.clause else 'preamble'}]\n{p.text}"
@@ -100,7 +113,7 @@ class SpaReaderAgent(Agent):
 
         # other deal documents (funds flow, closing statement): relevant passages only, capped
         docs: list[tuple[str, list]] = [(f.original_name, pages)]
-        for d in (d for d in state.files if d.role == "deal_doc" and d.kind in ("pdf", "word")):
+        for d in (d for d in state.files if d.role == "deal_doc" and d.kind in ("pdf", "word", "html")):
             try:
                 d_pages = doc_text.pages_of(ctx.upload_dir / d.name)
             except Exception as exc:
@@ -235,12 +248,45 @@ class SpaReaderAgent(Agent):
             nc.append({"who": n.who, "duration": n.duration_text, "scope": n.scope, "verified": ok,
                        "source": src.model_dump() if src else None})
 
+        def terms(entries, fields: tuple[str, ...]) -> list[dict]:
+            out = []
+            for e in entries:
+                src, ok = ref(e.cite)
+                out.append({k: getattr(e, k) for k in fields} | {"verified": ok,
+                                                                  "source": src.model_dump() if src else None})
+            return out
+
+        def sval(text: str | None, cite: Cite | None, value: str | None = None) -> Val[str] | None:
+            if not text:
+                return None
+            src, ok = ref(cite)
+            return Val[str](value=value or text, sources=[src] if src else [], set_by=self.name,
+                            confidence="high" if ok else "low", status="filled",
+                            reasoning=f"As written: {text}" if value and value != text else None)
+
+        currency_code = _currency_code(x.currency_text)
+        peg = None
+        if x.working_capital_peg_text:
+            src, ok = ref(x.peg_cite)
+            peg = {"text": x.working_capital_peg_text, "verified": ok, "source": src.model_dump() if src else None}
+
         con = Consideration(
             price_mechanism=x.price_mechanism, items=items, total_excl_contingent=total, contingent_max=cmax,
             parties={k: v for k, v in (("buyer", x.buyer), ("sellers", ", ".join(x.sellers)),
                                        ("target", x.target)) if v},
             signing_date=dval(x.signing_date), closing_date=dval(x.closing_date), pct_acquired=pct,
             adjustments=adjustments, non_compete={"covenants": nc} if nc else None, source_file=f.original_name,
+            deal_structure=sval(x.deal_structure.replace("_", " ") if x.deal_structure else None, x.structure_cite,
+                                x.deal_structure),
+            currency=sval(x.currency_text, x.currency_cite, currency_code),
+            earn_out_terms=terms(x.earn_out_terms, ("metric", "periods", "thresholds_text", "payout_formula_text",
+                                                    "cap_text", "payment_dates_text")),
+            working_capital_peg=peg,
+            transaction_costs=terms(x.transaction_costs, ("description", "amount_text")),
+            share_consideration=terms(x.share_consideration, ("issuer", "number_of_shares_text", "issue_price_text")),
+            pre_existing_relationships=terms(x.pre_existing_relationships, ("description", "amount_text")),
+            specific_indemnities=terms(x.specific_indemnities, ("matter", "amount_text")),
+            governing_law=sval(x.governing_law, x.law_cite),
             source_files=[n for n, _ in docs],
             terms={"open_points": x.open_points, "unverified_quotes": unverified,
                    "model_cost_usd": res.total_cost_usd})
@@ -255,7 +301,22 @@ class SpaReaderAgent(Agent):
             notes.append(f"Valuation date suggested as the closing date {cd} (clause "
                          f"{con.closing_date.sources[0].clause if con.closing_date.sources else '?'}).")
 
+        # deal set-up fields: fill only what the analyst left empty (or what this agent filled before)
+        filled = _deal_fields(state, self.name, {
+            "target": x.target or "", "acquirer": x.buyer or "", "sellers": ", ".join(x.sellers),
+            "pct_acquired": pct.value if pct else None, "deal_structure": x.deal_structure})
+        if filled:
+            updates.update({f"deal.{k}": v for k, v in filled.items()})
+            updates["deal.prefilled"] = {**state.deal.prefilled, **{k: self.name for k in filled}}
+            notes.append("Deal set-up filled from the SPA: " + ", ".join(sorted(filled)) + ".")
+
         # 6. questions
+        if currency_code and currency_code != state.deal.currency:
+            questions.append(Question(
+                id=_qid("currency"), agent=self.name, field_path="deal.currency",
+                text=f"The SPA states the price in {x.currency_text}, but the deal currency is "
+                     f"{state.deal.currency}. Which currency should the valuation use?",
+                options=[f"Use {currency_code}", f"Keep {state.deal.currency} (I will give the exchange rate)"]))
         lab = units.LABELS.get(base, base)
         if not any(i.type in ADDS_TO_PRICE for i in items):
             questions.append(Question(id=_qid("no_price"), agent=self.name, field_path="consideration.items",
@@ -313,6 +374,32 @@ class SpaReaderAgent(Agent):
                         + (f"; total excluding contingent = {total.value:,.1f} {lab}" if total else "")
                         + (f"; earn-out up to {cmax.value:,.1f} {lab} (fair value needed)" if cmax else "") + ".")
         return AgentResult(updates=updates, questions=questions, notes=notes)
+
+
+CURRENCIES = [(r"\binr\b|\brs\b\.?|\brupees?\b|₹", "INR"),
+              (r"\busd\b|\bus\$|\bu\.s\. dollars?\b|\bdollars?\b|\$", "USD"),
+              (r"\beur\b|\beuros?\b|€", "EUR"), (r"\bgbp\b|\bpounds? sterling\b|£", "GBP")]
+
+
+def _currency_code(text: str | None) -> str | None:
+    if not text:
+        return None
+    low = text.lower()
+    return next((code for pat, code in CURRENCIES if re.search(pat, low)), None)
+
+
+def _deal_fields(state: DealState, agent: str, found: dict) -> dict:
+    """Values to write into the deal set-up. A field is written only when it is empty, or when this
+    agent filled it on an earlier run; anything the analyst entered is left alone."""
+    out = {}
+    for field, value in found.items():
+        if value in (None, ""):
+            continue
+        current = getattr(state.deal, field)
+        if current in (None, "") or state.deal.prefilled.get(field) == agent:
+            if current != value:
+                out[field] = value
+    return out
 
 
 def _valid_iso(s: str) -> bool:

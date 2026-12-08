@@ -46,6 +46,35 @@ class NonCompete(BaseModel):
     cite: Cite
 
 
+class EarnOutTerms(BaseModel):
+    metric: str | None = Field(None, max_length=160, description="As defined, e.g. 'Revenue' or 'EBITDA as defined in clause 1.1'")
+    periods: str | None = Field(None, max_length=200, description="Measurement period(s) as written")
+    thresholds_text: str | None = Field(None, max_length=300, description="Targets / thresholds as written")
+    payout_formula_text: str | None = Field(None, max_length=400, description="How the payment is worked out, as written")
+    cap_text: str | None = Field(None, max_length=120, description="Maximum payable, as written")
+    payment_dates_text: str | None = Field(None, max_length=200)
+    cite: Cite
+
+
+class ShareConsideration(BaseModel):
+    issuer: str | None = Field(None, max_length=160)
+    number_of_shares_text: str | None = Field(None, max_length=120, description="As written")
+    issue_price_text: str | None = Field(None, max_length=120, description="Price per share as written")
+    cite: Cite
+
+
+class TextTerm(BaseModel):
+    description: str = Field(..., max_length=300)
+    amount_text: str | None = Field(None, max_length=120, description="Amount exactly as written, if any")
+    cite: Cite
+
+
+class Indemnity(BaseModel):
+    matter: str = Field(..., max_length=240, description="The specific liability covered, e.g. a tax demand")
+    amount_text: str | None = Field(None, max_length=120, description="Cap, escrow or holdback amount as written")
+    cite: Cite
+
+
 class SpaExtraction(BaseModel):
     buyer: str | None = None
     sellers: list[str] = []
@@ -58,4 +87,22 @@ class SpaExtraction(BaseModel):
     components: list[Component] = []
     adjustments: list[Adjustment] = []
     non_compete: list[NonCompete] = []
+    # Added for PPA inputs (all optional; amounts stay as written, Python parses them)
+    deal_structure: Literal["share_purchase", "share_subscription", "business_transfer_slump_sale",
+                            "asset_purchase", "merger", "other"] | None = None
+    structure_cite: Cite | None = None
+    currency_text: str | None = Field(None, max_length=40,
+                                      description="Currency the price is stated in, as written, e.g. 'INR', 'US$'")
+    currency_cite: Cite | None = None
+    earn_out_terms: list[EarnOutTerms] = []
+    working_capital_peg_text: str | None = Field(None, max_length=200,
+                                                 description="Target / normalised working capital, as written")
+    peg_cite: Cite | None = None
+    transaction_costs: list[TextTerm] = Field([], description="Who bears deal costs and any stated amounts")
+    share_consideration: list[ShareConsideration] = []
+    pre_existing_relationships: list[TextTerm] = Field(
+        [], description="Settlement of existing contracts or balances between buyer and target")
+    specific_indemnities: list[Indemnity] = []
+    governing_law: str | None = Field(None, max_length=80)
+    law_cite: Cite | None = None
     open_points: list[str] = Field([], description="Ambiguities a valuer must resolve (max 5)")
