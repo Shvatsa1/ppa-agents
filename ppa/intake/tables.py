@@ -19,7 +19,7 @@ from ppa.intake.periods import Period, parse_period
 from ppa.intake.units import detect_unit
 
 DERIVED_LABEL = re.compile(r"(%|(?<!gross )(?<!contribution )\bmargin\b|\bgrowth\b|\bratio\b|per share|\beps\b|\bdays\b|\byoy\b|\bcagr\b)", re.I)
-NOTE_REF = re.compile(r"\(?\s*(?:refer\s+)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*\)?", re.I)
+NOTE_REF = re.compile(r"\(?\s*(?:refer\s+(?:to\s+)?)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2}){0,3})\s*\)?", re.I)
 NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 # a column for part of a year (a quarter, a half, nine months, year-to-date): not a full-year period
 PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[12]h|(?:[1-9]|1[01])m(?=\s*(?:fy|\d|ended|$))|ytd|qtd|mtd|ltm|"
@@ -408,7 +408,8 @@ _PDF_NOTES_PAGE = re.compile(r"notes (?:forming part of|to) (?:the )?(?:standalo
 # a statement's own title line (not a phrase inside a note, e.g. "fair value through profit and loss")
 _PDF_TITLE = re.compile(r"^\s*(?:standalone |consolidated )?(?:balance sheet|statement of (?:profit|cash|changes)|"
                         r"profit (?:and|&) loss|cash flow statement)[^.]{0,60}$", re.I)
-_PDF_NOTE_HEADING = re.compile(r"^\s*\d{1,2}\.\s+[A-Z][A-Za-z]")
+# "2. Revenue", "2.7 OTHER FINANCIAL ASSETS", "12.3.1 Leases"; some PDFs draw a check-box glyph ("X") first
+_PDF_NOTE_HEADING = re.compile(r"^\s*X*\s*\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+[A-Z][A-Za-z]")
 _PDF_STATEMENT = re.compile(r"statement of (?:profit|cash|changes)|balance sheet|profit and loss|cash flow", re.I)
 
 
@@ -459,18 +460,31 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             lines = _page_text(page).splitlines()
             header_idx, periods = None, []
             for i, line in enumerate(lines[:40]):
+                if len(_PDF_PERIOD.sub("", line).strip()) > 60:
+                    continue                   # a sentence that quotes dates is not a column header
                 found = [parse_period(m.group(0)) for m in _PDF_PERIOD.finditer(line)]
                 found = [p for p in found if p]
                 found = [p for k, p in enumerate(found) if p not in found[:k]]
                 if len(found) >= 2 and len(found) > len(periods):
                     header_idx, periods = i, found
-            if header_idx is None:
-                continue
-            statement_page = any(_PDF_TITLE.match(l) for l in lines[:5])
-            if any(_PDF_NOTES_PAGE.search(l) for l in lines[:8]) and not statement_page:
+            # a page that opens the notes often has no table of its own (an overview, accounting policies):
+            # it still starts the notes, so this is decided before skipping pages without a year header
+            # a statement's title may sit under the company's name, CIN and address; on a page with a table it
+            # must come before the column header
+            top = lines[:(header_idx + 1) if header_idx is not None else 5][:12]
+            statement_page = any(_PDF_TITLE.match(l) for l in top)
+            # "Notes to the financial statements" as a heading; a contents line ends with its page number
+            notes_head = any(_PDF_NOTES_PAGE.search(l) and not re.search(r"\s\d{1,3}\s*$", l) for l in lines[:8])
+            if notes_head and not statement_page:
                 in_notes = True                # every later page of the file is notes, until a statement
-            elif statement_page:
+            elif statement_page and header_idx is not None:
                 in_notes = False
+            if header_idx is None:
+                if in_notes:                   # a note that starts on this page continues on the next
+                    for line in lines:
+                        if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1:
+                            note_heading, note_closed, sub = re.sub(r"^\s*X+\s*", "", line.strip()), False, ""
+                continue
             is_notes = in_notes
             default_kind = "A" if is_notes else _default_kind(" ".join(lines[:5]), None)
             labels = [p.label(default_kind) for p in periods]
@@ -486,8 +500,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     heading = line.strip()
                     continue
                 if is_notes:
-                    if _PDF_NOTE_HEADING.match(line):
-                        note_heading, note_closed, sub = line.strip(), False, ""
+                    if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1:
+                        note_heading, note_closed, sub = re.sub(r"^\s*X+\s*", "", line.strip()), False, ""
                         continue
                     if _PDF_PERIOD.search(line):
                         continue               # repeated column header inside a note
@@ -500,14 +514,30 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 tail = nums[-len(labels):]
                 label = (" " + line)[:tail[0].start()].strip(" .:")
                 mnote = None
+                if not is_notes:
+                    # note references written out ("2.2, 2.4.2 and 2.21", "2.20.1") are not figure columns
+                    mref_list = re.search(r"\s+(\d{1,2}(?:\.\d+)+(?:\s*(?:&|,|and)\s*\d{1,2}(?:\.\d+)*)*|"
+                                          r"\d{1,2}(?:\.\d+)*(?:\s*(?:&|,|and)\s*\d{1,2}(?:\.\d+)*)+)\s*$", label)
+                    if mref_list:
+                        nums = nums[:len(nums) - len(labels)]
+                        nums = [m for m in nums if m.start() < mref_list.start() + 1] + tail
                 multi = len(nums) - len(labels) >= 2     # e.g. quarter columns before the year columns
                 if multi:
                     label = re.sub(r"(?:\s+(?:\(?-?[\d,]+(?:\.\d+)?\)?|[-–—]))+$", "", label).strip(" .:")
+                if is_notes and not label and not multi and note_heading:
+                    # an unlabelled figure line in a note is the total of the lines above it (a sub-total when
+                    # more follow): notes.blocks decides from the figures which lines it closes
+                    vals = {lab: parse_number(m.group(0)) for lab, m in zip(labels, tail)}
+                    vals = {k: v for k, v in vals.items() if v is not None}
+                    if vals:
+                        rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label="Total", values=vals,
+                                              cells={k: f"p{pno} line {i}" for k in vals}, heading=note_heading))
+                    continue
                 if not label.strip("()[]-–—.,0123456789 ") or (not is_notes and _PDF_PERIOD.search(label)):
                     continue                   # a wrapped label's figures, or a sentence quoting a date
                 if not is_notes and not multi:
                     # trailing note number(s) -> row.note, e.g. "... 21" or "... 3 & 32" or "... 5(a)"
-                    mnote = re.search(r"\s+(\d{1,2}(?:\.\d+)?(?:\s?\([a-z]{1,4}\))?(?:\s*(?:&|,|and)\s*\d{1,2}(?:\.\d+)?(?:\s?\([a-z]{1,4}\))?)*)\s*&?$", label)
+                    mnote = re.search(r"\s+(\d{1,2}(?:\.\d+)*(?:\s?\([a-z]{1,4}\))?(?:\s*(?:&|,|and)\s*\d{1,2}(?:\.\d+)*(?:\s?\([a-z]{1,4}\))?)*)\s*&?$", label)
                     if mnote:
                         label = label[:mnote.start()].strip()
                 vals = {lab: parse_number(m.group(0)) for lab, m in zip(labels, tail)}
@@ -519,7 +549,6 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                         if note_heading and not note_closed and vals:
                             rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label="Total", values=vals,
                                                   cells={k: f"p{pno} line {i}" for k in vals}, heading=note_heading))
-                            note_closed = True
                         continue
                     heading = note_heading if (note_heading and not note_closed) else (sub or "")
                 if not label or DERIVED_LABEL.search(label):
