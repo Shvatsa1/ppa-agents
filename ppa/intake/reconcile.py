@@ -44,6 +44,7 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
     block: list = []
     wide: list = []               # since the previous total, across sub-headings ("(e) Financial assets")
     last_heading = None
+    totals: list = []             # earlier total rows: a grand total adds them (Total equity + liabilities)
     for row in table.rows:
         if row.heading != last_heading:
             block, last_heading = [], row.heading
@@ -64,6 +65,8 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                         wparts = [r.values.get(period) for r in wide]
                         if len(wide) >= 2 and None not in wparts and close(total, sum(wparts), abs_tol):
                             continue      # adds up once sub-headings are ignored
+                    if not ok and _adds_with_earlier_totals(totals, wide, period, total, abs_tol):
+                        continue          # a grand total: the totals just before it, plus the lines since
                     if not ok:
                         out.append(CheckResult(
                             id=f"src:{row.key}:{period}", name="Client total adds up",
@@ -75,6 +78,7 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                     out.append(CheckResult(id=f"src:{row.key}", name="Client total adds up", status="pass",
                                            message=f"'{row.label}' in {table.where} equals the lines above it."))
             block, wide = [], []
+            totals.append(row)
             continue
         k = _inner_subtotal_span(row, block, abs_tol)
         if k:                     # e.g. "Shareholders' funds" = the 2 lines above it: keep it, drop its parts
@@ -85,6 +89,21 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
         block.append(row)
         wide.append(row)
     return out
+
+
+def _adds_with_earlier_totals(totals: list, lines: list, period: str, total: float, abs_tol: float) -> bool:
+    """'Total equity and liabilities' = 'Total equity' + the liability lines since; 'Total assets' = the two
+    totals before it. The k most recent earlier totals plus the lines since the last one, k = 1, 2, ..."""
+    base = [r.values.get(period) for r in lines]
+    if None in base:
+        return False
+    for k in range(1, len(totals) + 1):
+        prior = [r.values.get(period) for r in totals[-k:]]
+        if None in prior:
+            return False
+        if close(total, sum(prior) + sum(base), abs_tol):
+            return True
+    return False
 
 
 def _inner_subtotal_span(row, block: list, abs_tol: float) -> int:

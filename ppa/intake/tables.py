@@ -25,6 +25,12 @@ NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[12]h|(?:[1-9]|1[01])m(?=\s*(?:fy|\d|ended|$))|ytd|qtd|mtd|ltm|"
                           r"ttm|quarter|half[- ]year|(?:[1-9]|1[01]|one|two|three|four|five|six|seven|eight|nine|"
                           r"ten|eleven)[\s-]*months?)(?:\b|(?=fy))", re.I)
+# a balance sheet heading that says which side of the 12-month line the rows below it sit on
+SECTION_HEAD = re.compile(r"\b(?:non[\s-]?current|long[\s-]?term|current)\b(?!\s+(?:tax|maturit|portion|investments?\b))",
+                          re.I)
+# a heading that leaves both sides ('Equity', "Stockholders' equity", 'Liabilities'), and a total that closes one
+SECTION_END = re.compile(r"\bequity\b|\bshareholders'? funds\b|^\s*liabilities\s*:?\s*$", re.I)
+SECTION_TOTAL = re.compile(r"^\s*total\b.*\b(?:current|long[\s-]?term)\b", re.I)
 KIND_CELL = re.compile(r"^\s*\(?(actuals?|audited|reported|a|projected|projections?|proj|forecast|budget|"
                        r"estimated?|e|p|f|plan)\)?\s*$", re.I)
 
@@ -39,6 +45,7 @@ class SourceRow:
     prev_label: str = ""
     next_label: str = ""
     note: str | None = None               # note number the row refers to ("Note 12" / Note column)
+    section: str = ""                     # the last current / non-current heading above it ("Non-current assets")
 
 
 @dataclass
@@ -195,7 +202,7 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
     unit_ev = next((t for t in texts if t and detect_unit([t]) == unit), None) if unit else None
 
     rows: list[SourceRow] = []
-    heading = ""
+    heading = section = ""
     trailing: list[str] = []              # text-only rows after the last figure row: footnotes
     for r in range(h + 1, len(grid)):
         label = _text(grid[r][best_c])
@@ -214,6 +221,7 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
             if len(_period_cells(grid[r])) < 2:
                 heading = label
                 trailing.append(label)
+                section = label if SECTION_HEAD.search(label) else ("" if SECTION_END.search(label) else section)
             continue
         trailing = []
         if DERIVED_LABEL.search(label):
@@ -226,7 +234,9 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
             note = note or m.group(1)
             label = (label[:m.start()] + label[m.end():]).strip(" -–:,") or label
         rows.append(SourceRow(key=f"{file}|{sheet or page}|{coord(r, best_c)}", label=label, values=vals,
-                              cells=cells, heading=heading, note=note))
+                              cells=cells, heading=heading, note=note, section=section))
+        if SECTION_TOTAL.match(label):
+            section = ""          # 'Total current assets' closes the section; what follows is not under it
     for i, row in enumerate(rows):
         row.prev_label = rows[i - 1].label if i else ""
         row.next_label = rows[i + 1].label if i + 1 < len(rows) else ""
@@ -292,6 +302,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
             tables.append(_classify(t, None))
     elif ext == ".pdf":
         tables.extend(_tables_from_pdf(path, display_name))
+    _unit_from_document(tables)
     return tables, notes
 
 
@@ -364,6 +375,32 @@ def _kinds_from_sibling_sheets(tables: list[SourceTable]) -> None:
             r.cells = {relabel.get(p, p): c for p, c in r.cells.items()}
         if all(p.endswith("E") for p in t.periods) and t.classification in ("pnl", "bs", "other"):
             t.classification = "projections"
+
+
+_UNIT_CAPTION = re.compile(r"^\s*\(?\s*(?:in|amounts?|all (?:amounts|figures)|figures|rs\.?|inr|₹|usd)\b", re.I)
+
+
+def _is_unit_caption(line: str) -> bool:
+    """'(In Rs. crore)', 'Amounts in INR lakh', 'Rs. in crore': a short caption naming a unit, not a
+    sentence that mentions an amount ('In the opinion of management, Rs. 2 crore is recoverable')."""
+    t = line.strip()
+    if not detect_unit([t]) or len(t) > 60 or re.search(r"\d", t.replace("'000", "")):
+        return False
+    return t.startswith("(") or (bool(_UNIT_CAPTION.match(t)) and len(t.split()) <= 6)
+
+
+def _unit_from_document(tables: list[SourceTable]) -> None:
+    """A PDF page with no unit of its own (a note page) takes the unit its document
+    states for its statements, when they all state the same one. A table that states a different unit
+    keeps its own; only a table with no unit in a document with none is left for the analyst."""
+    stated = {t.unit for t in tables if t.unit and t.classification in ("pnl", "bs", "cashflow", "projections")}
+    if len(stated) != 1:
+        return
+    unit = stated.pop()
+    for t in tables:
+        # pages of one PDF report share its unit; a spreadsheet tab without a caption is asked about
+        if t.unit is None and t.page is not None:
+            t.unit, t.unit_evidence = unit, "same unit as the statements in this file"
 
 
 def _default_kind(name: str, override: str | None) -> str:
@@ -489,7 +526,12 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             default_kind = "A" if is_notes else _default_kind(" ".join(lines[:5]), None)
             labels = [p.label(default_kind) for p in periods]
             unit = detect_unit(lines[:header_idx + 2])
-            rows, heading, sub = [], "", ""
+            unit_line = next((l for l in lines[:header_idx + 2] if detect_unit([l])), None)
+            if unit is None:
+                # a unit caption printed further down the page ("(In Rs. crore)" above a later table)
+                unit_line = next((l for l in lines if _is_unit_caption(l)), None)
+                unit = detect_unit([unit_line]) if unit_line else None
+            rows, heading, sub, section = [], "", "", ""
             seg_at = None                      # index in rows where a segment-wise block starts
             start = 0 if is_notes else header_idx + 1
             for i, line in enumerate(lines[start:], start=start + 1):
@@ -510,6 +552,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     if line.strip() and not nums:
                         heading = line.strip()
                         sub = line.strip()
+                        section = (heading if SECTION_HEAD.search(heading) else
+                                   ("" if SECTION_END.search(heading) else section))
                     continue
                 tail = nums[-len(labels):]
                 label = (" " + line)[:tail[0].start()].strip(" .:")
@@ -559,7 +603,10 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     note = note or mref.group(1)
                     label = (label[:mref.start()] + label[mref.end():]).strip(" -–:,") or label
                 rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label=label, values=vals,
-                                      cells={k: f"p{pno} line {i}" for k in vals}, heading=heading, note=note))
+                                      cells={k: f"p{pno} line {i}" for k in vals}, heading=heading, note=note,
+                                      section=section))
+                if SECTION_TOTAL.match(label):
+                    section = ""
             for j, row in enumerate(rows):
                 row.prev_label = rows[j - 1].label if j else ""
                 row.next_label = rows[j + 1].label if j + 1 < len(rows) else ""
@@ -573,7 +620,6 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 title = next((l.strip() for l in lines[:header_idx + 1] if _PDF_STATEMENT.search(l)),
                              lines[0] if lines else "")
                 t = SourceTable(file=display_name, sheet=None, page=pno, orientation="columns", unit=unit,
-                                unit_evidence=next((l for l in lines[:header_idx + 2] if detect_unit([l])), None),
-                                periods=labels, rows=rows, title=title)
+                                unit_evidence=unit_line, periods=labels, rows=rows, title=title)
                 out.append(_classify(t, "notes" if is_notes else _statement_kind(title)))
     return out
