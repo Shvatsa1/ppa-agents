@@ -55,7 +55,10 @@ regenerates it from the code (one sheet per agent, I/O mapping, external inputs)
 
 1. `git clone https://github.com/Nishant8917/ppa-agents.git` (or `git pull`), then `git config core.hooksPath .githooks`.
 2. Copy `.env.example` to `local/.env`. Model access, one of: Claude Code installed and signed in
-   (`LLM_PROVIDER=claude_code`), or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`. With `mock` there is no
+   (`LLM_PROVIDER=claude_code`), or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`, or OpenAI models:
+   `LLM_PROVIDER=azure_openai` with the endpoint, key and deployment names, or `LLM_PROVIDER=openai_compat`
+   with `OPENAI_COMPAT_API_KEY` and `LLM_MODEL_MAPPING` / `LLM_MODEL_JUDGEMENT` set to model ids (see
+   `.env.example`). Check access with `python -m ppa.llm.selftest`. With `mock` there is no
    model: lines the synonym list can't place become questions.
 3. Start: `./run.sh` (Mac/Linux) or `run.bat` (Windows), open http://127.0.0.1:8000.
 4. New deal → name, currency, base unit (e.g. INR lakh) → upload the company's statements (Excel or PDF annual
