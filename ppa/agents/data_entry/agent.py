@@ -47,6 +47,8 @@ def _map_qid(label: str, statement: str | None) -> str:
 def _qualified(row: SourceRow) -> str | None:
     """'Borrowings' under a 'Non-current liabilities' heading -> 'long term borrowings'."""
     h = (row.heading or "").lower()
+    if not re.search(r"current|long[\s-]?term|short[\s-]?term", h):
+        h = (getattr(row, "section", "") or "").lower()     # 'Financial assets' under 'Non-current assets'
     if re.search(r"non[\s-]?current|long[\s-]?term", h):
         return f"long term {row.label}"
     if re.search(r"\bcurrent\b|short[\s-]?term", h):
@@ -99,6 +101,8 @@ class DataEntryAgent(Agent):
             if digest:
                 seen_hashes[digest] = f.original_name
             overrides = {s.name: s.classification for s in f.sheets if s.classification_overridden}
+            # the analyst set the sheet to 'Other': not a financial statement, so it is not read at all
+            overrides.update({n: "ignore" for n, c in overrides.items() if c == "other"})
             overrides.update({s.name: "ignore" for s in f.sheets
                               if answers.get(_qid("classify", f.name, s.name), "").startswith("No")})
             try:
@@ -111,6 +115,7 @@ class DataEntryAgent(Agent):
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
+        tables = self._drop_non_statements(tables, notes, mapper.load_client_memory(state.deal.client))
         tables, scenario_tables = self._pick_scenario(tables, answers, questions, notes)
         tables = self._drop_duplicate_statements(tables, {t.file for t in note_tables}, notes)
         fin_tables = [t for t in tables if t.classification != "cashflow"]
@@ -213,6 +218,9 @@ class DataEntryAgent(Agent):
                     raw_inputs[li.fallback_input][period].extend(entries)
                     pushed.add((li.fallback_input, period))
 
+        self._reported_beats_plan(fin_tables, raw_inputs, notes, row_map)
+        self._lease_lines_counted_once(raw_inputs, notes)
+
         # A plan often carries the current year as both "Actual" (P&L) and a plain year (balance sheet).
         # A year that is actual anywhere is actual everywhere: an E figure for it is relabelled A when that
         # line has no A figure, and dropped when it does.
@@ -229,6 +237,11 @@ class DataEntryAgent(Agent):
                          "elsewhere in the files.")
 
         conflicts = []
+        # tables that carry the statement's own totals (PBT, total assets...): the face of the accounts
+        statement_groups = {f"{t.file}|{t.sheet or t.page}" for t in fin_tables if any(
+            (d := row_map.get(r.key)) and d.fsa_id in fsa.by_id() and fsa.by_id()[d.fsa_id].is_subtotal
+            for r in t.rows)}
+        same_doc_picks: list[str] = []
         rev_chosen: dict[str, list] = {}
         used_entries: list[tuple[str, str, list]] = []      # (fsa id, period, entries) -> Master Data
         for fid, per in list(raw_inputs.items()):
@@ -238,7 +251,7 @@ class DataEntryAgent(Agent):
                     by_table[getattr(e[3], "group", None) or (e[1].file + "|" + str(e[1].sheet or e[1].page))].append(e)
                 # the same year can come from several files (e.g. face-only and with-notes copies): when the
                 # totals agree, use the most detailed one (most lines, e.g. the note breakdown)
-                groups = sorted(by_table.values(), key=lambda g: -len(g))
+                groups = self._one_figure_per_document(by_table, statement_groups, fid, period, same_doc_picks)
                 chosen = groups[0]
                 if len(groups) > 1:
                     totals = [sum(e[0] for e in g) for g in groups]
@@ -286,6 +299,10 @@ class DataEntryAgent(Agent):
             periods_e = [p for p in periods_e if p not in dropped]
             notes.append(f"Projection columns for {', '.join(dropped)} ignored: actuals exist for those years.")
 
+        if same_doc_picks:
+            notes.append(f"{len(same_doc_picks)} figure(s) appear on more than one page of the same document with "
+                         "different amounts (a statement line and a line of its note): the statement page is used, "
+                         "e.g. " + ", ".join(same_doc_picks[:3]) + ".")
         for fid, period, groups, totals in conflicts:
             if period in dropped:
                 continue
@@ -372,6 +389,135 @@ class DataEntryAgent(Agent):
             options=["Re-run now"]))
         return AgentResult(updates={"financials": empty, "mapping_log": decisions, "supporting": supporting},
                            questions=kept, notes=[stop] + notes)
+
+    @staticmethod
+    def _one_figure_per_document(by_table, statement_groups, fid, period, picks) -> list:
+        """Groups of entries for one FSA line and year, one per source table, most detailed first. Tables of
+        the same document never conflict with each other when only one of them is a statement: where they
+        disagree (a statement line and one line of its note, a note page read as a table) the statement page
+        wins and no question is asked. Two statements of one document that disagree (standalone and
+        consolidated, management and audited sheets) and different files are left for the conflict question."""
+        by_file: dict[str, list] = defaultdict(list)
+        for key, g in by_table.items():
+            by_file[g[0][1].file].append((key, g))
+        out = []
+        for file, gs in by_file.items():
+            gs.sort(key=lambda kg: -len(kg[1]))
+            totals = [sum(e[0] for e in g) for _, g in gs]
+            stmt = [g for k, g in gs if k in statement_groups]
+            if len(gs) > 1 and len(stmt) == 1 and not all(reconcile.close(totals[0], x) for x in totals[1:]):
+                # exactly one of them is a statement: the others are its notes or schedules
+                out.append(stmt[0])
+                picks.append(f"{fsa.by_id()[fid].label} {period}")
+            else:
+                out.extend(g for _, g in gs)
+        return sorted(out, key=lambda g: -len(g))
+
+    # ------------------------------------------------------------------ lease lines
+    LEASE_PAIRS = (("rou_interest", "finance_costs"), ("rou_depreciation", "d_and_a"))
+
+    @classmethod
+    def _lease_lines_counted_once(cls, raw_inputs, notes) -> None:
+        """GT's FSA deducts ROU interest and ROU depreciation on their own rows, and finance cost and
+        depreciation on theirs. When the lease figure comes from another table (a lease note page) than the
+        statement's single finance cost / depreciation line, that line already includes it: left alone, the
+        lease amount is deducted twice. The statement line is then reduced by the lease figure, as a separate
+        Master Data row; never below zero, and not when the statement shows the lease amount on its own line."""
+        def group(e):
+            return getattr(e[3], "group", None) or f"{e[1].file}|{e[1].sheet or e[1].page}"
+        adjusted = []
+        for lease_id, main_id in cls.LEASE_PAIRS:
+            for p, lease in list(raw_inputs.get(lease_id, {}).items()):
+                main = raw_inputs.get(main_id, {}).get(p)
+                if not main or not lease:
+                    continue
+                main_groups, lease_groups = {group(e) for e in main}, {group(e) for e in lease}
+                if main_groups & lease_groups or len(main) != 1:
+                    continue          # same table (shown separately), or the statement line is already split
+                if p.endswith("E") or {e[1].file for e in lease} != {main[0][1].file}:
+                    continue          # a plan's interest may exclude leases; a lease note explains its own report
+                if re.search(r"\b(other than|excluding|excl\.?|net of)\b", main[0][3].label, re.I):
+                    continue          # the statement line already leaves leases out
+                amount = sum(e[0] for e in lease)
+                if amount <= 0 or amount > main[0][0]:
+                    continue
+                row = main[0][3]
+                adj = SourceRow(key=f"{row.key}|less:{lease_id}",
+                                label=f"Less: {fsa.by_id()[lease_id].label} shown on its own row",
+                                values={p: -amount}, cells={}, heading=row.heading)
+                adj.group = group(main[0])
+                raw_inputs[main_id][p].append((-amount, lease[0][1], main[0][2], adj))
+                adjusted.append(f"{fsa.by_id()[main_id].label} {p}")
+        if adjusted:
+            notes.append("Lease amounts from the lease note are already inside the statement line; taken out of "
+                         + ", ".join(adjusted) + " so they are deducted once.")
+
+    # ------------------------------------------------------------------ what counts as a statement
+    @staticmethod
+    def _drop_non_statements(tables, notes, memory: dict | None = None) -> list:
+        """A table the classifier could not place ('other': no statement wording in its name or lines) feeds
+        the FSA only if its content is statement lines: at least a quarter of its line rows are known FSA lines
+        by synonym or close match. A customer summary, a headcount table or a list of entities is not, and
+        its rows would otherwise go to the model and could land on revenue. Decided from the rows, in code."""
+        out = []
+        for t in tables:
+            if t.classification != "other":
+                out.append(t)
+                continue
+            lines = [r for r in t.rows if not (reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label))]
+            known = sum(1 for r in lines if mapper.deterministic_match(r.label, None, memory or {}) is not None)
+            # a quarter is enough: statement wording outside the synonyms (US GAAP, Ind AS) still goes to the
+            # model; a list of customers, entities or employees has no statement line at all
+            if lines and known * 4 >= len(lines):
+                out.append(t)
+            else:
+                notes.append(f"Not read as a financial statement: {t.where} ({known} of {len(lines)} lines are "
+                             "P&L or balance sheet lines). Set its type in the file panel to include it.")
+        return out
+
+    # ------------------------------------------------------------------ reported statements vs plan
+    @staticmethod
+    def _reported_beats_plan(fin_tables, raw_inputs, notes, row_map=None) -> None:
+        """A plan's columns for a year that a reported statement also covers never feed that year.
+        A reported statement is a P&L or balance sheet table with only actual years (audited accounts);
+        a plan table mixes actuals and projections. The plan's own 'actual' or estimate column for such
+        a year is dropped for that statement, line by line, even where the plan uses a different line
+        (travel shown separately in the plan, inside other expenses in the accounts): otherwise both are
+        counted. Years the reported statements do not cover (older actuals, projections) keep the plan."""
+        # a whole statement, not a part of one (a revenue split): it carries the statement's bottom line
+        ends = {"pnl": {"pbt", "pat"}, "bs": {"total_assets", "total_equity_and_liabilities"}}
+        row_map = row_map or {}
+
+        def whole(t) -> bool:
+            return any((d := row_map.get(r.key)) and d.fsa_id in ends[t.classification] for r in t.rows)
+        reported = {(t.classification, p[2:4]) for t in fin_tables
+                    if t.classification in ("pnl", "bs") and t.periods and not any(p.endswith("E") for p in t.periods)
+                    and whole(t) for p in t.periods}
+        plan_tables = [t for t in fin_tables if any(p.endswith("E") for p in t.periods)
+                       and any(p.endswith("A") for p in t.periods) or t.classification == "projections"]
+        plan_rows = {r.key for t in plan_tables for r in t.rows}
+        plan_groups = {f"{t.file}|{t.sheet or t.page}" for t in plan_tables}    # a plan line's note breakdown
+        if not reported or not plan_rows:
+            return
+        dropped: dict[str, set[str]] = defaultdict(set)
+        by_id = fsa.by_id()
+        for fid, per in raw_inputs.items():
+            stmt = by_id[fid].statement if fid in by_id else None
+            for p in list(per):
+                if (stmt, p[2:4]) not in reported:
+                    continue
+                keep = [e for e in per[p] if getattr(e[3], "key", None) not in plan_rows
+                        and getattr(e[3], "group", None) not in plan_groups]
+                if len(keep) < len(per[p]):
+                    dropped[stmt].add(f"FY{p[2:4]}")
+                    if keep:
+                        per[p] = keep
+                    else:
+                        del per[p]
+        for stmt, years in sorted(dropped.items()):
+            notes.append(f"Plan figures for {', '.join(sorted(years))} not used in the "
+                         f"{'P&L' if stmt == 'pnl' else 'balance sheet'}: the reported statements cover "
+                         f"{'that year' if len(years) == 1 else 'those years'}.")
 
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod
@@ -616,6 +762,10 @@ class DataEntryAgent(Agent):
             li = fsa.by_id().get(d.fsa_id or "") if d else None
             if li is None or li.is_subtotal:
                 continue
+            if self._is_movement_schedule(blk, row):
+                notes.append(f"{blk.ref} of '{row.label}' is a movement schedule (it opens with last year's "
+                             "balance), not a breakdown: the face amount is used.")
+                continue
             face_unit = table_units.get(t.where)
             note_unit = blk.table.unit or face_unit
             if face_unit is None or note_unit is None:
@@ -654,15 +804,22 @@ class DataEntryAgent(Agent):
                     seen[(li.id, mapper.normalise_label(segments.clean(sub.label)))] = (fid, conf, why, method)
                     subs.append((sub, self._decision(sub, blk.table, fid, method, conf,
                                                      f"{blk.ref} of '{row.label}': {why}", li.statement)))
-            # does the note add up to the face, period by period? Only rounding is allowed: a note that is
-            # off by more than half a unit of the face figure is not the same amount.
+            # only lines that land on an FSA input line can replace the face amount: a line left unmapped or
+            # ignored would drop out of the statement, so it never counts towards the note adding up
+            by_id = fsa.by_id()
+            subs = [(sb, sd) for sb, sd in subs if sd.fsa_id in by_id and not by_id[sd.fsa_id].is_subtotal]
+            # do the mapped lines add up to the face, period by period? Within checks.yaml tolerance, and never
+            # less than rounding (half a unit of the face figure)
             ok, note_sum, mismatch = set(), {}, {}
             tol = units.convert(0.5, face_unit, base_unit)
 
+            def same(a, b):
+                return reconcile.close(abs(a), abs(b), scale_abs=tol)
+
             def adds_up(lines, p, fv):
                 vals = [sb.values[p] for sb, _ in lines if p in sb.values]
-                return bool(vals) and abs(abs(units.convert(sum(vals), note_unit, base_unit))
-                                          - abs(units.convert(fv, face_unit, base_unit))) <= tol
+                return bool(vals) and same(units.convert(sum(vals), note_unit, base_unit),
+                                           units.convert(fv, face_unit, base_unit))
             # lines printed after the breakdown is complete (an ageing table, a maturity analysis) are not part
             # of it: when the first k lines already equal the face amount in every year, the rest are left out
             face_ps = [p for p in row.values if any(p in sb.values for sb, _ in subs)]
@@ -681,7 +838,7 @@ class DataEntryAgent(Agent):
                 ns = units.convert(sum(vals), note_unit, base_unit)
                 fb = units.convert(fv, face_unit, base_unit)
                 note_sum[p] = ns
-                if abs(abs(ns) - abs(fb)) <= tol:
+                if same(ns, fb):
                     ok.add(p)
                 else:
                     mismatch[p] = (ns, fb)
@@ -711,6 +868,25 @@ class DataEntryAgent(Agent):
                            "values": {p: round(units.convert(v, note_unit, base_unit), 4) for p, v in s.values.items()}}
                           for s, sd in subs]})
         return plans, views
+
+    @staticmethod
+    def _is_movement_schedule(blk, row) -> bool:
+        """A roll-forward (opening balance, additions, disposals, closing) adds up to the face amount but its
+        lines are movements, not parts of the balance. Told from the figures: its first line equals the face
+        amount of the year before, in every year where both are given."""
+        first = blk.lines[0].values if blk.lines else {}
+        hits = 0
+        for p, v in first.items():
+            prev = f"FY{int(p[2:4]) - 1:02d}{p[-1]}"
+            if prev in row.values:
+                if abs(abs(v) - abs(row.values[prev])) > 0.5:
+                    return False
+                # an opening balance differs from the year's own closing; a part that did not change (a
+                # term loan at 100 both years) equals it, and is a breakdown line, not an opening balance
+                if prev in first and abs(abs(first[prev]) - abs(row.values[prev])) <= 0.5:
+                    return False
+                hits += 1
+        return hits > 0 and any(v for v in first.values())
 
     # ------------------------------------------------------------------ supporting schedules
     @staticmethod
@@ -747,6 +923,15 @@ class DataEntryAgent(Agent):
             counts: dict[str, int] = defaultdict(int)
             for r in t.rows:
                 counts[mapper.normalise_label(r.label)] += 1
+            # rows under an 'Exceptional item(s)' heading, up to the first total or profit line after it
+            exceptional, open_, last_heading = set(), False, None
+            for r in t.rows:
+                if r.heading != last_heading:
+                    last_heading, open_ = r.heading, bool(re.search(r"\bexceptional\b", r.heading or "", re.I))
+                if reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label):
+                    open_ = False
+                elif open_:
+                    exceptional.add(r.key)
             for row in t.rows:
                 # The same label twice in one table ("Borrowings" under non-current and current
                 # liabilities) is decided by its heading, never by the bare label.
@@ -769,6 +954,10 @@ class DataEntryAgent(Agent):
                         decisions.append(d)
                         continue
                 m = mapper.deterministic_match(label_key, hint, memory) if label_key else None
+                if m is None and hint in ("pnl", None) and row.key in exceptional:
+                    # a line printed under the statement's 'Exceptional item(s)' heading is that exceptional item
+                    m = mapper.Match("exceptional_items", "synonym", "high",
+                                     f"Listed under '{row.heading}' on the statement.")
                 if m and dup:
                     m.reasoning = f"'{row.label}' under '{row.heading}': {m.reasoning}"
                 if m is None and reconcile.TOTAL_LABEL.match(row.label):
@@ -776,18 +965,45 @@ class DataEntryAgent(Agent):
                                      "Client total with no identical FSA subtotal: used only to check the "
                                      "client's arithmetic, never as an input.")
                 if m:
-                    d = self._decision(row, t, m.fsa_id, m.method, m.confidence, m.reasoning, hint)
+                    d = self._keep_section(row, self._decision(row, t, m.fsa_id, m.method, m.confidence,
+                                                               m.reasoning, hint))
                     row_map[row.key] = d
                     decisions.append(d)
                 else:
                     pending.append(row)
             if pending:
                 for row, (fid, conf, why, method) in zip(pending, self._llm_map(ctx, t, pending, notes, state)):
-                    d = self._decision(row, t, fid, method, conf, why, hint)
+                    d = self._keep_section(row, self._decision(row, t, fid, method, conf, why, hint))
                     row_map[row.key] = d
                     decisions.append(d)
         mapper.save_client_memory(state.deal.client, learned)
         return decisions, row_map
+
+    @staticmethod
+    def _keep_section(row: SourceRow, d: MappingDecision) -> MappingDecision:
+        """A balance sheet line printed under a non-current heading stays non-current (and a current one
+        current), whatever its label matched: 'Income tax assets (net)' under 'Non-current assets' is not the
+        current tax asset. When the matched FSA line sits on the other side, the line goes to that side's
+        'other' row, and the reasoning says why."""
+        li = fsa.by_id().get(d.fsa_id or "")
+        sec = (getattr(row, "section", "") or "").lower()
+        if li is None or li.is_subtotal or li.statement != "bs" or not sec:
+            return d
+        non_current = bool(re.search(r"non[\s-]?current|long[\s-]?term", sec))
+        side = "assets" if li.section.endswith("assets") else ("liabilities" if li.section.endswith("liabilities") else None)
+        if side is None or li.section.startswith("non_current") == non_current:
+            return d
+        target = {("assets", True): "other_non_current_assets", ("assets", False): "other_current_assets",
+                  ("liabilities", True): "other_non_current_liabilities",
+                  ("liabilities", False): "other_current_liabilities"}[(side, non_current)]
+        # the same line on the right side, when GT has one ('long term investments')
+        twin = mapper.deterministic_match(("long term " if non_current else "short term ") + row.label, "bs", {})
+        if twin and twin.fsa_id in fsa.by_id() and fsa.by_id()[twin.fsa_id].section ==                 f"{'non_' if non_current else ''}current_{side}":
+            target = twin.fsa_id
+        d.fsa_id = target
+        d.reasoning = (f"Under '{row.section}' on the statement, so kept on {fsa.by_id()[target].label} "
+                       f"rather than {li.label}. " + (d.reasoning or ""))
+        return d
 
     def _decision(self, row: SourceRow, t: SourceTable, fid, method, conf, why, hint) -> MappingDecision:
         li = fsa.by_id().get(fid or "")
@@ -812,7 +1028,11 @@ class DataEntryAgent(Agent):
         lines = []
         for i, r in enumerate(rows, 1):
             vals = ", ".join(f"{p}={v:,.1f}" for p, v in list(r.values.items())[:3])
-            lines.append(f"#{i} | {r.label} | heading: {r.heading or '—'} | before: {r.prev_label or '—'} | "
+            head = r.heading or "—"
+            sec = getattr(r, "section", "")
+            if sec and sec != r.heading:
+                head = f"{sec} › {head}"
+            lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '—'} | "
                          f"after: {r.next_label or '—'} | {vals}")
         content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)})\n\n"
                    + (f"{context}\n\n" if context else "") +
