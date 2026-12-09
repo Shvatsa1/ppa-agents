@@ -12,6 +12,7 @@ outside that scope is left without a cached value (Excel computes it as before);
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import statistics
@@ -442,7 +443,9 @@ def _inject(path: Path, results: dict[str, dict[str, object]]) -> None:
     with zipfile.ZipFile(path) as z:
         files = _sheet_files(z)
         by_file = {files[s]: v for s, v in results.items() if s in files}
-        tmp = Path(tempfile.mkstemp(suffix=".xlsx", dir=path.parent)[1])
+        fd, tmp_name = tempfile.mkstemp(suffix=".xlsx", dir=path.parent)
+        os.close(fd)                               # Windows will not move a file whose handle is still open
+        tmp = Path(tmp_name)
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
             for item in z.infolist():
                 data = z.read(item.filename)

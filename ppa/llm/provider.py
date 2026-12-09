@@ -15,6 +15,7 @@ record per attempt. Providers do exactly one attempt each:
   one turn, no session persistence, per-call budget cap. GT's Claude Code settings and hooks stay
   in force: we never pass --bare, --dangerously-skip-permissions or --setting-sources.
 * anthropic   — official SDK, `messages.parse(output_format=Schema)`.
+* azure_openai / openai_compat — official `openai` SDK, Chat Completions with a JSON-schema response format.
 * mock        — canned responses for tests and offline demos.
 
 A policy denial or refusal raises PolicyDenied and is never retried with reworded content.
@@ -154,7 +155,7 @@ class LLMClient:
             record = {"agent": req.agent, "purpose": req.purpose, "call_id": req.call_id,
                       "attempt": attempt, "provider": self.provider.name, "role": req.role}
             try:
-                raw = self.provider.attempt(req, prompt, schema_json)
+                raw = self._attempt_logged(req, attempt, prompt, schema_json)
             except PolicyDenied as exc:
                 self._log(req, record | {"ok": False, "policy_denied": True, "error": str(exc)[:500],
                                          "duration_ms": int((time.monotonic() - t0) * 1000)})
@@ -185,6 +186,39 @@ class LLMClient:
             self._log(req, record | {"ok": True})
             return LLMResult(data=data, raw=raw, attempts=attempt, total_cost_usd=total_cost)
         raise AssertionError("unreachable")
+
+    def _attempt_logged(self, req: LLMRequest, attempt: int, prompt: str, schema_json: dict) -> RawResult:
+        """One provider attempt, with the exchange written verbatim whether it succeeds or fails."""
+        try:
+            raw = self.provider.attempt(req, prompt, schema_json)
+        except Exception as exc:
+            self._exchange(req, attempt, prompt, schema_json, error=f"{type(exc).__name__}: {exc}")
+            raise
+        self._exchange(req, attempt, prompt, schema_json, raw=raw)
+        return raw
+
+    def _exchange(self, req: LLMRequest, attempt: int, prompt: str, schema_json: dict,
+                  raw: RawResult | None = None, error: str | None = None) -> None:
+        """Write the exchange verbatim (system prompt, prompt, schema, raw reply or error) to
+        <cwd>/exchanges/<call_id>-<attempt>.json, before any parsing. Never raises: a logger must not
+        break the call it observes."""
+        try:
+            system = req.system_prompt
+            if system is None and req.system_prompt_file:
+                system = Path(req.system_prompt_file).read_text(encoding="utf-8")
+            rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "agent": req.agent, "purpose": req.purpose,
+                   "call_id": req.call_id, "attempt": attempt, "provider": self.provider.name,
+                   "role": req.role, "system_prompt": system, "prompt": prompt, "schema": schema_json,
+                   "error": error}
+            if raw is not None:
+                rec |= {"model": raw.model, "raw_text": raw.text, "raw_payload": raw.payload,
+                        "extra": raw.extra}
+            d = req.cwd / "exchanges"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{req.call_id}-{attempt}.json").write_text(json.dumps(rec, indent=1, default=str),
+                                                             encoding="utf-8")
+        except Exception:
+            pass
 
     def _log(self, req: LLMRequest, record: dict) -> None:
         with (req.cwd / "calls.jsonl").open("a", encoding="utf-8") as fh:
@@ -362,6 +396,133 @@ class AnthropicProvider:
                          duration_ms=int((time.monotonic() - t0) * 1000))
 
 
+# --------------------------------------------------------------------------- OpenAI / Azure OpenAI / compatible
+
+CLAUDE_ALIASES = set(DEFAULT_ALIASES.values()) | set(ANTHROPIC_MODEL_IDS)
+
+
+class OpenAIProvider:
+    """Chat Completions through the official `openai` SDK.
+
+    * openai_compat — api.openai.com, or any server speaking the same API (vLLM, Ollama, Groq, a GT
+      gateway) via OPENAI_COMPAT_BASE_URL. Model ids come from LLM_MODEL_MAPPING / LLM_MODEL_JUDGEMENT.
+    * azure_openai  — AzureOpenAI client; the "model" is the deployment name: AZURE_OPENAI_DEPLOYMENT_
+      MAPPING / _JUDGEMENT, falling back to AZURE_OPENAI_DEPLOYMENT.
+
+    Structured output: OPENAI_RESPONSE_FORMAT = json_schema (default; non-strict, so pydantic schemas
+    with maxLength/$defs pass unchanged) | json_object (widest server support) | none. The schema also
+    travels in the prompt and pydantic validates the reply, so every mode ends in the same check.
+    No temperature is sent: reasoning models (o-series, gpt-5) reject it.
+    """
+
+    def __init__(self, kind: Literal["openai_compat", "azure_openai"]):
+        import openai  # lazily: only needed when this provider is selected
+        self._openai = openai
+        self.name = kind
+        kwargs: dict[str, Any] = {}
+        proxy, ca = setting("HTTPS_PROXY"), setting("CA_BUNDLE")
+        if proxy or ca:
+            http_kwargs: dict[str, Any] = {}
+            if proxy:
+                http_kwargs["proxy"] = proxy
+            if ca:
+                http_kwargs["verify"] = ca
+            kwargs["http_client"] = openai.DefaultHttpxClient(**http_kwargs)
+        timeout = float(setting("LLM_TIMEOUT_SECONDS", "180"))
+        if kind == "azure_openai":
+            endpoint, key = setting("AZURE_OPENAI_ENDPOINT"), setting("AZURE_OPENAI_API_KEY")
+            if not endpoint:
+                raise LLMError("AZURE_OPENAI_ENDPOINT is not set")
+            if not key and not setting("AZURE_OPENAI_AD_TOKEN"):
+                raise LLMError("set AZURE_OPENAI_API_KEY, or AZURE_OPENAI_AD_TOKEN for Entra ID sign-in")
+            self.client = openai.AzureOpenAI(
+                azure_endpoint=endpoint, api_key=key or None, timeout=timeout,
+                api_version=setting("AZURE_OPENAI_API_VERSION", "2024-10-21"), **kwargs)
+        else:
+            self.client = openai.OpenAI(base_url=setting("OPENAI_COMPAT_BASE_URL") or None,
+                                        api_key=setting("OPENAI_COMPAT_API_KEY") or setting("OPENAI_API_KEY")
+                                        or "not-needed", timeout=timeout, **kwargs)
+        self.response_format = (setting("OPENAI_RESPONSE_FORMAT", "json_schema") or "json_schema").lower()
+        self.token_param = setting("OPENAI_TOKEN_PARAM", "max_completion_tokens") or "max_completion_tokens"
+
+    def describe(self) -> dict:
+        return {"provider": self.name, "base_url": str(getattr(self.client, "base_url", "")),
+                "response_format": self.response_format}
+
+    def model_for(self, req: LLMRequest) -> str:
+        role = req.role.upper()
+        if self.name == "azure_openai":
+            model = (req.model or setting(f"AZURE_OPENAI_DEPLOYMENT_{role}") or setting("AZURE_OPENAI_DEPLOYMENT"))
+            if not model:
+                raise LLMError(f"no Azure deployment for role '{req.role}': set AZURE_OPENAI_DEPLOYMENT")
+            return model
+        model = req.model or setting(f"LLM_MODEL_{role}")
+        if not model or model in CLAUDE_ALIASES:
+            raise LLMError(f"LLM_MODEL_{role} must name a model this endpoint serves (got '{model}'); "
+                           "the Claude aliases only apply to claude_code and anthropic")
+        return model
+
+    def _response_format(self, req: LLMRequest, schema_json: dict) -> dict | None:
+        if self.response_format == "json_object":
+            return {"type": "json_object"}
+        if self.response_format == "json_schema":
+            return {"type": "json_schema", "json_schema": {
+                "name": re.sub(r"[^A-Za-z0-9_-]", "_", req.schema.__name__)[:64],
+                "schema": schema_json, "strict": False}}
+        return None
+
+    def attempt(self, req: LLMRequest, prompt: str, schema_json: dict) -> RawResult:
+        model = self.model_for(req)
+        system = req.system_prompt
+        if system is None and req.system_prompt_file:
+            system = Path(req.system_prompt_file).read_text(encoding="utf-8")
+        kwargs: dict[str, Any] = {
+            "model": model, self.token_param: 16000,
+            "messages": [{"role": "system", "content": system or "You return JSON only."},
+                         {"role": "user", "content": prompt}]}
+        fmt = self._response_format(req, schema_json)
+        if fmt:
+            kwargs["response_format"] = fmt
+        o = self._openai
+        t0 = time.monotonic()
+        try:
+            resp = self.client.chat.completions.create(**kwargs)
+        except o.PermissionDeniedError as exc:
+            raise PolicyDenied(str(exc)) from exc
+        except o.BadRequestError as exc:
+            # Azure returns its content filter as a 400 with code content_filter
+            detail = f"{exc} {getattr(exc, 'code', '')} {getattr(exc, 'body', '')}"
+            if "content_filter" in detail or "content management policy" in detail.lower():
+                raise PolicyDenied(str(exc)[:800]) from exc
+            raise LLMError(f"{self.name} API error 400: {str(exc)[:500]}") from exc
+        except o.APIStatusError as exc:
+            raise LLMError(f"{self.name} API error {exc.status_code}: {str(exc)[:500]}") from exc
+        except o.APIConnectionError as exc:
+            raise LLMError(f"{self.name} connection error: {exc}") from exc
+        if not resp.choices:
+            raise LLMError(f"{self.name} returned no choices")
+        choice = resp.choices[0]
+        msg = choice.message
+        if getattr(msg, "refusal", None):
+            raise PolicyDenied(f"model refused: {msg.refusal[:500]}")
+        if choice.finish_reason == "content_filter":
+            raise PolicyDenied("reply withheld by the provider's content filter")
+        if choice.finish_reason == "length":
+            raise LLMError(f"{self.name} reply cut off at the token limit")
+        u = resp.usage
+        cost = None
+        p_in, p_out = setting("OPENAI_PRICE_IN_PER_M"), setting("OPENAI_PRICE_OUT_PER_M")
+        if u and p_in and p_out:
+            cost = round((u.prompt_tokens * float(p_in) + u.completion_tokens * float(p_out)) / 1e6, 6)
+        details = getattr(u, "prompt_tokens_details", None) if u else None
+        return RawResult(text=msg.content or "", model=resp.model or model, cost_usd=cost,
+                         input_tokens=u.prompt_tokens if u else None,
+                         output_tokens=u.completion_tokens if u else None,
+                         cache_read_tokens=getattr(details, "cached_tokens", None),
+                         duration_ms=int((time.monotonic() - t0) * 1000),
+                         extra={"finish_reason": choice.finish_reason})
+
+
 # --------------------------------------------------------------------------- mock
 
 class MockProvider:
@@ -403,9 +564,8 @@ def get_provider(name: str | None = None) -> Provider:
         return AnthropicProvider()
     if name == "mock":
         return MockProvider()
-    if name in ("azure_openai", "openai_compat"):
-        raise LLMError(f"provider '{name}' is declared but not built yet (needs approval to add a "
-                       "non-Anthropic client); use claude_code or anthropic")
+    if name in ("azure_openai", "openai_compat", "openai"):
+        return OpenAIProvider("openai_compat" if name == "openai" else name)
     raise LLMError(f"unknown LLM_PROVIDER '{name}'")
 
 
