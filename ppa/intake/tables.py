@@ -21,6 +21,10 @@ from ppa.intake.units import detect_unit
 DERIVED_LABEL = re.compile(r"(%|(?<!gross )(?<!contribution )\bmargin\b|\bgrowth\b|\bratio\b|per share|\beps\b|\bdays\b|\byoy\b|\bcagr\b)", re.I)
 NOTE_REF = re.compile(r"\(?\s*(?:refer\s+)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*\)?", re.I)
 NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
+# a column for part of a year (a quarter, a half, nine months, year-to-date): not a full-year period
+PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[12]h|(?:[1-9]|1[01])m(?=\s*(?:fy|\d|ended|$))|ytd|qtd|mtd|ltm|"
+                          r"ttm|quarter|half[- ]year|(?:[1-9]|1[01]|one|two|three|four|five|six|seven|eight|nine|"
+                          r"ten|eleven)[\s-]*months?)(?:\b|(?=fy))", re.I)
 KIND_CELL = re.compile(r"^\s*\(?(actuals?|audited|reported|a|projected|projections?|proj|forecast|budget|"
                        r"estimated?|e|p|f|plan)\)?\s*$", re.I)
 
@@ -51,6 +55,7 @@ class SourceTable:
     classification_confidence: str = "low"
     title: str = ""
     footnotes: list[str] = field(default_factory=list)   # text printed under the table ("figures include ...")
+    kinds_stated: bool = True             # False: no column says actual/estimate; the sheet's default was used
 
     @property
     def where(self) -> str:
@@ -85,7 +90,8 @@ def _text(v: Any) -> str:
 # --------------------------------------------------------------------------- grid -> table
 
 def _period_cells(cells: list[Any]) -> dict[int, Period]:
-    found = {i: p for i, c in enumerate(cells) if (p := parse_period(c)) is not None}
+    found = {i: p for i, c in enumerate(cells) if (p := parse_period(c)) is not None
+             and not (isinstance(c, str) and PARTIAL_YEAR.search(c))}
     # A bare number (e.g. 2023) only counts as a period if neighbours are periods too.
     if len(found) < 2:
         return {}
@@ -228,7 +234,8 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
         return None
     return SourceTable(file=file, sheet=sheet, page=page, orientation="columns", unit=unit,
                        unit_evidence=unit_ev, periods=list(labels.values()), rows=rows, title=title,
-                       footnotes=[x for x in trailing if len(x) > 12])
+                       footnotes=[x for x in trailing if len(x) > 12],
+                       kinds_stated=any((pcols[c].kind or kinds.get(c)) for c in pcols))
 
 
 # --------------------------------------------------------------------------- file readers
@@ -251,11 +258,16 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                 continue
             grid = [list(r) for r in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 400),
                                                   max_col=min(ws.max_column, 60), values_only=True)]
+            grid, hidden = _spread_merged_labels(ws, grid)
+            if hidden:
+                notes.append(f"Skipped {hidden} hidden column(s) on '{ws.title}' in {display_name}.")
             t = extract_grid(grid, display_name, ws.title, None,
                              lambda r, c: f"{get_column_letter(c + 1)}{r + 1}",
                              default_kind=_default_kind(ws.title, sheet_overrides.get(ws.title)))
             if t:
+                _unit_from_sheet_name(t)
                 tables.append(_classify(t, sheet_overrides.get(ws.title)))
+        _kinds_from_sibling_sheets(tables)
     elif ext == ".xls":
         import xlrd
         book = xlrd.open_workbook(str(path))
@@ -268,7 +280,9 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                              lambda r, c: f"{get_column_letter(c + 1)}{r + 1}",
                              default_kind=_default_kind(sh.name, sheet_overrides.get(sh.name)))
             if t:
+                _unit_from_sheet_name(t)
                 tables.append(_classify(t, sheet_overrides.get(sh.name)))
+        _kinds_from_sibling_sheets(tables)
     elif ext == ".csv":
         with path.open(encoding="utf-8-sig", errors="replace", newline="") as fh:
             grid = [row[:60] for _, row in zip(range(400), csv.reader(fh))]
@@ -281,10 +295,82 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
     return tables, notes
 
 
+def _spread_merged_labels(ws, grid: list[list[Any]]) -> tuple[list[list[Any]], int]:
+    """A header cell merged across several columns ('Actuals' over FY23–FY25) belongs to every column it
+    spans, but only its first cell holds the text: copy that text into the rest of the span. Only text
+    merged along one row is spread; a merged figure is never copied into another column. Hidden columns
+    (an old estimate the client kept out of view) are blanked, as hidden sheets are skipped."""
+    for rng in ws.merged_cells.ranges:
+        if rng.min_row != rng.max_row or rng.min_row > len(grid):
+            continue
+        row = grid[rng.min_row - 1]
+        v = row[rng.min_col - 1] if rng.min_col - 1 < len(row) else None
+        if not isinstance(v, str) or parse_number(v) is not None:
+            continue
+        for c in range(rng.min_col, min(rng.max_col, len(row)) + 1):
+            if row[c - 1] in (None, ""):
+                row[c - 1] = v
+    hidden = set()
+    for dim in ws.column_dimensions.values():
+        if dim.hidden and dim.min:
+            hidden |= set(range(dim.min, (dim.max or dim.min) + 1))
+    hidden = {c for c in hidden if c <= (len(grid[0]) if grid else 0)}
+    used = {c for c in hidden if any(c - 1 < len(r) and r[c - 1] not in (None, "") for r in grid)}
+    for r in grid:
+        for c in hidden:
+            if c - 1 < len(r):
+                r[c - 1] = None
+    return grid, len(used)
+
+
+def _unit_from_sheet_name(t: SourceTable) -> None:
+    """No unit caption in the sheet itself: the sheet's name often carries it ('BS (INR Cr)')."""
+    # only a name that states a currency or a bracketed unit: 'CR Analysis' is not in crore
+    if t.unit is None and t.sheet and re.search(r"\(|\b(?:inr|rs\.?|usd|rupees?)\b|₹|\$", t.sheet, re.I):
+        u = detect_unit([t.sheet])
+        if u:
+            t.unit, t.unit_evidence = u, f"sheet name '{t.sheet}'"
+
+
+def _kinds_from_sibling_sheets(tables: list[SourceTable]) -> None:
+    """A sheet whose columns are plain years (dates, 'FY27') says nothing about actual vs projected, so
+    every column took the sheet's default (actual). In a workbook where another sheet marks its years
+    (Actuals | Projections, FY26E), the same years carry the same marks here, and a year later than the
+    workbook's last marked actual is a projection."""
+    marked: dict[int, str] = {}
+    for t in tables:
+        if t.kinds_stated:
+            for p in t.periods:
+                marked.setdefault(int(p[2:4]), p[-1])
+    if set(marked.values()) != {"A", "E"}:      # the workbook must mark both, or there is nothing to copy
+        return
+    last_actual = max((y for y, k in marked.items() if k == "A"), default=None)
+    plan_years = {y for y, k in marked.items() if k == "E"}
+    for t in tables:
+        # only a sheet that runs over the plan's projection years is part of the plan (a plan balance sheet);
+        # an audited sheet for a few years is not, even when its last year is past the plan's last actual
+        if t.kinds_stated or not plan_years <= {int(p[2:4]) for p in t.periods}:
+            continue
+        relabel = {}
+        for p in t.periods:
+            y = int(p[2:4])
+            kind = marked.get(y) or ("E" if last_actual is not None and y > last_actual else p[-1])
+            relabel[p] = p[:-1] + kind
+        if all(a == b for a, b in relabel.items()) or len(set(relabel.values())) < len(relabel):
+            continue
+        t.periods = [relabel[p] for p in t.periods]
+        for r in t.rows:
+            r.values = {relabel.get(p, p): v for p, v in r.values.items()}
+            r.cells = {relabel.get(p, p): c for p, c in r.cells.items()}
+        if all(p.endswith("E") for p in t.periods) and t.classification in ("pnl", "bs", "other"):
+            t.classification = "projections"
+
+
 def _default_kind(name: str, override: str | None) -> str:
     if override == "projections":
         return "E"
-    return "E" if re.search(r"projection|forecast|budget|plan|bp\b|pfi", name, re.I) else "A"
+    # whole words: "Property, plant and equipment" on a statement page is not a plan
+    return "E" if re.search(r"\b(?:projections?|forecasts?|budgets?|plans?|bp|pfi)\b", name, re.I) else "A"
 
 
 def _classify(t: SourceTable, override: str | None) -> SourceTable:
