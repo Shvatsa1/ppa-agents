@@ -621,29 +621,42 @@ class DataEntryAgent(Agent):
     def _plan_cross_check(self, tables, row_map, table_units, base_unit, flat, reported_periods,
                           plan_groups) -> list[Question]:
         """A plan's 'actual' column for a year the reported statements give is never a source; it is only
-        compared. Its own totals (revenue, profit, total assets, equity, equity and liabilities) are checked
-        against the same totals built from the reported figures, and any difference is one question."""
-        keys = ("revenue_from_operations", "pbt", "pat", "total_assets", "total_equity",
-                "total_equity_and_liabilities")
+        compared. Each plan line is checked against the line of the same name in a reported statement for
+        that year, as the client printed it (not as rebuilt on GT's FSA); any difference is one question."""
+        def key(t):
+            return f"{t.file}|{t.sheet or t.page}"
+
+        def norm(label):
+            return mapper.normalise_label(segments.clean(label))
+
+        reported: dict[tuple[str, str], list[float]] = defaultdict(list)
+        for t in tables:
+            unit = table_units.get(t.where)
+            if unit is None or key(t) in plan_groups:
+                continue
+            for r in t.rows:
+                for p, v in r.values.items():
+                    try:
+                        reported[(norm(r.label), p)].append(units.convert(v, unit, base_unit))
+                    except ValueError:
+                        pass
+        # a name printed twice for one year (borrowings under non-current and current) has no single figure
+        reported = {k: v[0] for k, v in reported.items() if len(v) == 1}
         diffs = []
         for t in tables:
             unit = table_units.get(t.where)
-            if unit is None or f"{t.file}|{t.sheet or t.page}" not in plan_groups:
+            if unit is None or key(t) not in plan_groups:
                 continue
             for r in t.rows:
-                d = row_map.get(r.key)
-                if not d or d.fsa_id not in keys:
-                    continue
                 for p, v in r.values.items():
-                    if p not in reported_periods:
+                    ours = reported.get((norm(r.label), p)) if p in reported_periods else None
+                    if ours is None:
                         continue
-                    built = fsa.compute_subtotals({k: x[p] for k, x in flat.items() if p in x})
-                    ours = built.get(d.fsa_id, flat.get(d.fsa_id, {}).get(p))
                     try:
                         theirs = units.convert(v, unit, base_unit)
                     except ValueError:
                         continue
-                    if ours is not None and not reconcile.close(abs(theirs), abs(ours)):
+                    if not reconcile.close(theirs, ours):
                         diffs.append(f"{r.label} {p}: plan {reconcile.fmt(theirs)} vs reported {reconcile.fmt(ours)}")
         if not diffs:
             return []
