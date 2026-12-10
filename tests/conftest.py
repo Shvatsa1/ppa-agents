@@ -122,3 +122,45 @@ def linked_value(wb, sheet: str, coord: str):
     md, col, r0, r1, key = wb[m.group(1)], ci(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5).lower()
     return round(sum(md.cell(r, col).value or 0 for r in range(r0, min(r1, md.max_row) + 1)
                      if str(md.cell(r, 5).value or "").lower() == key), 6)
+
+
+# ---------------------------------------------------------------------------- customer attrition fixtures
+@pytest.fixture(scope="session")
+def customer_files(tmp_path_factory):
+    """Synthetic customer revenue files, generated per test session (never committed)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "make_customer_files", ROOT / "tests" / "fixtures" / "customers" / "make_customer_files.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    files = mod.make_all(tmp_path_factory.mktemp("customers"))
+    files["module"] = mod
+    return files
+
+
+# recorded judgements for the ambiguous name pairs (what a model answered for these invented names)
+PAIR_ANSWERS = {
+    frozenset({"Fenwick Hydraulics Ltd", "Fenwick Hydraulic Ltd"}): "same",
+    frozenset({"Ostrava Glassworks", "Ostrava Glasswork"}): "same",
+    frozenset({"Kilnworth Refractories", "Kilnworth Refractory"}): "same",
+    frozenset({"Sterling Paints Pvt Ltd", "Sterling Prints Pvt Ltd"}): "different",
+}
+
+
+def cr_reply(req):
+    if req.agent == "data_entry":
+        return _mapping_reply(req)
+    if req.agent == "customer_relationships" and req.purpose.startswith("pairs"):
+        out = []
+        for n, a, b in re.findall(r"^#(\d+) \| ([^|]+) \| ([^|]+) \|", req.user_content, re.M):
+            v = PAIR_ANSWERS.get(frozenset({a.strip(), b.strip()}), "unsure")
+            out.append({"pair": int(n), "verdict": v, "reason": "recorded answer"})
+        return {"verdicts": out}
+    raise llm_provider.LLMError("no recording")
+
+
+@pytest.fixture
+def cr_llm(monkeypatch):
+    mock = llm_provider.MockProvider(cr_reply)
+    monkeypatch.setattr(llm_provider, "get_provider", lambda name=None: mock)
+    return mock

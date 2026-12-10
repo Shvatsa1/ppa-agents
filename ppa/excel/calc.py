@@ -7,8 +7,10 @@ result next to its formula. The formulas stay in place and remain the authority:
 recalculation on load (fullCalcOnLoad), so the stored results only matter where nothing recalculates.
 
 Scope: the formula shapes GT's FSA template and our links use: cell / range / cross-sheet references,
-+ - * / ^ & and comparisons, SUM, SUMIF, SUMIFS, AVERAGE, MEDIAN, MAX, MIN, IFERROR, ABS, ROUND. A formula
-outside that scope is left without a cached value (Excel computes it as before); nothing is guessed.
++ - * / ^ & and comparisons, SUM, SUMIF, SUMIFS, AVERAGE, MEDIAN, MAX, MIN, IFERROR, ABS, ROUND, and (for the
+Attrition sheet) IF, AND, OR, COUNTIF, ROUNDUP, ROUNDDOWN, INDEX, MATCH (exact) and SUMPRODUCT. A formula
+outside that scope, or inside a circular chain (CR's tax amortisation block), is left without a cached value
+(Excel computes it as before); nothing is guessed.
 """
 from __future__ import annotations
 
@@ -231,6 +233,8 @@ class Calc:
                 if self._take()[1] != ",":
                     raise Unsupported("IFERROR")
                 self._skip_arg()
+                if self._take()[1] != ")":              # the closing bracket (was left unread before)
+                    raise Unsupported("IFERROR")
                 return v
             except XlError:
                 self.i = start
@@ -239,7 +243,93 @@ class Calc:
                 v = self._scalar(self._cmp())
                 self._take()                            # ")"
                 return v
+        if name == "IF":                                # lazy, as Excel: the branch not taken is never evaluated
+            cond = self._scalar(self._cmp())
+            if isinstance(cond, str):
+                raise XlError("#VALUE!")
+            truthy = bool(_num(cond)) if cond is not None else False
+            if self._take()[1] != ",":
+                raise Unsupported("IF")
+            if truthy:
+                v = self._scalar(self._cmp())
+                if self._peek()[1] == ",":
+                    self._take()
+                    self._skip_arg()
+            else:
+                self._skip_arg()
+                if self._peek()[1] == ",":
+                    self._take()
+                    v = self._scalar(self._cmp())
+                else:
+                    v = False
+            if self._take()[1] != ")":
+                raise Unsupported("IF")
+            return v
         args = self._args()
+        if name in ("AND", "OR"):
+            flags = []
+            for a in args:
+                vals = self.values(a) if isinstance(a, Range) else [self._scalar(a)]
+                for v in vals:
+                    if isinstance(v, str) and isinstance(a, Range):
+                        continue                         # text in a range is ignored
+                    if isinstance(v, str):
+                        raise XlError("#VALUE!")
+                    if v is None and isinstance(a, Range):
+                        continue
+                    flags.append(bool(_num(v)))
+            if not flags:
+                raise XlError("#VALUE!")
+            return all(flags) if name == "AND" else any(flags)
+        if name == "COUNTIF":
+            rng, test = args[0], _criterion(self._scalar(args[1]))
+            if not isinstance(rng, Range):
+                raise Unsupported("COUNTIF needs a range")
+            return float(sum(1 for v in self.values(rng) if test(v)))
+        if name in ("ROUNDUP", "ROUNDDOWN"):
+            x, d = _num(self._scalar(args[0])), int(_num(self._scalar(args[1]))) if len(args) > 1 else 0
+            return _round_dir(x, d, up=name == "ROUNDUP")
+        if name == "INDEX":
+            rng = args[0]
+            if not isinstance(rng, Range):
+                raise Unsupported("INDEX needs a range")
+            h, w = rng.shape()
+            i = int(_num(self._scalar(args[1]))) if len(args) > 1 else 0
+            j = int(_num(self._scalar(args[2]))) if len(args) > 2 else 0
+            if len(args) == 2 and h == 1:               # a single row: the one index is the column
+                i, j = 1, i
+            elif len(args) == 2 and w == 1:
+                j = 1
+            if not (1 <= i <= h and 1 <= j <= w):
+                raise XlError("#REF!")
+            return self.value(rng.sheet, rng.r1 + i - 1, rng.c1 + j - 1)
+        if name == "MATCH":
+            want, rng = self._scalar(args[0]), args[1]
+            kind = int(_num(self._scalar(args[2]))) if len(args) > 2 else 1
+            if kind != 0 or not isinstance(rng, Range):
+                raise Unsupported("MATCH (exact match on a range only)")
+            for n, v in enumerate(self.values(rng), 1):
+                if v is None or want is None:
+                    continue
+                if isinstance(v, str) and isinstance(want, str):
+                    if v.lower() == want.lower():
+                        return float(n)
+                elif not isinstance(v, str) and not isinstance(want, str) and _num(v) == _num(want):
+                    return float(n)
+            raise XlError("#N/A")
+        if name == "SUMPRODUCT":
+            if not args or any(not isinstance(a, Range) for a in args):
+                raise Unsupported("SUMPRODUCT needs ranges")
+            if any(a.shape() != args[0].shape() for a in args):
+                raise XlError("#VALUE!")
+            cols = [self.values(a) for a in args]
+            total = 0.0
+            for vals in zip(*cols):
+                p = 1.0
+                for v in vals:
+                    p *= float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+                total += p
+            return total
         if name in ("SUM", "AVERAGE", "MEDIAN", "MAX", "MIN"):
             nums = self._numbers(args)
             if name == "SUM":
@@ -322,6 +412,16 @@ def _num(v) -> float:
         except ValueError:
             raise XlError("#VALUE!") from None
     raise XlError("#VALUE!")
+
+
+def _round_dir(x: float, digits: int, up: bool) -> float:
+    """Excel's ROUNDUP / ROUNDDOWN: away from / towards zero. The scaled value is first rounded to 9
+    decimals so binary noise does not push it over a step (ROUNDUP(0.07, 2) is 0.07, not 0.08)."""
+    import math
+    scale = 10.0 ** digits
+    s = round(abs(x) * scale, 9)
+    s = math.ceil(s) if up else math.floor(s)
+    return math.copysign(s / scale, x) if s else 0.0
 
 
 def _text(v) -> str:

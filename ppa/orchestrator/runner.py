@@ -147,6 +147,7 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
         store.save(state, snapshot_dir=run_dir)
 
     _export(state, ctx)
+    _export_model(state, ctx)
     store.log_event(state, RunEvent(kind="run_end", message=f"run {run_ts}"))
     store.save(state, snapshot_dir=run_dir)
     return state
@@ -170,6 +171,37 @@ def _export(state: DealState, ctx: RunContext) -> None:
     except Exception as exc:
         store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
                                         message=f"workbook export failed: {type(exc).__name__}: {exc}",
+                                        data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+def _export_model(state: DealState, ctx: RunContext) -> None:
+    """The full GT model (model.xlsx) once the Customer Attrition & Relationships agent has written its inputs.
+    Fallback route: Data Entry's output.xlsx stays as it is; its Master Data / FSA sheets are copied into the
+    full template (ppa.excel.attrition_cr.export_model). With RECALC_BACKEND=xlwings the file is recalculated
+    in Excel and checked."""
+    cr = (state.intangibles or {}).get("customer_relationships") or {}
+    if not cr.get("workbook_inputs"):
+        return
+    open_blocking = [q for q in state.questions if q.agent == "customer_relationships" and q.blocking and not q.answer]
+    if open_blocking:          # a blocked agent must not leave a complete-looking model behind
+        state.output_report = {**(state.output_report or {}), "model": {
+            "path": None, "notes": [f"Model file not written: {len(open_blocking)} blocking question(s) open."]}}
+        return
+    try:
+        from ppa.excel import attrition_cr
+        out = ctx.run_dir / "model.xlsx"
+        de_out = store.deal_dir(state.deal.id) / state.output_workbook if state.output_workbook else None
+        report = attrition_cr.export_model(state, ctx.upload_dir, out, de_out)
+        report["path"] = f"{ctx.run_ts}/model.xlsx"
+        from ppa.excel import recalc
+        if recalc.backend() == "xlwings":
+            report["verification"] = attrition_cr.verify_model(out, cr)
+        state.output_report = {**(state.output_report or {}), "model": report}
+        store.log_event(state, RunEvent(kind="info", agent="customer_relationships",
+                                        message=f"Full model written: {report['path']}", data=report))
+    except Exception as exc:
+        store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
+                                        message=f"model export failed: {type(exc).__name__}: {exc}",
                                         data={"traceback": traceback.format_exc()[-2000:]}))
 
 

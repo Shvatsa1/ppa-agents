@@ -16,7 +16,7 @@ from ppa.state.models import FileRecord, RunEvent
 router = APIRouter()
 
 MAX_BYTES = 200 * 1024 * 1024
-ROLES = {"client_data", "template", "spa", "deal_doc", "market_data", "other"}
+ROLES = {"client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other"}
 
 
 def _files_panel(request: Request, deal_id: str):

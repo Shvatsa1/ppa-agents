@@ -89,7 +89,8 @@ class FileRecord(BaseModel):
     # client_data: financials, projections, customer list, order book, headcount, fixed asset register
     # spa: the share purchase agreement · deal_doc: funds flow, closing statement, disclosure letter
     # market_data: Capital IQ / Bloomberg peer export, Rf / ERP / size premium / CRP tables
-    role: Literal["client_data", "template", "spa", "deal_doc", "market_data", "other"] = "client_data"
+    # customer_list: customer-wise revenue by year (Customer Attrition & Relationships agent)
+    role: Literal["client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other"] = "client_data"
     sheets: list[SheetProfile] = []
     pages: int | None = None
     profile_error: str | None = None

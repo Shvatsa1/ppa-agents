@@ -147,6 +147,71 @@ SPECS: list[AgentSpec] = [
         human_in_loop=["Confirm low-confidence mappings", "Confirm units when no caption"],
     ),
     AgentSpec(
+        name="customer_relationships", title="Customer Attrition & Relationships", phase=2,
+        reads=["files", "financials", "supporting", "deal.base_unit"],
+        writes=["intangibles.customer_relationships"], required=["financials", "supporting"],
+        purpose="Turn the client's customer-wise revenue file (any layout) into GT's Attrition sheet, with "
+                "duplicate names merged, so the CR sheet values customer relationships by GT's formulas.",
+        responsibilities=[
+            "Read customer revenue in any layout (years across, long monthly, one sheet per year); drop total "
+            "and blank rows; keep credit notes as their own rows.",
+            "Detect the unit from the caption, else from the ratio to FSA revenue; convert to the base unit.",
+            "Merge duplicate customer names: exact after normalising automatically; every other merge only "
+            "after the consultant confirms; group companies and other countries never merged.",
+            "Tie the customer total to FSA total revenue per year (9% tolerance).",
+            "Size the Attrition sheet to customers x years (years - 1 attrition, new and existing columns) "
+            "and fill its input cells; the template's formulas compute attrition, renewal probability, "
+            "new-customer share and existing-customer growth.",
+        ],
+        tasks=[
+            "Save each customer file byte for byte with a sidecar before parsing.",
+            "Read the layout by rules; one model call (mapping) only when no customer or year column is found.",
+            "Normalise names; score close pairs (name similarity, revenue handover, identifiers); one batched "
+            "model call (judgement) for the middle band; a model 'same' is only a suggestion.",
+            "Recompute lost, new and existing revenue in Python for checks and questions only.",
+            "Tie-out; questions; state with provenance. The runner writes model.xlsx after the run.",
+        ],
+        outcome="intangibles.customer_relationships: customer table with provenance, merge map, base year, "
+                "lost / new / existing revenue and rates (checks only), tie-out, checks; model.xlsx with "
+                "Attrition filled and Inputs_v2 C143 set.",
+        inputs=[
+            In("Customer-wise revenue", "upload:customer_list", "files", ".xlsx/.xls/.csv", False,
+               "A customer sheet inside a client_data file, classified by Data Entry, is read too."),
+            In("FSA total revenue by year", "agent:data_entry", "financials", "FSA P&L row 15", True),
+            In("Location of the customer list", "agent:data_entry", "supporting", "{customer_list}", True),
+            In("Base unit", "deal", "deal.base_unit", "unit code", False),
+            In("Merge confirmations, threshold, attrition override, SG&A share", "analyst", None,
+               "answers; Inputs_v2 C144, C145, C148", False),
+        ],
+        outputs=[
+            Out("Clean customer table, merge map, attrition, new share, growth, tie-out",
+                "intangibles.customer_relationships",
+                "{customers, merge_map, base_year, years, lost, new, existing, rates, tie_out, checks}",
+                "Attrition, Inputs_v2 C143"),
+        ],
+        checks=[
+            Check("No customer revenue file", "Blocking question asking for it", True),
+            Check("No FSA total revenue", "Blocking question pointing to Data Entry", True),
+            Check("Only one year of customer data", "Blocking question: more years or a rate", True),
+            Check("Customer total more than 9% from FSA revenue in a year", "Blocking question listing the "
+                  "years and the customers with the largest change", True),
+            Check("Model call failed (layout or name pairs)", "Blocking question; pairs raised to the "
+                  "consultant", True),
+            Check("No unit caption and no unit within 15% of FSA revenue", "Question with unit options"),
+            Check("Merging changes total revenue; a customer lost twice; lost above base revenue",
+                  "Check fails; recorded"),
+        ],
+        tools=["customer revenue reader", "unit detection and conversion", "name normaliser and pair scorer "
+               "(difflib)", "per-client merge map", "Attrition resizer and writer", "attrition statistics "
+               "(check only)"],
+        model="Rules first; mapping role only for unreadable layouts; judgement role for ambiguous name pairs.",
+        tabs=["Attrition", "Inputs_v2 (C143)"],
+        human_in_loop=["Confirm every non-exact merge", "Tie-out above 9%", "Attrition threshold and override",
+                       "SG&A share"],
+        open_points=["GT's lost-customer rule (setting CR_LOST_RULE)", "Order book moves to a Customer "
+                     "Contracts agent", "Vishal's further step (placeholder)"],
+    ),
+    AgentSpec(
         name="spa_reader", title="SPA Reader", phase=1,
         reads=["files", "deal.base_unit"], writes=["consideration", "deal.valuation_date"], required=["files"],
         purpose="Extract the consideration and key deal terms from the SPA and deal documents, every item "
@@ -498,7 +563,8 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="mpeem", title="MPEEM Intangibles", phase=3,
-        reads=["identification", "dcf", "wacc", "financials", "supporting", "intangibles.rfr"],
+        reads=["identification", "dcf", "wacc", "financials", "supporting", "intangibles.rfr",
+               "intangibles.customer_relationships"],
         writes=["intangibles.mpeem", "intangibles.contributory_assets", "intangibles.workforce"],
         required=["identification", "dcf", "wacc", "financials"],
         purpose="Value customer relationships and order backlog by MPEEM, including the contributory asset "
@@ -507,12 +573,11 @@ SPECS: list[AgentSpec] = [
             "Assembled workforce: headcount x (recruiting + training + lost productivity) per grade.",
             "Contributory asset charges: NWC and fixed assets as % of revenue x required return; workforce x "
             "return; brand at the post-tax royalty from RFR.",
-            "Customer relationships: existing-customer revenue x (1 - attrition)^t, less backlog revenue, x "
-            "margin, tax, less CAC, PV + TAB.",
+            "Customer relationships valuation inputs come from the Customer Attrition & Relationships agent; "
+            "CR is computed by GT's formulas.",
             "Order backlog: order-book revenue, short life, no brand charge.",
-            "Attrition from customer history when available, else analyst question.",
         ],
-        tasks=["Parse customer list (attrition) and order book.", "Workforce value.",
+        tasks=["Parse the order book.", "Workforce value.",
                "CAC table.", "CR and CC cash flows -> template; read back values."],
         outcome="intangibles.mpeem (CR, CC values and inputs), intangibles.contributory_assets, "
                 "intangibles.workforce.",
@@ -522,6 +587,8 @@ SPECS: list[AgentSpec] = [
             In("Asset discount rates", "agent:wacc", "wacc", "asset_rates", True),
             In("NWC and fixed assets % of revenue", "agent:data_entry", "financials", "FSA BS grids", True),
             In("Customer list, order book, headcount", "agent:data_entry", "supporting", "inventory", False),
+            In("CR inputs (attrition, renewal, new-customer share, growth)", "agent:customer_relationships",
+               "intangibles.customer_relationships", "rates", False),
             In("Brand post-tax royalty", "agent:rfr", "intangibles.rfr", "brand_cac_rate", False,
                "Brand CAC omitted (with note) if no trade name is valued."),
             In("Recruiting/training cost per grade", "analyst", None, "per grade", False),
@@ -534,8 +601,7 @@ SPECS: list[AgentSpec] = [
             Out("Assembled workforce value", "intangibles.workforce", "Val[float] (in goodwill, CAC only)",
                 "Workforce"),
         ],
-        checks=[Check("No customer history and no attrition answer", "Blocking question", True),
-                Check("Brand valued but RFR not yet run", "Agent blocked until RFR is done", True),
+        checks=[                Check("Brand valued but RFR not yet run", "Agent blocked until RFR is done", True),
                 Check("Backlog revenue exceeds existing-customer revenue", "Error; question"),
                 Check("Excess earnings negative in year 1", "Warning question (CAC too high?)"),
                 Check("No headcount file", "Question; workforce CAC suggested from cost data")],
