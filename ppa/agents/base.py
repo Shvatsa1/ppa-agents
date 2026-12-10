@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel
 
+from ppa.llm.port import ModelPort
 from ppa.io import InputStore, LocalInputs, LocalOutputs, OutputStore
 from ppa.state.models import DealState, Question
 
@@ -32,7 +33,7 @@ class RunContext:
     upload_dir: Path                   # data/uploads/<deal>/
     log: Callable[[str], None] = lambda msg: None
     options: dict[str, Any] = field(default_factory=dict)
-    llm: Any = None                    # ppa.llm.provider.LLMClient, created lazily by the runner
+    llm: ModelPort | None = None       # ppa.llm.provider.LLMClient, created lazily by the runner (LazyLLM)
     inputs: InputStore | None = None   # uploaded files; defaults to the upload folder
     outputs: OutputStore | None = None # run outputs; defaults to the run folder
 

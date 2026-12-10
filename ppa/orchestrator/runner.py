@@ -177,7 +177,8 @@ def _export_model(state: DealState, ctx: RunContext) -> None:
 
 
 class LazyLLM:
-    """Creates the model client on first use, so runs that need no model never require one."""
+    """Creates the model client on first use, so runs that need no model never require one. Implements
+    ppa.llm.port.ModelPort by delegating to ppa.llm.provider.LLMClient (validation, retries, exchange log)."""
 
     def __init__(self, on_call):
         self._on_call, self._client = on_call, None
