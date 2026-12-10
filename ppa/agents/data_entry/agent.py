@@ -332,6 +332,7 @@ class DataEntryAgent(Agent):
                              and fsa.by_id()[row_map[r.key].fsa_id].statement == "pnl"
                              and fsa.by_id()[row_map[r.key].fsa_id].section in ("cogs", "operating_expenses")})
         explained_gaps: list[dict] = []
+        self._unplaced = self._lines_above_profit(fin_tables, row_map, table_units, base_unit)
         questions += self._check_questions(checks, zero_lines, fin_tables, explained_gaps, notes)
 
         # 7. mapping questions (low confidence, or unmapped and material)
@@ -1188,6 +1189,41 @@ class DataEntryAgent(Agent):
                 return note, t.where
         return None
 
+    @staticmethod
+    def _lines_above_profit(tables, row_map, table_units, base_unit) -> list[tuple[str, dict[str, float]]]:
+        """P&L lines a reported statement prints above its profit before tax that feed no FSA line (no row
+        on GT's sheet for them, e.g. a share of an associate's result): (label, {period: amount in the
+        deal unit}). Used to name the line when the client's profit and the FSA's differ by exactly it."""
+        out = []
+        by_id = fsa.by_id()
+        for t in tables:
+            unit = table_units.get(t.where)
+            pbt_at = next((i for i, r in enumerate(t.rows) if (d := row_map.get(r.key)) and d.fsa_id == "pbt"), None)
+            if unit is None or pbt_at is None or any(p.endswith("E") for p in t.periods):
+                continue
+            for r in t.rows[:pbt_at]:
+                d = row_map.get(r.key)
+                fid = d.fsa_id if d else None
+                if (fid in by_id or reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label)
+                        or not r.values):
+                    continue
+                try:
+                    out.append((r.label, {p: units.convert(v, unit, base_unit) for p, v in r.values.items()}))
+                except ValueError:
+                    continue
+        return out
+
+    def _unplaced_gap(self, cs) -> list[str]:
+        """The lines from _lines_above_profit whose amounts make up the whole gap in every failing year."""
+        lines = getattr(self, "_unplaced", [])
+        if not lines or not cs:
+            return []
+        for c in cs:
+            gap = (c.expected or 0.0) - (c.actual or 0.0)
+            if not reconcile.close(sum(v.get(c.period, 0.0) for _, v in lines), gap):
+                return []
+        return [lab for lab, _ in lines]
+
     def _check_questions(self, checks, zero_lines: list[str] | None = None, fin_tables=None,
                          explained_gaps: list | None = None, notes: list | None = None) -> list[Question]:
         """One question per problem, not per period; skip subtotals whose difference is fully
@@ -1257,6 +1293,18 @@ class DataEntryAgent(Agent):
                 detail = "; ".join(f"{c.period}: lines give {reconcile.fmt(c.actual)} vs client {reconcile.fmt(c.expected)}"
                                    for c in cs)
                 hint = (f" Lines shown as zero: {', '.join(zero_lines)}." if zero_lines else "")
+                unplaced = self._unplaced_gap(cs)
+                if unplaced:
+                    out.append(Question(
+                        id=_qid("check", "sub", sid), agent=self.name, field_path=f"financials.checks.{sid}",
+                        text=(f"The client's {lab} includes "
+                              + ", ".join(f"'{x}'" for x in unplaced)
+                              + f", which has no row on GT's FSA, so the FSA's {lab} differs from the client's by "
+                              f"that amount ({detail}). It is listed in Master Data. Add it to an FSA row, or "
+                              "accept the difference."),
+                        options=["Accept the difference", "I will add it to an FSA row"]))
+                    pl = []
+            if pl:
                 out.append(Question(
                     id=_qid("check", "sub", sid), agent=self.name, field_path=f"financials.checks.{sid}",
                     text=(f"The client's {lab} does not match its own lines ({detail}). A cost or income line is "
