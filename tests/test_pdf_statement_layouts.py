@@ -316,3 +316,22 @@ def test_a_plan_line_with_no_side_takes_the_side_the_accounts_give_it(tmp_path, 
     assert bal.get("FY27E") == "pass"
     flagged = [d for d in s.mapping_log if d.source_label in ("Borrowings", "Other liabilities") and d.source.sheet]
     assert flagged and all(d.confidence == "low" and "current or non-current" in d.reasoning for d in flagged)
+
+
+def test_a_profit_line_with_no_fsa_row_is_named_not_dropped(tmp_path, mapping_llm):
+    """A share of an associate's result has no row on GT's FSA, so the FSA's profit before tax differs
+    from the client's by exactly that line: the question names the line instead of a generic 'a line is
+    missing'."""
+    page = ["Example Limited", "Statement of Profit and Loss", *HEAD,
+            "Revenue from operations 5,000 4,000", "Other income 100 80", "Employee benefits expense 3,000 2,500",
+            "Other expenses 1,100 900", "Profit before share of associate and tax 1,000 680",
+            "Share of profit/(loss) of associate (net of tax) (250) 120", "Profit before tax 750 800",
+            "Current tax 200 200", "Profit for the year 550 600"]
+    pdf = tmp_path / "Example_Accounts.pdf"
+    write_pdf(pdf, [page])
+    store.create_deal(DealMeta(id="as", name="Example", base_unit="INR_crore"))
+    add_local_file("as", pdf)
+    s = runner.run_agent("as", "data_entry")
+    q = [x for x in s.questions if x.id.startswith("data_entry:check:sub:pbt")]
+    assert q and "Share of profit/(loss) of associate (net of tax)" in q[0].text
+    assert any(r["label"].startswith("Share of profit") for r in s.financials.master_rows)
