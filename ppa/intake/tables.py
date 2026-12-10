@@ -21,6 +21,11 @@ from ppa.intake.units import detect_unit
 DERIVED_LABEL = re.compile(r"(%|(?<!gross )(?<!contribution )\bmargin\b|\bgrowth\b|\bratio\b|per share|\beps\b|\bdays\b|\byoy\b|\bcagr\b)", re.I)
 NOTE_REF = re.compile(r"\(?\s*(?:refer\s+)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*\)?", re.I)
 NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
+# a balance sheet heading that says which side of the 12-month line the rows below it sit on
+SECTION_HEAD = re.compile(r"\b(?:non[\s-]?current|long[\s-]?term|current)\b(?!\s+(?:tax|maturit|portion|investments?\b))",
+                          re.I)
+# a heading that leaves both sides ('Equity', "Stockholders' equity", 'Liabilities')
+SECTION_END = re.compile(r"\bequity\b|\bshareholders'? funds\b|^\s*liabilities\s*:?\s*$", re.I)
 KIND_CELL = re.compile(r"^\s*\(?(actuals?|audited|reported|a|projected|projections?|proj|forecast|budget|"
                        r"estimated?|e|p|f|plan)\)?\s*$", re.I)
 
@@ -51,10 +56,14 @@ class SourceTable:
     classification_confidence: str = "low"
     title: str = ""
     footnotes: list[str] = field(default_factory=list)   # text printed under the table ("figures include ...")
+    part: str = ""                        # PDF: "left" / "right" half of a two-page spread, or "–2" (runs on to p.2)
 
     @property
     def where(self) -> str:
-        return f"{self.file} › {self.sheet}" if self.sheet else f"{self.file} p.{self.page}"
+        if self.sheet:
+            return f"{self.file} › {self.sheet}"
+        part = self.part if self.part.startswith("–") else (f" {self.part}" if self.part else "")
+        return f"{self.file} p.{self.page}{part}"
 
 
 def parse_number(v: Any) -> float | None:
@@ -322,6 +331,15 @@ _PDF_NOTES_PAGE = re.compile(r"notes (?:forming part of|to) (?:the )?(?:standalo
 # a statement's own title line (not a phrase inside a note, e.g. "fair value through profit and loss")
 _PDF_TITLE = re.compile(r"^\s*(?:standalone |consolidated )?(?:balance sheet|statement of (?:profit|cash|changes)|"
                         r"profit (?:and|&) loss|cash flow statement)[^.]{0,60}$", re.I)
+# "(Cont.)", "(contd.)", "(continued)" after a statement's title: the statement runs on from the page before
+_PDF_CONT = re.compile(r"\(\s*cont(?:d|inued)?\.?\s*\)", re.I)
+# a balance sheet's closing total: once printed, the statement is complete
+_PDF_BS_END = re.compile(r"^\s*total\s+(?:equity\s+(?:and|&)\s+liabilities|liabilities\s+(?:and|&)\s+"
+                         r"(?:shareholders'?\s+|stockholders'?\s+)?(?:equity|funds))\b", re.I)
+# words that leave a label unfinished at the end of a line ("... other than", "... of foreign")
+_PDF_OPEN_END = re.compile(r"(?:\b(?:and|or|of|the|than|from|to|in|on|for|with|by|at|a|an)|[,/&-])\s*$", re.I)
+# a figure, not a year: "1,000", "(58.33)", "400"
+_PDF_AMOUNT = re.compile(r"(?<![\w.,])\(?(?!(?:19|20)\d{2}\b)\d[\d,]*(?:\.\d+)?\)?(?![\w.,])")
 _PDF_NOTE_HEADING = re.compile(r"^\s*\d{1,2}\.\s+[A-Z][A-Za-z]")
 _PDF_STATEMENT = re.compile(r"statement of (?:profit|cash|changes)|balance sheet|profit and loss|cash flow", re.I)
 
@@ -363,13 +381,84 @@ def _page_text(page) -> str:
     return page.filter(lambda o: o.get("object_type") != "char" or not phantom(o)).extract_text() or ""
 
 
+def _spread_halves(page) -> list[tuple[str, Any]]:
+    """A landscape page that carries two printed pages side by side (an annual report saved as spreads)
+    is read as two pages, left then right. Text extraction otherwise runs each line across both: the left
+    page's label and figures, then the right page's label and figures, on one line. A spread is recognised
+    from its content alone: a vertical strip near the middle that no character crosses, figures on both
+    sides of it, and a right side whose lines start with words (labels), not figures. A wide single table
+    fails the last test: what sits right of a gap between its columns is figures."""
+    w, h = float(page.width), float(page.height)
+    if w <= h:
+        return [("", page)]
+    chars = [c for c in page.chars if (c.get("text") or "").strip()]
+    if len(chars) < 100:
+        return [("", page)]
+    cover = [0] * (int(w) + 2)
+    for c in chars:
+        for x in range(max(int(c["x0"]), 0), min(int(c["x1"]) + 1, len(cover))):
+            cover[x] += 1
+    best_len, best_at, run = 0, None, None
+    for x in range(int(w * 0.35), int(w * 0.65) + 1):
+        if cover[x] == 0:
+            run = x if run is None else run
+            if x - run + 1 > best_len:
+                best_len, best_at = x - run + 1, run
+        else:
+            run = None
+    if best_at is None or best_len < 6:
+        return [("", page)]
+    gx = best_at + best_len / 2
+    left, right = page.crop((0, 0, gx, h)), page.crop((gx, 0, w, h))
+    ltext, rtext = left.extract_text() or "", right.extract_text() or ""
+    if len(_PDF_AMOUNT.findall(ltext)) < 3 or len(_PDF_AMOUNT.findall(rtext)) < 3:
+        return [("", page)]
+    starts = [ln.split()[0] for ln in rtext.splitlines() if ln.split()]
+    worded = sum(1 for s in starts if re.match(r"\(?[A-Za-z]", s))
+    if worded < 0.6 * len(starts):
+        return [("", page)]
+    return [("L", left), ("R", right)]
+
+
+_SIDE = {"": "", "L": "left", "R": "right"}
+
+
+def _link_neighbours(rows: list[SourceRow]) -> None:
+    for j, row in enumerate(rows):
+        row.prev_label = rows[j - 1].label if j else ""
+        row.next_label = rows[j + 1].label if j + 1 < len(rows) else ""
+
+
+def _continues_label(label: str, text: str) -> bool:
+    """A text-only line that finishes the label before it ("... of foreign" / "operations"): it starts in
+    lower case or the label is left open ("... other than"), and it is not a heading of its own (a
+    current / non-current or equity heading). Some PDFs extract headings in odd case ("non-current
+    assets", "equITy"), so the heading test comes first."""
+    if not label or not text or SECTION_HEAD.search(text) or SECTION_END.search(text):
+        return False
+    return text[:1].islower() or bool(_PDF_OPEN_END.search(label))
+
+
+def _same_entity_scope(a: str, b: str) -> bool:
+    """A standalone statement never runs on into a consolidated one (or the other way round)."""
+    sa = {w for w in ("standalone", "consolidated") if w in a.lower()}
+    sb = {w for w in ("standalone", "consolidated") if w in b.lower()}
+    return not (sa and sb and sa != sb)
+
+
 def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     import pdfplumber
     out = []
     note_heading, note_closed = "", False          # notes run across pages ("(Contd.)")
     in_notes = False
+    # the statement table read from the part (page, or half of a spread) before this one, and whether it ended
+    # there (signatures / "see accompanying notes" / its closing total): a statement that did not end runs on
+    prev: dict[str, Any] | None = None
     with pdfplumber.open(str(path)) as pdf:
-        for pno, page in enumerate(pdf.pages, 1):
+        parts = [(pno, side, half) for pno, page in enumerate(pdf.pages, 1) for side, half in _spread_halves(page)]
+        for part_i, (pno, side, page) in enumerate(parts):
+            pk = f"p{pno}{side}"                         # row keys: unique per half of a spread
+            pc = f"p{pno}" + (f" {_SIDE[side]}" if side else "")    # what a reviewer reads: "p1 right line 9"
             lines = _page_text(page).splitlines()
             header_idx, periods = None, []
             for i, line in enumerate(lines[:40]):
@@ -380,7 +469,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     header_idx, periods = i, found
             if header_idx is None:
                 continue
-            statement_page = any(_PDF_TITLE.match(l) for l in lines[:5])
+            statement_page = any(_PDF_TITLE.match(_PDF_CONT.sub("", l)) for l in lines[:5])
             if any(_PDF_NOTES_PAGE.search(l) for l in lines[:8]) and not statement_page:
                 in_notes = True                # every later page of the file is notes, until a statement
             elif statement_page:
@@ -389,11 +478,26 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             default_kind = "A" if is_notes else _default_kind(" ".join(lines[:5]), None)
             labels = [p.label(default_kind) for p in periods]
             unit = detect_unit(lines[:header_idx + 2])
-            rows, heading, sub = [], "", ""
+            title = next((l.strip() for l in lines[:header_idx + 1] if _PDF_STATEMENT.search(l)),
+                         lines[0] if lines else "")
+            # a statement that runs on from the part before (the liabilities of a balance sheet on the next
+            # page, the right half of a spread): both parts carry the statement's title, the same columns, and
+            # the first did not end (no signatures, no closing total) or the second says "(contd.)". Its lines
+            # join that table, and its headings carry over.
+            runs_on = (not is_notes and statement_page and prev is not None and prev["part"] == part_i - 1
+                       and prev["table"].periods == labels
+                       and _statement_kind(_PDF_CONT.sub("", title)) == prev["table"].classification
+                       and (bool(_PDF_CONT.search(title)) or not prev["closed"])
+                       and _same_entity_scope(prev["table"].title, title))
+            rows, heading, sub = [], (prev["heading"] if runs_on else ""), ""
+            closed = False
             seg_at = None                      # index in rows where a segment-wise block starts
             start = 0 if is_notes else header_idx + 1
+            last_row_line = None               # line index of the last row read, for wrapped labels
+            text_line = None                   # (line index, heading before it) of the last text-only line
             for i, line in enumerate(lines[start:], start=start + 1):
                 if _PDF_FOOTER.search(line):
+                    closed = True
                     break                      # signatures / "accompanying notes" / page footer
                 if not is_notes and seg_at is None and _PDF_SEGMENT.search(line):
                     seg_at = len(rows)         # revenue / results by segment: a separate, reference table
@@ -408,6 +512,12 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 nums = list(_PDF_NUM.finditer(" " + line))
                 if len(nums) < len(labels):
                     if line.strip() and not nums:
+                        if (not is_notes and rows and last_row_line == i - 1
+                                and _continues_label(rows[-1].label, line.strip())):
+                            rows[-1].label = f"{rows[-1].label} {line.strip()}"     # a label wrapped under its figures
+                            last_row_line = i
+                            continue
+                        text_line = (i, heading)
                         heading = line.strip()
                         sub = line.strip()
                     continue
@@ -419,20 +529,27 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     label = re.sub(r"(?:\s+(?:\(?-?[\d,]+(?:\.\d+)?\)?|[-–—]))+$", "", label).strip(" .:")
                 if not label.strip("()[]-–—.,0123456789 ") or (not is_notes and _PDF_PERIOD.search(label)):
                     continue                   # a wrapped label's figures, or a sentence quoting a date
+                if not is_notes and any(m.start() < tail[-1].end() - 1 and m.end() > tail[0].start() - 1
+                                        and not m.group(0).strip().isdigit() for m in _PDF_PERIOD.finditer(line)):
+                    continue                   # the "figures" are a year ("Annual Report 2025-26"): a running footer
+                if (not is_notes and text_line and text_line[0] == i - 1 and label[:1].islower()
+                        and _continues_label(heading, label)):
+                    # a label wrapped above its figures: "Bank balances other than cash and" / "cash equivalents 9 8"
+                    label, heading = f"{heading} {label}", text_line[1]
                 if not is_notes and not multi:
                     # trailing note number(s) -> row.note, e.g. "... 21" or "... 3 & 32" or "... 5(a)"
                     mnote = re.search(r"\s+(\d{1,2}(?:\.\d+)?(?:\s?\([a-z]{1,4}\))?(?:\s*(?:&|,|and)\s*\d{1,2}(?:\.\d+)?(?:\s?\([a-z]{1,4}\))?)*)\s*&?$", label)
                     if mnote:
                         label = label[:mnote.start()].strip()
                 vals = {lab: parse_number(m.group(0)) for lab, m in zip(labels, tail)}
-                vals = {k: v for k, v in vals.items() if v is not None}
+                vals = {kk: v for kk, v in vals.items() if v is not None}
                 if is_notes:
                     if not label:
                         # an unlabelled figure line closes the note's main breakdown: it is the note total.
                         # Anything after it (disaggregations, reconciliations) is a separate table.
                         if note_heading and not note_closed and vals:
-                            rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label="Total", values=vals,
-                                                  cells={k: f"p{pno} line {i}" for k in vals}, heading=note_heading))
+                            rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label="Total", values=vals,
+                                                  cells={kk: f"{pc} line {i}" for kk in vals}, heading=note_heading))
                             note_closed = True
                         continue
                     heading = note_heading if (note_heading and not note_closed) else (sub or "")
@@ -443,22 +560,33 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 if mref:
                     note = note or mref.group(1)
                     label = (label[:mref.start()] + label[mref.end():]).strip(" -–:,") or label
-                rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label=label, values=vals,
-                                      cells={k: f"p{pno} line {i}" for k in vals}, heading=heading, note=note))
-            for j, row in enumerate(rows):
-                row.prev_label = rows[j - 1].label if j else ""
-                row.next_label = rows[j + 1].label if j + 1 < len(rows) else ""
+                rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label=label, values=vals,
+                                      cells={kk: f"{pc} line {i}" for kk in vals}, heading=heading, note=note))
+                last_row_line = i
+                if _PDF_BS_END.match(label):
+                    closed = True              # the balance sheet's closing total: nothing of it follows
             seg_rows = rows[seg_at:] if seg_at is not None else []
             rows = rows[:seg_at] if seg_at is not None else rows
             if len(seg_rows) >= 2:
+                _link_neighbours(seg_rows)
                 out.append(_classify(SourceTable(file=display_name, sheet=None, page=pno, orientation="columns",
                                                  unit=unit, unit_evidence=None, periods=labels, rows=seg_rows,
-                                                 title=seg_rows[0].heading), "segments"))
+                                                 title=seg_rows[0].heading, part=_SIDE[side]), "segments"))
+            if runs_on and rows:
+                t = prev["table"]
+                t.rows.extend(rows)
+                t.part = f"–{pno}" if pno != t.page else ("" if t.part in ("left", "right") else t.part)
+                t.unit = t.unit or unit
+                _link_neighbours(t.rows)
+                prev.update(part=part_i, closed=closed or seg_at is not None, heading=heading)
+                continue
+            prev = None
             if len(rows) >= 2:
-                title = next((l.strip() for l in lines[:header_idx + 1] if _PDF_STATEMENT.search(l)),
-                             lines[0] if lines else "")
+                _link_neighbours(rows)
                 t = SourceTable(file=display_name, sheet=None, page=pno, orientation="columns", unit=unit,
                                 unit_evidence=next((l for l in lines[:header_idx + 2] if detect_unit([l])), None),
-                                periods=labels, rows=rows, title=title)
-                out.append(_classify(t, "notes" if is_notes else _statement_kind(title)))
+                                periods=labels, rows=rows, title=title, part=_SIDE[side])
+                out.append(_classify(t, "notes" if is_notes else _statement_kind(_PDF_CONT.sub("", title))))
+                if not is_notes and statement_page and t.classification in ("pnl", "bs", "cashflow"):
+                    prev = {"table": t, "part": part_i, "closed": closed or seg_at is not None, "heading": heading}
     return out

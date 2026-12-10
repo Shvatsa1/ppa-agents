@@ -227,6 +227,9 @@ class DataEntryAgent(Agent):
                          "elsewhere in the files.")
 
         conflicts = []
+        # tables that hold a plan (estimate columns): for an actual year they never outrank a reported statement
+        plan_groups = {f"{t.file}|{t.sheet or t.page}" for t in fin_tables
+                       if t.classification == "projections" or any(p.endswith("E") for p in t.periods)}
         rev_chosen: dict[str, list] = {}
         used_entries: list[tuple[str, str, list]] = []      # (fsa id, period, entries) -> Master Data
         for fid, per in list(raw_inputs.items()):
@@ -237,6 +240,8 @@ class DataEntryAgent(Agent):
                 # the same year can come from several files (e.g. face-only and with-notes copies): when the
                 # totals agree, use the most detailed one (most lines, e.g. the note breakdown)
                 groups = sorted(by_table.values(), key=lambda g: -len(g))
+                if period.endswith("A"):
+                    groups = self._reported_first(groups, plan_groups)
                 chosen = groups[0]
                 if len(groups) > 1:
                     totals = [sum(e[0] for e in g) for g in groups]
@@ -546,6 +551,17 @@ class DataEntryAgent(Agent):
         return out
 
     # ------------------------------------------------------------------ duplicate statements
+    @staticmethod
+    def _reported_first(groups: list, plan_groups: set[str]) -> list:
+        """For an actual year, figures from a reported statement (a table with actual columns only, e.g. the
+        audited accounts) come before a plan's column for the same year, however many lines each has. A plan
+        figure is used for an actual year only when no reported statement gives that line. Where the two
+        disagree, the conflict question still lists both, with the reported figure in use."""
+        def key(g) -> str:
+            e = g[0]
+            return getattr(e[3], "group", None) or (e[1].file + "|" + str(e[1].sheet or e[1].page))
+        return sorted(groups, key=lambda g: key(g) in plan_groups)
+
     @staticmethod
     def _drop_duplicate_statements(tables, files_with_notes: set[str], notes: list[str]):
         """The same statement often arrives twice (a face-only PDF and the same accounts with notes).
