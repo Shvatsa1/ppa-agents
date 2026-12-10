@@ -1,0 +1,289 @@
+"""The run as a LangGraph graph (CLAUDE.md section 6).
+
+    START → load → <one node per built agent, in reads/writes order> → export → ask → END
+                ↑                                                              │
+                └──────────── resumed with the consultant's answers ───────────┘
+
+* Nodes come from the active agents in `topo_order`; an agent that is not built gets no node.
+* The graph state is the deal: `deal` holds `DealState` as JSON, beside the run's bookkeeping (`run_ts`, `only`).
+* Each agent node calls `step.run_step`: the write guard (`WriteViolation`) and the override-preserving merge
+  run inside the node, and an agent failure is recorded on its board entry without stopping other branches.
+* After every node the deal is saved to the file store as well, so the web app keeps reading it as before.
+* `ask` pauses the run with `interrupt()` while any built agent has an unanswered blocking question. It sits after
+  `export`, so the workbook (with its placeholders) is written exactly as a run without the pause would write it.
+  Resuming reloads the deal from the file store (the analyst may have edited mappings in between), applies any
+  answers given with the resume, and re-runs only the agents the answers affect, each in a new run folder.
+* Checkpoints go to `checkpoints.saver()`: SQLite today, a hosted store later.
+
+No model calls happen here: agents reach a model through `ctx.llm` (ppa.llm.port.ModelPort).
+"""
+from __future__ import annotations
+
+import json
+import traceback
+from datetime import datetime, timezone
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+
+from ppa.agents.base import Agent, RunContext
+from ppa.orchestrator import checkpoints
+from ppa.orchestrator.graph import build_graph, downstream, readers_of, topo_order
+from ppa.orchestrator.step import apply_answer, run_step
+from ppa.state import store
+from ppa.state.models import AgentState, DealState, RunEvent
+
+
+class FlowState(TypedDict, total=False):
+    deal_id: str
+    run_ts: str
+    only: list[str] | None       # agents to run; None = all
+    deal: dict[str, Any]         # DealState as JSON
+
+
+def new_run_ts() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")[:-7] + "Z"
+
+
+def node_name(agent: str) -> str:
+    return f"agent_{agent}"
+
+
+def built_order(agents: list[Agent]) -> list[str]:
+    by_name = {a.name: a for a in agents}
+    return [n for n in topo_order(agents) if by_name[n].built]
+
+
+# --------------------------------------------------------------------------- the graph
+
+def check_one_writer(agents: list[Agent]) -> None:
+    """Every state path has at most one writing agent among those that run; a graph that breaks this is never
+    built (two agents writing one path would overwrite each other's work in turn)."""
+    from ppa.orchestrator.graph import paths_overlap
+    built = [a for a in agents if a.built]
+    for i, a in enumerate(built):
+        for b in built[i + 1:]:
+            clash = [(x, y) for x in a.writes for y in b.writes if paths_overlap(x, y)]
+            if clash:
+                raise ValueError(f"'{a.name}' and '{b.name}' both write {clash[0][0]} / {clash[0][1]}")
+
+
+def build(agents: list[Agent]) -> StateGraph:
+    check_one_writer(agents)
+    by_name = {a.name: a for a in agents}
+    deps = build_graph(agents)
+    order = built_order(agents)
+
+    def load(state: FlowState) -> dict:
+        deal_id, only = state["deal_id"], state.get("only")
+        run_ts = state.get("run_ts") or new_run_ts()
+        deal = store.load(deal_id)
+        from ppa.agents.registry import ACTIVE       # questions/status left by agents no longer in the app
+        deal.questions = [q for q in deal.questions if q.agent in ACTIVE or q.agent.startswith("user")]
+        deal.agents = {k: v for k, v in deal.agents.items() if k in ACTIVE}
+        for n in topo_order(agents):
+            if only is None or n in only:
+                st = deal.agents.setdefault(n, AgentState())
+                st.status = "queued" if by_name[n].built else "not_built"
+                if not by_name[n].built:
+                    st.notes = [f"Planned for phase {by_name[n].phase}."]
+        planned = [n for n in topo_order(agents) if only is None or n in only]
+        store.log_event(deal, RunEvent(kind="run_start", message=f"run {run_ts}", data={"agents": planned}))
+        store.save(deal)
+        return {"run_ts": run_ts, "deal": _dump(deal)}
+
+    def agent_node(name: str):
+        def run(state: FlowState) -> dict:
+            only = state.get("only")
+            if only is not None and name not in only:
+                return {}
+            deal = DealState.model_validate(state["deal"])
+            ctx = _context(state["deal_id"], state["run_ts"], deal)
+
+            def on_event(event: RunEvent, save: bool) -> None:
+                store.log_event(deal, event)
+                if save:
+                    store.save(deal, snapshot_dir=ctx.run_dir if event.kind == "agent_blocked" else None)
+
+            run_step(deal, by_name[name], ctx, deps, by_name, on_event)
+            store.save(deal, snapshot_dir=ctx.run_dir)
+            return {"deal": _dump(deal)}
+        return run
+
+    def export(state: FlowState) -> dict:
+        deal = DealState.model_validate(state["deal"])
+        ctx = _context(state["deal_id"], state["run_ts"], deal)
+        export_workbook(deal, ctx)
+        export_model(deal, ctx)
+        store.log_event(deal, RunEvent(kind="run_end", message=f"run {state['run_ts']}"))
+        store.save(deal, snapshot_dir=ctx.run_dir)
+        return {"deal": _dump(deal)}
+
+    def ask(state: FlowState) -> Command:
+        deal = DealState.model_validate(state["deal"])
+        open_q = [q for q in deal.questions if q.blocking and not q.answer and q.agent in order]
+        if not open_q:
+            return Command(goto=END)
+        reply = interrupt({"kind": "questions", "deal_id": state["deal_id"],
+                           "questions": [q.model_dump(mode="json") for q in open_q]}) or {}
+        # Resumed. The file store is the truth: the analyst may have answered or edited since the pause.
+        fresh = store.load(state["deal_id"])
+        changed: list[str] = []
+        askers: set[str] = set()
+        for qid, text in (reply.get("answers") or {}).items():
+            paths = apply_answer(fresh, qid, text, reply.get("user") or "analyst")
+            q = next(q for q in fresh.questions if q.id == qid)
+            store.log_event(fresh, RunEvent(kind="answer", agent=q.agent, message=q.text[:120],
+                                            data={"question_id": qid, "answer": text}))
+            changed += paths
+            askers.add(q.agent)
+        store.save(fresh)
+        only = reply.get("only", "answers" if askers else None)
+        if only == "answers":
+            only = sorted(downstream(agents, askers | readers_of(agents, changed)))
+        return Command(goto="load", update={"only": list(only) if only is not None else None,
+                                            "run_ts": new_run_ts(), "deal": _dump(fresh)})
+
+    g = StateGraph(FlowState)
+    g.add_node("load", load)
+    for name in order:
+        g.add_node(node_name(name), agent_node(name))
+    g.add_node("export", export)
+    g.add_node("ask", ask, destinations=("load", END))
+    chain = ["load", *[node_name(n) for n in order], "export", "ask"]
+    g.add_edge(START, "load")
+    for a, b in zip(chain, chain[1:]):
+        g.add_edge(a, b)
+    return g
+
+
+# --------------------------------------------------------------------------- running it
+
+def compiled(agents: list[Agent]):
+    return build(agents).compile(checkpointer=checkpoints.saver())
+
+
+def _pointer(deal_id: str):
+    return store.deal_dir(deal_id) / "graph_thread.json"
+
+
+def waiting_thread(deal_id: str, agents: list[Agent]) -> str | None:
+    """The thread of this deal's run paused at `ask`, if its nodes match the current graph."""
+    p = _pointer(deal_id)
+    if not p.exists():
+        return None
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    if not rec.get("waiting") or rec.get("nodes") != built_order(agents):
+        return None
+    snap = compiled(agents).get_state({"configurable": {"thread_id": rec["thread_id"]}})
+    return rec["thread_id"] if "ask" in (snap.next or ()) else None
+
+
+def run(deal_id: str, only: set[str] | None, agents: list[Agent], resume: dict | None = None) -> DealState:
+    """Run the graph for one deal. A paused run is resumed (with `resume`'s answers, or with `only`) rather
+    than abandoned; otherwise a new thread starts. Returns the deal as saved in the file store."""
+    graph = compiled(agents)
+    thread = waiting_thread(deal_id, agents)
+    if thread:
+        payload = dict(resume or {})
+        if "only" not in payload and not payload.get("answers"):
+            payload["only"] = sorted(only) if only is not None else None
+        arg: Any = Command(resume=payload)
+    else:
+        if resume and resume.get("answers"):          # nothing paused: record the answers, then run
+            with store.edit(deal_id) as deal:
+                for qid, text in resume["answers"].items():
+                    apply_answer(deal, qid, text, resume.get("user") or "analyst")
+        thread = f"{deal_id}:{new_run_ts()}"
+        arg = {"deal_id": deal_id, "only": sorted(only) if only is not None else None, "run_ts": "", "deal": {}}
+    cfg = {"configurable": {"thread_id": thread}, "recursion_limit": 100}
+    graph.invoke(arg, cfg)
+    waiting = "ask" in (graph.get_state(cfg).next or ())
+    _pointer(deal_id).parent.mkdir(parents=True, exist_ok=True)
+    _pointer(deal_id).write_text(json.dumps({"thread_id": thread, "waiting": waiting,
+                                             "nodes": built_order(agents)}), encoding="utf-8")
+    return store.load(deal_id)
+
+
+# --------------------------------------------------------------------------- node helpers
+
+def _dump(deal: DealState) -> dict:
+    return deal.model_dump(mode="json")
+
+
+def _context(deal_id: str, run_ts: str, deal: DealState) -> RunContext:
+    ctx = RunContext(deal_id=deal_id, run_ts=run_ts, run_dir=store.deal_dir(deal_id) / run_ts,
+                     upload_dir=store.upload_dir(deal_id))
+    ctx.llm = LazyLLM(lambda rec: store.log_event(deal, RunEvent(
+        kind="llm_call", agent=rec.get("agent"), message=rec.get("purpose", ""), data=rec)))
+    return ctx
+
+
+def export_workbook(state: DealState, ctx: RunContext) -> None:
+    """Write the FSA workbook after every run that has something to write."""
+    if not (state.financials.historicals or state.financials.projections or state.consideration.items):
+        return
+    try:
+        from ppa.excel.writer import export
+        out = ctx.outputs.path("output.xlsx")
+        report = export(state, ctx.upload_dir, out)
+        state.output_workbook = f"{ctx.run_ts}/output.xlsx"
+        state.output_report = {"summary": report.summary(), "template": report.template,
+                               "written": report.written, "placeholders": report.placeholders,
+                               "skipped_formula": report.skipped_formula, "unplaced": report.unplaced,
+                               "renamed": report.renamed, "year_cell": report.year_cell, "notes": report.notes,
+                               "completed": report.completed}
+        store.log_event(state, RunEvent(kind="info", message=report.summary()))
+    except Exception as exc:
+        store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
+                                        message=f"workbook export failed: {type(exc).__name__}: {exc}",
+                                        data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+def export_model(state: DealState, ctx: RunContext) -> None:
+    """The full GT model (model.xlsx) once the Customer Attrition & Relationships agent has written its inputs.
+    Fallback route: Data Entry's output.xlsx stays as it is; its Master Data / FSA sheets are copied into the
+    full template (ppa.excel.attrition_cr.export_model). With RECALC_BACKEND=xlwings the file is recalculated
+    in Excel and checked."""
+    cr = (state.intangibles or {}).get("customer_relationships") or {}
+    if not cr.get("workbook_inputs"):
+        return
+    open_blocking = [q for q in state.questions if q.agent == "customer_relationships" and q.blocking and not q.answer]
+    if open_blocking:          # a blocked agent must not leave a complete-looking model behind
+        state.output_report = {**(state.output_report or {}), "model": {
+            "path": None, "notes": [f"Model file not written: {len(open_blocking)} blocking question(s) open."]}}
+        return
+    try:
+        from ppa.excel import attrition_cr
+        out = ctx.outputs.path("model.xlsx")
+        de_out = store.deal_dir(state.deal.id) / state.output_workbook if state.output_workbook else None
+        report = attrition_cr.export_model(state, ctx.upload_dir, out, de_out)
+        report["path"] = f"{ctx.run_ts}/model.xlsx"
+        from ppa.excel import recalc
+        if recalc.backend() == "xlwings":
+            report["verification"] = attrition_cr.verify_model(out, cr)
+        state.output_report = {**(state.output_report or {}), "model": report}
+        store.log_event(state, RunEvent(kind="info", agent="customer_relationships",
+                                        message=f"Full model written: {report['path']}", data=report))
+    except Exception as exc:
+        store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
+                                        message=f"model export failed: {type(exc).__name__}: {exc}",
+                                        data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+class LazyLLM:
+    """Creates the model client on first use, so runs that need no model never require one. Implements
+    ppa.llm.port.ModelPort by delegating to ppa.llm.provider.LLMClient (validation, retries, exchange log)."""
+
+    def __init__(self, on_call):
+        self._on_call, self._client = on_call, None
+
+    def complete(self, req):
+        if self._client is None:
+            from ppa.llm.provider import get_client
+            self._client = get_client(on_call=self._on_call)
+        return self._client.complete(req)
