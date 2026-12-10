@@ -439,6 +439,13 @@ def _continues_label(label: str, text: str) -> bool:
     return text[:1].islower() or bool(_PDF_OPEN_END.search(label))
 
 
+def _repeats(before: list[SourceRow], after: list[SourceRow]) -> bool:
+    """A page that repeats most of the lines already read is a second statement, not the rest of the first."""
+    seen = {re.sub(r"\W+", " ", r.label).strip().lower() for r in before}
+    again = [r for r in after if re.sub(r"\W+", " ", r.label).strip().lower() in seen]
+    return len(again) * 2 >= len(after)
+
+
 def _same_entity_scope(a: str, b: str) -> bool:
     """A standalone statement never runs on into a consolidated one (or the other way round)."""
     sa = {w for w in ("standalone", "consolidated") if w in a.lower()}
@@ -572,6 +579,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 out.append(_classify(SourceTable(file=display_name, sheet=None, page=pno, orientation="columns",
                                                  unit=unit, unit_evidence=None, periods=labels, rows=seg_rows,
                                                  title=seg_rows[0].heading, part=_SIDE[side]), "segments"))
+            if runs_on and rows and _repeats(prev["table"].rows, rows):
+                runs_on = False                # the same lines again: a second statement (another entity, a restatement)
             if runs_on and rows:
                 t = prev["table"]
                 t.rows.extend(rows)

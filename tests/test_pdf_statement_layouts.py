@@ -188,6 +188,13 @@ def test_a_statement_that_ended_does_not_absorb_the_next_one(tmp_path):
                     "Total assets 1,200 1,100"]
     no_footer = ["Example Limited", "Standalone Balance Sheet", *HEAD, "Property, plant and equipment 1,000 900",
                  "Total assets 1,000 900"]
+    # the same title and lines again with other figures (no footer in between): a second statement
+    pnl = ["Example Limited", "Statement of Profit and Loss", *HEAD, "Revenue from operations 5,000 4,000",
+           "Other income 100 80", "Profit before tax 1,000 680"]
+    pnl_again = [l.replace("5,000 4,000", "6,000 5,000") for l in pnl]
+    p = tmp_path / "two_pnl.pdf"
+    write_pdf(p, [pnl, pnl_again])
+    assert len([t for t in tables_from_file(p, p.name)[0] if t.classification == "pnl"]) == 2
     for pages, expected in (([standalone, consolidated], 2), ([no_footer, consolidated], 2)):
         p = tmp_path / "accounts.pdf"
         write_pdf(p, pages)
