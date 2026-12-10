@@ -318,6 +318,9 @@ class DataEntryAgent(Agent):
 
         # 7. mapping questions (low confidence, or unmapped and material)
         questions += self._mapping_questions(decisions, fin_tables, flat, base_unit, table_units)
+        reported_periods = self._reported_periods(hist, plan_groups)
+        questions += self._plan_cross_check(fin_tables, row_map, table_units, base_unit, flat, reported_periods,
+                                            plan_groups)
 
         n_rows = sum(len(t.rows) for t in fin_tables)
         good = sum(1 for d in decisions if d.id in face_keys and d.confidence in ("high", "medium") and d.fsa_id and (
@@ -336,7 +339,7 @@ class DataEntryAgent(Agent):
                             + (f", {len(split_views) - n_split} kept as one line (note doesn't add up)"
                                if len(split_views) > n_split else "") + ".")
         master = self._master_rows(used_entries, fin_tables, row_map, table_units, base_unit, split_views,
-                                   splits, checks, periods_a + periods_e)
+                                   splits, checks, periods_a + periods_e, reported_periods, plan_groups)
         master += self._segment_rows(segment_tables, periods_a, periods_e)
         master += self._scenario_rows(scenario_tables, fin_tables, periods_a)
         master += explained_gaps
@@ -357,7 +360,7 @@ class DataEntryAgent(Agent):
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod
     def _master_rows(used_entries, fin_tables, row_map, table_units, base_unit, split_views, splits, checks,
-                     periods) -> list[dict]:
+                     periods, reported_periods: set | None = None, plan_groups: set | None = None) -> list[dict]:
         """Every client line item, as reported, with the FSA line it feeds and year-wise figures in the deal
         unit (GT's sign: expenses positive). The FSA input cells sum these rows by FSA line (SUMIFS), so
         the FSA sheets can never disagree with this sheet. Lines that feed nothing are listed too."""
@@ -408,12 +411,16 @@ class DataEntryAgent(Agent):
             if unit is None:
                 continue
             stmt = "bs" if t.classification == "bs" else "pnl"
+            # a plan's columns for years the reported statements give are not shown: the plan is not their source
+            skip = (reported_periods or set()) if f"{t.file}|{t.sheet or t.page}" in (plan_groups or set()) else set()
             for row in t.rows:
                 if row.key in used_keys and row.key not in kept_flag:
                     continue
                 d = row_map.get(row.key)
                 vals = {}
                 for p_, v in row.values.items():
+                    if p_ in skip:
+                        continue
                     try:
                         vals[p_] = round(units.convert(v, unit, base_unit), 6)
                     except ValueError:
@@ -604,6 +611,48 @@ class DataEntryAgent(Agent):
                 d.fsa_id, d.confidence, d.statement = fid, "low", "bs"
                 d.reasoning = (f"The statement does not say whether '{r.label}' is current or non-current; shown "
                                f"as {by_id[fid].label}, {why}. Check the side.")
+
+    @staticmethod
+    def _reported_periods(hist, plan_groups) -> set[str]:
+        """Actual years for which some FSA figure comes from a reported statement (not a plan table)."""
+        return {p for per in hist.values() for p, v in per.items()
+                if any(f"{s.file}|{s.sheet or s.page}" not in plan_groups for s in v.sources)}
+
+    def _plan_cross_check(self, tables, row_map, table_units, base_unit, flat, reported_periods,
+                          plan_groups) -> list[Question]:
+        """A plan's 'actual' column for a year the reported statements give is never a source; it is only
+        compared. Its own totals (revenue, profit, total assets, equity, equity and liabilities) are checked
+        against the same totals built from the reported figures, and any difference is one question."""
+        keys = ("revenue_from_operations", "pbt", "pat", "total_assets", "total_equity",
+                "total_equity_and_liabilities")
+        diffs = []
+        for t in tables:
+            unit = table_units.get(t.where)
+            if unit is None or f"{t.file}|{t.sheet or t.page}" not in plan_groups:
+                continue
+            for r in t.rows:
+                d = row_map.get(r.key)
+                if not d or d.fsa_id not in keys:
+                    continue
+                for p, v in r.values.items():
+                    if p not in reported_periods:
+                        continue
+                    built = fsa.compute_subtotals({k: x[p] for k, x in flat.items() if p in x})
+                    ours = built.get(d.fsa_id, flat.get(d.fsa_id, {}).get(p))
+                    try:
+                        theirs = units.convert(v, unit, base_unit)
+                    except ValueError:
+                        continue
+                    if ours is not None and not reconcile.close(abs(theirs), abs(ours)):
+                        diffs.append(f"{r.label} {p}: plan {reconcile.fmt(theirs)} vs reported {reconcile.fmt(ours)}")
+        if not diffs:
+            return []
+        return [Question(
+            id=_qid("plan_vs_reported"), agent=self.name, field_path="financials.checks",
+            text=("The plan's figures for years the reported statements cover differ from them ("
+                  + "; ".join(diffs[:6]) + (f"; and {len(diffs) - 6} more" if len(diffs) > 6 else "")
+                  + "). The reported statements are used for those years; the plan only for its projections."),
+            options=["Noted", "I will upload a corrected plan"])]
 
     @staticmethod
     def _reported_first(groups: list, plan_groups: set[str]) -> list:
