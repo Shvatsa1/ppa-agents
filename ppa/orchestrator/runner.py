@@ -130,7 +130,7 @@ def _export(state: DealState, ctx: RunContext) -> None:
         return
     try:
         from ppa.excel.writer import export
-        out = ctx.run_dir / "output.xlsx"
+        out = ctx.outputs.path("output.xlsx")
         report = export(state, ctx.upload_dir, out)
         state.output_workbook = f"{ctx.run_ts}/output.xlsx"
         state.output_report = {"summary": report.summary(), "template": report.template,
@@ -160,7 +160,7 @@ def _export_model(state: DealState, ctx: RunContext) -> None:
         return
     try:
         from ppa.excel import attrition_cr
-        out = ctx.run_dir / "model.xlsx"
+        out = ctx.outputs.path("model.xlsx")
         de_out = store.deal_dir(state.deal.id) / state.output_workbook if state.output_workbook else None
         report = attrition_cr.export_model(state, ctx.upload_dir, out, de_out)
         report["path"] = f"{ctx.run_ts}/model.xlsx"

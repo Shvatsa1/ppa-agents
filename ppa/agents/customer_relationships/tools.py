@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 from pathlib import Path
 
 from ppa import config
@@ -22,17 +21,16 @@ candidate_pairs = names_mod.candidate_pairs
 python_stats = attrition_cr.python_stats
 
 
-def save_raw(src: Path, run_dir: Path, original_name: str, sheets: list[str] | None, uploaded_at: str | None) -> Path:
-    """Byte copy of a customer file plus a JSON sidecar, before anything parses it (root rule 12)."""
-    dest_dir = run_dir / "raw" / "customers"
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / src.name
-    shutil.copyfile(src, dest)
-    digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+def save_raw(src: Path, outputs, original_name: str, sheets: list[str] | None, uploaded_at: str | None) -> str:
+    """Byte copy of a customer file plus a JSON sidecar, before anything parses it (root rule 12).
+    `outputs` is the run's OutputStore; returns the copy's name relative to the run outputs."""
+    data = src.read_bytes()
+    name = outputs.put(f"raw/customers/{src.name}", data)
     sidecar = {"source_file": original_name, "stored_as": src.name, "sheets": sheets, "uploaded_at": uploaded_at,
-               "copied_at": now_iso(), "sha256": digest, "format": src.suffix.lower().lstrip(".")}
-    (dest_dir / (src.name + ".json")).write_text(json.dumps(sidecar, indent=1), encoding="utf-8")
-    return dest
+               "copied_at": now_iso(), "sha256": hashlib.sha256(data).hexdigest(),
+               "format": src.suffix.lower().lstrip(".")}
+    outputs.put(f"raw/customers/{src.name}.json", json.dumps(sidecar, indent=1).encode("utf-8"))
+    return name
 
 
 def merge_map_path(client: str) -> Path | None:

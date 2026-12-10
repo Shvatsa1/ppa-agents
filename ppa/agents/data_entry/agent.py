@@ -92,7 +92,7 @@ class DataEntryAgent(Agent):
             if f.role != "client_data" or f.kind not in ("excel", "csv", "pdf"):
                 continue
             try:
-                digest = hashlib.sha256((ctx.upload_dir / f.name).read_bytes()).hexdigest()
+                digest = hashlib.sha256(ctx.inputs.path(f.name).read_bytes()).hexdigest()
             except OSError:
                 digest = None
             if digest and digest in seen_hashes:      # the same file uploaded twice
@@ -106,7 +106,7 @@ class DataEntryAgent(Agent):
             overrides.update({s.name: "ignore" for s in f.sheets
                               if answers.get(_qid("classify", f.name, s.name), "").startswith("No")})
             try:
-                found, file_notes = tables_from_file(ctx.upload_dir / f.name, f.original_name, overrides)
+                found, file_notes = tables_from_file(ctx.inputs.path(f.name), f.original_name, overrides)
             except Exception as exc:  # one unreadable file must not sink the run
                 notes.append(f"Could not read {f.original_name}: {type(exc).__name__}: {exc}")
                 continue
@@ -1018,6 +1018,7 @@ class DataEntryAgent(Agent):
     def _llm_map(self, ctx, t: SourceTable, rows: list[SourceRow], notes: list[str], state,
                  allowed_ids: set[str] | None = None, context: str = ""):
         from ppa.llm.provider import LLMError, LLMRequest, PolicyDenied
+        from ppa.agents.data_entry.schema import RowMapping
         if allowed_ids is not None:
             allowed = [li for li in fsa.catalog() if li.id in allowed_ids]
         else:

@@ -184,11 +184,11 @@ class CustomerRelationshipsAgent(Agent):
         dropped: list[dict] = []
         blocked_by_model = False
         for f, sheets in sources:
-            path = ctx.upload_dir / f.name
+            path = ctx.inputs.path(f.name)
             if not path.exists():
                 notes.append(f"{f.original_name}: file missing from the upload folder.")
                 continue
-            raw_copy = tools.save_raw(path, ctx.run_dir, f.original_name, sheets, f.uploaded_at)
+            raw_copy = tools.save_raw(path, ctx.outputs, f.original_name, sheets, f.uploaded_at)
             try:
                 read = tools.read_customer_file(path, f.original_name, sheets=sheets)
                 amb_q = _qid("reading", f.name, tools.file_digest(path))
@@ -252,7 +252,7 @@ class CustomerRelationshipsAgent(Agent):
             else:
                 conv = lambda v, u=unit: units.convert(v, u, base_unit)
             file_info.append({"file": f.original_name, "stored_as": f.name, "sheets": sheets, "layout": read.layout,
-                              "unit": unit, "unit_basis": basis, "raw_copy": str(raw_copy.relative_to(ctx.run_dir)),
+                              "unit": unit, "unit_basis": basis, "raw_copy": raw_copy,
                               "rows": len(read.rows), "years": read.years, "blank_rows": read.blank_rows})
             notes.extend(read.notes)
             dropped += [{"file": d.file, "sheet": d.sheet, "row": d.row, "label": d.label, "reason": d.reason}
@@ -714,9 +714,9 @@ class CustomerRelationshipsAgent(Agent):
     def _overrides(self, state: DealState, ctx: RunContext) -> dict:
         """Consultant-typed cells in a full model uploaded as the template (Inputs_v2, Attrition column C)."""
         for f in state.files:
-            if f.role == "template" and f.kind == "excel" and (ctx.upload_dir / f.name).exists():
+            if f.role == "template" and f.kind == "excel" and ctx.inputs.path(f.name).exists():
                 try:
-                    o = attrition_cr.read_overrides(ctx.upload_dir / f.name)
+                    o = attrition_cr.read_overrides(ctx.inputs.path(f.name))
                 except Exception:
                     continue
                 if o["inputs"] or o["merges"]:

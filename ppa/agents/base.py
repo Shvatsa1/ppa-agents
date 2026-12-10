@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel
 
+from ppa.io import InputStore, LocalInputs, LocalOutputs, OutputStore
 from ppa.state.models import DealState, Question
 
 
@@ -32,6 +33,14 @@ class RunContext:
     log: Callable[[str], None] = lambda msg: None
     options: dict[str, Any] = field(default_factory=dict)
     llm: Any = None                    # ppa.llm.provider.LLMClient, created lazily by the runner
+    inputs: InputStore | None = None   # uploaded files; defaults to the upload folder
+    outputs: OutputStore | None = None # run outputs; defaults to the run folder
+
+    def __post_init__(self):
+        if self.inputs is None:
+            self.inputs = LocalInputs(self.upload_dir)
+        if self.outputs is None:
+            self.outputs = LocalOutputs(self.run_dir)
 
     def llm_dir(self, agent: str, call_id: str) -> Path:
         """Clean per-call working folder for an isolated model call (never repo root or home)."""
