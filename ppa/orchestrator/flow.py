@@ -194,10 +194,18 @@ def run(deal_id: str, only: set[str] | None, agents: list[Agent], resume: dict |
             payload["only"] = sorted(only) if only is not None else None
         arg: Any = Command(resume=payload)
     else:
-        if resume and resume.get("answers"):          # nothing paused: record the answers, then run
+        if resume and resume.get("answers"):          # nothing paused: record the answers, then run what they affect
+            changed: list[str] = []
+            askers: set[str] = set()
             with store.edit(deal_id) as deal:
                 for qid, text in resume["answers"].items():
-                    apply_answer(deal, qid, text, resume.get("user") or "analyst")
+                    changed += apply_answer(deal, qid, text, resume.get("user") or "analyst")
+                    q = next(q for q in deal.questions if q.id == qid)
+                    askers.add(q.agent)
+                    store.log_event(deal, RunEvent(kind="answer", agent=q.agent, message=q.text[:120],
+                                                   data={"question_id": qid, "answer": text}))
+            if only is None:
+                only = downstream(agents, askers | readers_of(agents, changed))
         thread = f"{deal_id}:{new_run_ts()}"
         arg = {"deal_id": deal_id, "only": sorted(only) if only is not None else None, "run_ts": "", "deal": {}}
     cfg = {"configurable": {"thread_id": thread}, "recursion_limit": 100}

@@ -206,3 +206,15 @@ def test_memory_checkpointer_is_a_setting(monkeypatch):
     monkeypatch.setenv("PPA_CHECKPOINTER", "nosuch")
     with pytest.raises(ValueError):
         checkpoints.saver()
+
+
+def test_answers_without_a_pause_rerun_only_what_they_affect():
+    d = _deal("nopause")
+    agents = [Producer(), Consumer(), Independent()]
+    runner.run_all(d, agents)
+    runner.resume(d, {"prod:rate": "0.2"}, agents=agents)          # closes the pause
+    assert flow.waiting_thread(d, agents) is None
+    before = (Producer.calls, Consumer.calls, Independent.calls)
+    state = runner.resume(d, {"prod:rate": "0.4"}, agents=agents)  # nothing paused now
+    assert (Producer.calls, Consumer.calls, Independent.calls) == (before[0] + 1, before[1] + 1, before[2])
+    assert state.questions[0].answer == "0.4"
