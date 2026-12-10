@@ -1017,8 +1017,12 @@ class DataEntryAgent(Agent):
 
     def _llm_map(self, ctx, t: SourceTable, rows: list[SourceRow], notes: list[str], state,
                  allowed_ids: set[str] | None = None, context: str = ""):
+        from ppa.llm import budget
         from ppa.llm.provider import LLMError, LLMRequest, PolicyDenied
         from ppa.agents.data_entry.schema import RowMapping
+        chunks = budget.batches(rows, RowMapping)
+        if len(chunks) > 1:       # one reply stays under the output budget: map the rows in bounded batches
+            return [m for chunk in chunks for m in self._llm_map(ctx, t, chunk, notes, state, allowed_ids, context)]
         if allowed_ids is not None:
             allowed = [li for li in fsa.catalog() if li.id in allowed_ids]
         else:
