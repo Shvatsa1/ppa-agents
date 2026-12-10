@@ -335,3 +335,24 @@ def test_a_profit_line_with_no_fsa_row_is_named_not_dropped(tmp_path, mapping_ll
     q = [x for x in s.questions if x.id.startswith("data_entry:check:sub:pbt")]
     assert q and "Share of profit/(loss) of associate (net of tax)" in q[0].text
     assert any(r["label"].startswith("Share of profit") for r in s.financials.master_rows)
+
+
+@pytest.mark.parametrize("note_lines, flagged", [
+    (("Prepaid expenses 10 8", "Security deposits 6 4"), False),          # another table of the note: no flag
+    (("Prepaid expenses 500 450", "Security deposits 380 380"), True),    # the breakdown, 20 short: flagged
+])
+def test_a_note_far_from_its_face_line_is_not_flagged_as_not_adding_up(tmp_path, mapping_llm, note_lines, flagged):
+    face = ["Example Limited", "Balance Sheet", "(In Rs. crore)", "Particulars Note March 31, 2026 March 31, 2025",
+            "Non-current assets", "Property, plant and equipment 1,000 900", "Current assets",
+            "Other current assets 9 900 850", "Total assets 1,900 1,750", "Equity",
+            "Equity share capital 1,900 1,750", "Total equity and liabilities 1,900 1,750"]
+    note = ["Example Limited", "Notes to the financial statements", "9. OTHER CURRENT ASSETS", "(In Rs. crore)", "Particulars As at", "March 31, 2026 March 31, 2025",
+            *note_lines, "Total other current assets " + ("16 12" if not flagged else "880 830")]
+    pdf = tmp_path / "Example_Accounts.pdf"
+    write_pdf(pdf, [face, note])
+    store.create_deal(DealMeta(id="nf", name="Example", base_unit="INR_crore"))
+    add_local_file("nf", pdf)
+    s = runner.run_agent("nf", "data_entry")
+    assert s.financials.historicals["other_current_assets"]["FY26A"].value == 900
+    msgs = " ".join(r["review"] for r in s.financials.master_rows)
+    assert ("does not add up" in msgs) is flagged
