@@ -23,7 +23,7 @@ from ppa.agents.data_entry.schema import MappingBatch
 from ppa.intake.classifier import SUPPORTING_TYPES
 from ppa.intake import segments
 from ppa.intake import fsa, mapper, notes as notes_mod, reconcile, units
-from ppa.intake.tables import SourceRow, SourceTable, tables_from_file
+from ppa.intake.tables import SECTION_HEAD, SourceRow, SourceTable, tables_from_file
 from ppa.state.models import (DealState, Financials, MappingDecision, Question, SourceRef, Val)
 
 PROMPT = Path(__file__).with_name("prompt.md")
@@ -142,6 +142,7 @@ class DataEntryAgent(Agent):
 
         # 3. map
         decisions, row_map = self._map(state, ctx, fin_tables, answers, notes)
+        self._side_not_stated(fin_tables, row_map)
         face_keys = {r.key for t in fin_tables for r in t.rows}
 
         # 3b. notes to accounts: break face lines into their constituents where the note adds up
@@ -723,6 +724,58 @@ class DataEntryAgent(Agent):
         return out
 
     # ------------------------------------------------------------------ duplicate statements
+    @staticmethod
+    def _side_not_stated(tables, row_map) -> None:
+        """A balance sheet line with nothing to say which side of the 12-month line it sits on (a plan's
+        'Borrowings' or 'Other liabilities', with no current / non-current heading) gives the model no basis
+        for a side, so it came back unmapped and the balance sheet could not balance. Such a line is placed
+        in code: on the side the same line takes in a balance sheet that does state it (the side holding
+        more of it in that table's latest year), else on the current side. Confidence is low, so Master Data
+        flags it for review; the figure itself is never changed or split."""
+        by_id = fsa.by_id()
+
+        def sided(r) -> bool:
+            return any(SECTION_HEAD.search(x or "") for x in (r.heading, getattr(r, "section", ""), r.label))
+
+        seen: dict[str, dict[str, float]] = defaultdict(dict)
+        for t in tables:
+            latest = max(t.periods, key=lambda p: (p[2:4], p[-1] == "A"), default=None)
+            for r in t.rows:
+                d = row_map.get(r.key)
+                li = by_id.get(d.fsa_id or "") if d else None
+                if li and li.statement == "bs" and not li.is_subtotal and "current_" in li.section and sided(r):
+                    k = mapper.normalise_label(r.label)
+                    seen[k][li.id] = seen[k].get(li.id, 0.0) + abs(r.values.get(latest) or 0.0)
+        for t in tables:
+            if t.classification not in ("bs", "projections", "other"):
+                continue
+            for r in t.rows:
+                d = row_map.get(r.key)
+                if (not d or d.fsa_id not in (None, "unmapped") or d.method == "user" or sided(r)
+                        or reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label)):
+                    continue
+                fid, why = None, ""
+                cands = seen.get(mapper.normalise_label(r.label))
+                if cands:
+                    fid, why = max(cands, key=cands.get), "the side most of it sits on in the balance sheet that states it"
+                else:
+                    for prefix in ("short term ", "current "):
+                        m = mapper.deterministic_match(prefix + r.label, "bs", {})
+                        if m and m.fsa_id in by_id and by_id[m.fsa_id].section.startswith("current_"):
+                            fid = m.fsa_id
+                            break
+                    if fid is None:
+                        side = ("liabilities" if re.search(r"liabilit|payable|borrowing|provision", r.label, re.I) else
+                                "assets" if re.search(r"asset|receivable|inventor|cash|investment", r.label, re.I)
+                                else None)
+                        fid = f"other_current_{side}" if side else None
+                    why = "the current side, as nothing on the statement says otherwise"
+                if fid not in by_id:
+                    continue
+                d.fsa_id, d.confidence, d.statement = fid, "low", "bs"
+                d.reasoning = (f"The statement does not say whether '{r.label}' is current or non-current; shown "
+                               f"as {by_id[fid].label}, {why}. Check the side.")
+
     @staticmethod
     def _reported_first(groups: list, plan_groups: set[str]) -> list:
         """For an actual year, figures from a reported statement (a table with actual columns only, e.g. the
