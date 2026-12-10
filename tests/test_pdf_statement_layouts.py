@@ -356,3 +356,18 @@ def test_a_note_far_from_its_face_line_is_not_flagged_as_not_adding_up(tmp_path,
     assert s.financials.historicals["other_current_assets"]["FY26A"].value == 900
     msgs = " ".join(r["review"] for r in s.financials.master_rows)
     assert ("does not add up" in msgs) is flagged
+
+
+def test_a_balance_sheet_with_only_one_side_says_so(tmp_path, mapping_llm):
+    """Accounts that start at the equity and liabilities page: the balance question names the missing side
+    instead of pointing at mapping flags."""
+    page = ["Example Limited", "Balance Sheet (contd.)", *HEAD, "Equity", "Equity share capital 300 300",
+            "Total equity 300 300", "Current liabilities", "Trade payables 200 150",
+            "Total equity and liabilities 500 450", "See accompanying notes to the financial statements"]
+    pdf = tmp_path / "Example_Accounts.pdf"
+    write_pdf(pdf, [page])
+    store.create_deal(DealMeta(id="os", name="Example", base_unit="INR_crore"))
+    add_local_file("os", pdf)
+    s = runner.run_agent("os", "data_entry")
+    q = next(x for x in s.questions if x.id == "data_entry:check:balance")
+    assert "No asset lines were found for FY25A, FY26A" in q.text

@@ -1053,10 +1053,10 @@ class DataEntryAgent(Agent):
                     out.append(Question(
                         id=_qid("check", "sub", sid), agent=self.name, field_path=f"financials.checks.{sid}",
                         text=(f"The client's {lab} includes "
-                              + ", ".join(f"'{x}'" for x in unplaced)
-                              + f", which has no row on GT's FSA, so the FSA's {lab} differs from the client's by "
-                              f"that amount ({detail}). It is listed in Master Data. Add it to an FSA row, or "
-                              "accept the difference."),
+                              + ", ".join(f"'{x}'" for x in dict.fromkeys(unplaced))
+                              + (", which have no row" if len(set(unplaced)) > 1 else ", which has no row")
+                              + f" on GT's FSA, so the FSA's {lab} differs from the client's by that amount "
+                              f"({detail}). Listed in Master Data. Add to an FSA row, or accept the difference."),
                         options=["Accept the difference", "I will add it to an FSA row"]))
                     pl = []
             if pl:
@@ -1092,6 +1092,13 @@ class DataEntryAgent(Agent):
                                          for c in own})[:6])
                      + "), so a line is missing from the file. ") if own else \
                     "Check the lines flagged in Master Data's Review column. "
+            # a side with nothing on it: the files hold only half of that year's balance sheet
+            no_assets = [c.period for c in bal if not c.actual and c.expected]
+            no_other = [c.period for c in bal if c.actual and not c.expected]
+            for periods, side in ((no_assets, "asset"), (no_other, "equity or liability")):
+                if periods:
+                    cause = (f"No {side} lines were found for {', '.join(periods)}: the files hold only one side of "
+                             f"the balance sheet for {'that year' if len(periods) == 1 else 'those years'}. ") + cause
             out.append(Question(
                 id=_qid("check", "balance"), agent=self.name, field_path="financials.checks.balance", blocking=True,
                 text=f"The FSA balance sheet does not balance ({detail}). {cause}Upload corrected figures, or "
