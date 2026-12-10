@@ -198,6 +198,8 @@ class DealState(BaseModel):
     assembly: dict[str, Any] = {}
     questions: list[Question] = []
     agents: dict[str, AgentState] = {}
-    run_log: list[RunEvent] = []
+    # The run log is not part of the state: it is the append-only events.jsonl beside it (store.run_log), so
+    # the state stays small enough to checkpoint. Older state files that still carry `run_log` load fine:
+    # unknown keys are ignored.
     output_workbook: str | None = None          # path relative to the deal's run folder
     output_report: dict[str, Any] = {}          # what the writer did (cells written, placeholders, skips)

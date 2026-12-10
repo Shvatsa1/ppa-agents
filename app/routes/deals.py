@@ -107,7 +107,7 @@ def run(request: Request, deal_id: str, agent: str = Form("")):
 @router.get("/deals/{deal_id}/log", response_class=HTMLResponse)
 def run_log(request: Request, deal_id: str):
     state = _load(deal_id)
-    events = list(reversed(state.run_log[-500:]))
+    events = list(reversed(store.run_log(deal_id, last=500)))
     llm_calls = [e for e in events if e.kind == "llm_call"]
     return templates.TemplateResponse(request, "runlog.html",
                                       {"deal": state.deal, "events": events, "llm_calls": llm_calls})
