@@ -61,3 +61,13 @@ def test_blocking_question_marks_the_step_blocked(tmp_path):
     agent = _Fake(AgentResult(updates={"intangibles.fake": {}}, questions=[q]))
     out = run_step(state, agent, _ctx(tmp_path), {"fake": set()}, {"fake": agent})
     assert out.status == "blocked" and out.open_blocking == 1
+
+
+def test_apply_answer_records_and_returns_the_path():
+    from ppa.orchestrator.step import apply_answer
+    state = _state()
+    state.questions = [Question(id="q1", agent="fake", field_path="intangibles.fake.rate", text="?", blocking=True)]
+    assert apply_answer(state, "q1", "0.2", "a") == ["intangibles.fake.rate"]
+    assert state.questions[0].answer == "0.2" and state.questions[0].answered_by == "user:a"
+    with pytest.raises(KeyError):
+        apply_answer(state, "nope", "x")

@@ -216,3 +216,17 @@ def merge_preserving_overrides(existing: Any, new: Any) -> Any:
         locked_ids = {getattr(x, "id", None) for x in locked} - {None}
         return locked + [x for x in new if getattr(x, "id", None) not in locked_ids]
     return new
+
+
+# --------------------------------------------------------------------------- answers
+
+def apply_answer(state: DealState, question_id: str, answer: str, user: str = "analyst") -> list[str]:
+    """Record an analyst's answer on the question (in place). Returns the changed field paths, from which the
+    caller works out what to re-run (runner.targets_after_answer). The asking agent reads the answer on its
+    next run and writes the value with status "overridden" (method "user" for a mapping), which the
+    override-preserving merge then keeps. KeyError for an unknown question id."""
+    q = next((q for q in state.questions if q.id == question_id), None)
+    if q is None:
+        raise KeyError(question_id)
+    q.answer, q.answered_by = answer, f"user:{user}"
+    return [q.field_path]

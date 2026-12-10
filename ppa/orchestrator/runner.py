@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.registry import active_agents
 from ppa.orchestrator.graph import build_graph, downstream, readers_of, topo_order
-from ppa.orchestrator.step import (WriteViolation, apply_result, blocked_reason, get_path, is_empty, is_locked,
+from ppa.orchestrator.step import (WriteViolation, apply_answer, apply_result, blocked_reason, get_path, is_empty, is_locked,
                                    merge_preserving_overrides, run_step, set_path)
 from ppa.state import store
 from ppa.state.models import AgentState, DealState, Question, RunEvent, now_iso
@@ -210,8 +210,8 @@ def targets_after_answer(agent_name: str, changed_paths: list[str],
 def answer_question(deal_id: str, question_id: str, answer: str, user: str = "analyst") -> list[str]:
     """Record an answer. Returns the changed field paths so the caller can rerun downstream."""
     with store.edit(deal_id) as state:
+        changed = apply_answer(state, question_id, answer, user)
         q = next(q for q in state.questions if q.id == question_id)
-        q.answer, q.answered_by = answer, f"user:{user}"
         store.log_event(state, RunEvent(kind="answer", agent=q.agent, message=q.text[:120],
                                         data={"question_id": q.id, "answer": answer}))
-        return [q.field_path]
+        return changed
