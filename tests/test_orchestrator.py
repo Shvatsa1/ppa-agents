@@ -5,7 +5,7 @@ from ppa.agents.registry import all_agents
 from ppa.orchestrator import runner
 from ppa.orchestrator.graph import build_graph, downstream, topo_order
 from ppa.state import store
-from ppa.state.models import DealMeta, FileRecord, Question, SheetProfile, Val
+from ppa.state.models import DealMeta, FileRecord, Question, SheetProfile, SourceRef, Val
 
 
 def _deal(**files):
@@ -60,13 +60,16 @@ class _Rogue(Agent):
         return AgentResult(updates={"wacc.rate": 0.1})
 
 
+_SRC = [SourceRef(file="fin.xlsx", sheet="P&L", cell="C5")]   # every written value carries provenance
+
+
 class _Writer(Agent):
     name, writes, reads = "writer", ["financials"], []
 
     def run(self, state, ctx):
         return AgentResult(updates={"financials.historicals": {
-            "revenue": {"FY24A": Val[float](value=999.0, set_by="writer", status="filled"),
-                        "FY23A": Val[float](value=1.0, set_by="writer", status="filled")}}})
+            "revenue": {"FY24A": Val[float](value=999.0, set_by="writer", status="filled", sources=_SRC),
+                        "FY23A": Val[float](value=1.0, set_by="writer", status="filled", sources=_SRC)}}})
 
 
 def test_write_outside_declared_paths_is_rejected():

@@ -71,3 +71,18 @@ def test_apply_answer_records_and_returns_the_path():
     assert state.questions[0].answer == "0.2" and state.questions[0].answered_by == "user:a"
     with pytest.raises(KeyError):
         apply_answer(state, "nope", "x")
+
+
+def test_value_needs_a_source_or_a_stated_derivation():
+    from ppa.orchestrator.step import ProvenanceViolation, unsourced
+    state = _state()
+    bare = _Fake(AgentResult(updates={"intangibles.fake": {"r": Val[float](value=1.0, status="filled", set_by="fake")}}))
+    with pytest.raises(ProvenanceViolation):
+        apply_result(state, bare, bare._result)
+    assert state.intangibles == {}
+    ok = {"a": Val[float](value=1.0, status="filled", set_by="fake", sources=[SourceRef(file="f", cell="A1")]),
+          "b": Val[float](value=2.0, status="filled", set_by="fake", reasoning="sum of a, in Python"),
+          "c": Val[float](value=None, status="pending", set_by="fake"),
+          "d": {"value": 3.0, "status": "overridden", "set_by": "user:a", "sources": []}}
+    assert unsourced(ok) == []
+    assert unsourced({"x": [{"value": 1, "status": "suggested", "set_by": "fake", "sources": []}]}) == ["x[0]"]

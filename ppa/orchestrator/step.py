@@ -28,6 +28,13 @@ class WriteViolation(Exception):
     pass
 
 
+class ProvenanceViolation(WriteViolation):
+    """A value written with neither a source nor a stated derivation (CLAUDE.md section 2.4)."""
+
+
+NO_SOURCE_NEEDED = ("pending", "needs_answer")
+
+
 OnEvent = Callable[[RunEvent, bool], None]     # (event, save state now?)
 
 
@@ -153,6 +160,11 @@ def apply_result(state: DealState, agent: Agent, result: AgentResult) -> None:
         if not any(path == w or path.startswith(w + ".") for w in agent.writes):
             raise WriteViolation(f"{agent.name} may not write '{path}' (allowed: {agent.writes})")
     for path, value in result.updates.items():
+        bare = unsourced(value)
+        if bare:
+            raise ProvenanceViolation(f"{agent.name} wrote {len(bare)} value(s) with no source or reasoning under "
+                                      f"'{path}', e.g. {bare[0]}")
+    for path, value in result.updates.items():
         set_path(state, path, value)
 
     # Questions: keep answered ones; replace this agent's unanswered ones with the new set.
@@ -164,6 +176,35 @@ def apply_result(state: DealState, agent: Agent, result: AgentResult) -> None:
             continue
         kept.append(q)
     state.questions = kept
+
+
+def unsourced(value: Any, where: str = "") -> list[str]:
+    """Paths of every Val-like leaf (value, status, set_by, sources) that carries a value but can't be traced:
+    no source cell or page AND no reasoning saying how it was derived (a Python recomputation, a blank cell
+    read as 0, a setting). Pending / needs_answer values and analyst entries ("user:...") are exempt. Checked
+    on what an agent returns, before anything is written."""
+    out: list[str] = []
+    if isinstance(value, BaseModel):
+        if all(hasattr(value, a) for a in ("value", "status", "set_by", "sources")):
+            if (value.value is not None and not value.sources and not (value.reasoning or "").strip()
+                    and value.status not in NO_SOURCE_NEEDED and not str(value.set_by).startswith("user:")):
+                out.append(where or "(value)")
+            return out
+        for f in type(value).model_fields:
+            out += unsourced(getattr(value, f), f"{where}.{f}" if where else f)
+    elif isinstance(value, dict):
+        if {"value", "status", "set_by", "sources"} <= set(value):
+            if (value.get("value") is not None and not value.get("sources")
+                    and not str(value.get("reasoning") or "").strip()
+                    and value.get("status") not in NO_SOURCE_NEEDED and not str(value.get("set_by")).startswith("user:")):
+                out.append(where or "(value)")
+            return out
+        for k, v in value.items():
+            out += unsourced(v, f"{where}.{k}" if where else str(k))
+    elif isinstance(value, (list, tuple)):
+        for i, v in enumerate(value):
+            out += unsourced(v, f"{where}[{i}]")
+    return out
 
 
 def set_path(state: DealState, path: str, value: Any) -> None:
