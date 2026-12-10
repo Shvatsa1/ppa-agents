@@ -32,7 +32,7 @@
         <span class="spacer" style="flex:1"></span>
         <select name="role" hx-post="/deals/{{ deal.id }}/files/{{ f.name | q }}/role"
                 hx-target="#files-panel" hx-swap="outerHTML" title="What this file is">
-          {% for r, label in [("client_data","Client data"),("spa","SPA"),("deal_doc","Deal document (funds flow / closing statement)"),("market_data","Market data (peers, Rf, ERP)"),("template","GT template"),("other","Other")] %}
+          {% for r, label in [("client_data","Client data"),("customer_list","Customer list (revenue by customer)"),("spa","SPA"),("deal_doc","Deal document (funds flow / closing statement)"),("market_data","Market data (peers, Rf, ERP)"),("template","GT template"),("other","Other")] %}
           <option value="{{ r }}" {% if f.role == r %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>

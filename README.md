@@ -65,6 +65,13 @@ regenerates it from the code (one sheet per agent, I/O mapping, external inputs)
    report) and any projections / business plan → **Run** Data Entry → answer questions → download `output.xlsx`.
 5. Check: FSA P&L / FSA BS figures and years, the BS check row ≈ 0, the Master Data tab's sources, projections in
    the projection columns. Report issues by FSA line and year; keep client files under `data/` and out of the repo.
+6. Customer attrition: upload the customer-wise revenue file (Excel or CSV, any layout) and tag it
+   **Customer list**; **Run**. The Customer Attrition & Relationships agent reads it, merges exact duplicate names
+   (other likely duplicates come up as questions to confirm), ties the customer total to FSA revenue, and writes
+   `model.xlsx` (the full GT model: Data Entry's sheets plus the Attrition sheet) next to `output.xlsx` in the run
+   folder. Settings in `local/.env`: `CR_LOST_RULE` (`first_drop`, default; `gt_next_year`; `template`),
+   `PPA_MODEL_TEMPLATE` (another full model file), `RECALC_BACKEND=xlwings` to recalculate and check `model.xlsx`
+   in desktop Excel.
 
 ## Where things live
 

@@ -7,12 +7,13 @@ reads/writes (tests/test_specs.py asserts they match the spec); planned agents t
 from __future__ import annotations
 
 from ppa.agents.base import Agent, PlannedAgent
+from ppa.agents.customer_relationships.agent import CustomerRelationshipsAgent
 from ppa.agents.data_entry.agent import DataEntryAgent
 from ppa.agents.specs import SPECS, AgentSpec
 
-BUILT: dict[str, type[Agent]] = {"data_entry": DataEntryAgent}
+BUILT: dict[str, type[Agent]] = {"data_entry": DataEntryAgent, "customer_relationships": CustomerRelationshipsAgent}
 # What the app runs and shows. The other agents stay in specs.py as the plan (Agent Tracker), not in the app.
-ACTIVE = ("data_entry",)
+ACTIVE = ("data_entry", "customer_relationships")
 
 
 def _planned(spec: AgentSpec) -> Agent:

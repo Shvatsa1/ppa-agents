@@ -75,13 +75,14 @@ def test_demo_deal_end_to_end(recorded_llm):
     client.post(f"/deals/{deal_id}/run", data={})
     _wait(deal_id, timeout=30)
     state = store.load(deal_id)
-    assert set(state.agents) == {"data_entry"} and state.agents["data_entry"].status == "done"
+    assert set(state.agents) == {"data_entry", "customer_relationships"}
+    assert state.agents["data_entry"].status == "done"
     page = client.get(f"/deals/{deal_id}").text
     assert "FSA-PL" in page and "SPA Reader" not in page and "Consideration" not in page
     wb = client.get(f"/deals/{deal_id}/download")
     assert wb.status_code == 200
     assert "Master Data" in load_workbook(io.BytesIO(wb.content)).sheetnames
-    assert len([q for q in state.questions if not q.answer]) <= 3          # only what blocks the work
+    assert len([q for q in state.questions if not q.answer and q.agent == "data_entry"]) <= 3  # only what blocks
 
 
 def test_unknown_deal_404():

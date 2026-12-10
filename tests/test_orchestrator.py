@@ -32,8 +32,8 @@ def test_registry_graph_matches_spec():
 
 def test_downstream_of_data_entry():
     d = downstream(all_agents(), {"data_entry"})
-    assert {"data_entry", "identification", "wacc", "fair_value", "consideration_fv", "dcf", "mpeem", "rfr",
-            "assembly"} == d
+    assert {"data_entry", "customer_relationships", "identification", "wacc", "fair_value", "consideration_fv",
+            "dcf", "mpeem", "rfr", "assembly"} == d
 
 
 def test_planned_agents_blocked_and_precheck():
@@ -41,7 +41,8 @@ def test_planned_agents_blocked_and_precheck():
     state = runner.run_all("t-deal")
     assert state.agents["data_entry"].status == "blocked"          # no files yet
     assert "Upload" in state.agents["data_entry"].notes[0]
-    assert set(state.agents) == {"data_entry"}                       # only the active agent runs
+    assert set(state.agents) == {"data_entry", "customer_relationships"}   # only the active agents run
+    assert state.agents["customer_relationships"].status == "blocked"      # waits for Data Entry
 
 
 def test_data_entry_blocked_until_client_files():

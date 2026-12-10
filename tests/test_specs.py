@@ -13,7 +13,7 @@ EXTERNAL = ("files", "deal")
 def test_every_agent_has_a_spec_and_built_agents_match_it():
     agents = all_agents()
     assert [a.name for a in agents] == [s.name for s in SPECS]
-    assert len(agents) == 11
+    assert len(agents) == 12
     for name, cls in BUILT.items():
         sp = spec_by_name()[name]
         assert sorted(cls.reads) == sorted(sp.reads), name
@@ -60,6 +60,8 @@ def test_stages():
     assert st["data_entry"] == st["spa_reader"] == st["comparables"] == 1
     assert st["rfr"] < st["mpeem"] < st["assembly"]
     assert st["consideration_fv"] < st["dcf"]
+    assert st["customer_relationships"] == 2
+    assert st["customer_relationships"] < st["mpeem"]
 
 
 def test_new_sheet_types():
