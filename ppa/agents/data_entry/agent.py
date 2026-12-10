@@ -621,8 +621,9 @@ class DataEntryAgent(Agent):
     def _plan_cross_check(self, tables, row_map, table_units, base_unit, flat, reported_periods,
                           plan_groups) -> list[Question]:
         """A plan's 'actual' column for a year the reported statements give is never a source; it is only
-        compared. Each plan line is checked against the line of the same name in a reported statement for
-        that year, as the client printed it (not as rebuilt on GT's FSA); any difference is one question."""
+        compared. Its totals, results and revenue are checked against the line of the same name in a reported
+        statement for that year, as the client printed it (not as rebuilt on GT's FSA); any difference is one
+        question."""
         def key(t):
             return f"{t.file}|{t.sheet or t.page}"
 
@@ -648,6 +649,12 @@ class DataEntryAgent(Agent):
             if unit is None or key(t) not in plan_groups:
                 continue
             for r in t.rows:
+                # totals, results and revenue: a plan groups its other lines its own way (cost of materials
+                # with the change in inventories, PPE with work in progress), which is not a difference
+                d = row_map.get(r.key)
+                if not (reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label)
+                        or (d and (d.fsa_id or "").startswith("revenue"))):
+                    continue
                 for p, v in r.values.items():
                     ours = reported.get((norm(r.label), p)) if p in reported_periods else None
                     if ours is None:
