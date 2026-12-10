@@ -356,3 +356,80 @@ def test_a_note_far_from_its_face_line_is_not_flagged_as_not_adding_up(tmp_path,
     assert s.financials.historicals["other_current_assets"]["FY26A"].value == 900
     msgs = " ".join(r["review"] for r in s.financials.master_rows)
     assert ("does not add up" in msgs) is flagged
+
+
+def test_a_balance_sheet_with_only_one_side_says_so(tmp_path, mapping_llm):
+    """Accounts that start at the equity and liabilities page: the balance question names the missing side
+    instead of pointing at mapping flags."""
+    page = ["Example Limited", "Balance Sheet (contd.)", *HEAD, "Equity", "Equity share capital 300 300",
+            "Total equity 300 300", "Current liabilities", "Trade payables 200 150",
+            "Total equity and liabilities 500 450", "See accompanying notes to the financial statements"]
+    pdf = tmp_path / "Example_Accounts.pdf"
+    write_pdf(pdf, [page])
+    store.create_deal(DealMeta(id="os", name="Example", base_unit="INR_crore"))
+    add_local_file("os", pdf)
+    s = runner.run_agent("os", "data_entry")
+    q = next(x for x in s.questions if x.id == "data_entry:check:balance")
+    assert "No asset lines were found for FY25A, FY26A" in q.text
+
+
+def test_a_numbered_list_inside_a_note_is_not_a_note(tmp_path, monkeypatch):
+    """A related-party note lists people with serial numbers ('4. Mr. A Example') that collide with the
+    note numbers of face lines. Those rows are never the breakdown of note 4 or note 7, even when the model,
+    asked to place them under the face line, would do so."""
+    def reply(req):
+        face_id = re.search(r"which is mapped to '[^']*' \(([a-z_]+)\)", req.user_content)
+        rows = re.findall(r"^#(\d+) \|", req.user_content, re.M)
+        return {"mappings": [{"row": int(n), "fsa_id": face_id.group(1) if face_id else "unmapped",
+                              "confidence": "high" if face_id else "low", "reasoning": "recorded"} for n in rows]}
+    mock = llm_provider.MockProvider(reply)
+    monkeypatch.setattr(llm_provider, "get_provider", lambda name=None: mock)
+    face = ["Example Limited", "Balance Sheet", "(In Rs. crore)", "Particulars Note March 31, 2026 March 31, 2025",
+            "Non-current assets", "Property, plant and equipment 4 1,000 900", "Goodwill 7 500 500",
+            "Total assets 1,500 1,400", "Equity", "Equity share capital 1,500 1,400",
+            "Total equity and liabilities 1,500 1,400"]
+    note = ["Example Limited", "Notes to the financial statements", "30. RELATED PARTY TRANSACTIONS",
+            "(In Rs. crore)", "Particulars Year ended", "March 31, 2026 March 31, 2025",
+            "4. Mr. A Example", "Short term employee benefits 12 10", "Share based compensation 3 2",
+            "7. Ms. B Example", "Sitting fees 1 1", "Commission 2 2"]
+    pdf = tmp_path / "Example_Accounts.pdf"
+    write_pdf(pdf, [face, note])
+    from ppa.intake import notes
+    note_tables = [t for t in tables_from_file(pdf, pdf.name)[0] if t.classification == "notes"]
+    assert not any(b.number in ("4", "7") for b in notes.blocks(note_tables))
+    store.create_deal(DealMeta(id="rpn", name="Example", base_unit="INR_crore"))
+    add_local_file("rpn", pdf)
+    s = runner.run_agent("rpn", "data_entry")
+    assert not [v for v in s.financials.note_splits if v["face_label"] in ("Property, plant and equipment", "Goodwill")]
+    assert s.financials.historicals["ppe"]["FY26A"].value == 1000
+    assert not any("Sitting fees" in r["label"] or "employee benefits" in r["label"].lower()
+                   for r in s.financials.master_rows)
+
+
+def test_a_plan_actual_column_is_only_compared_with_the_reported_year(tmp_path, mapping_llm):
+    """The plan's FY26A column is not a source for FY26: its totals are compared with the reported ones, a
+    difference is one question, and Master Data does not list the plan's FY26A figures."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Plan P&L"
+    for row in (["(In Rs. crore)"], ["Particulars", "FY26A", "FY27E"], ["Revenue from operations", 5200, 5500],
+                ["Employee benefits expense", 3000, 3300], ["Other expenses", 1100, 1200],
+                ["Profit before tax", 1100, 1000]):
+        ws.append(row)
+    plan = tmp_path / "Example_Plan.xlsx"
+    wb.save(plan)
+    page = ["Example Limited", "Statement of Profit and Loss", *HEAD, "Revenue from operations 5,000 4,000",
+            "Employee benefits expense 3,000 2,500", "Other expenses 1,100 900", "Profit before tax 900 600",
+            "See accompanying notes to the financial statements"]
+    pdf = tmp_path / "Example_Accounts.pdf"
+    write_pdf(pdf, [page])
+    store.create_deal(DealMeta(id="pc", name="Example", base_unit="INR_crore"))
+    add_local_file("pc", plan)
+    add_local_file("pc", pdf)
+    s = runner.run_agent("pc", "data_entry")
+    assert s.financials.historicals["revenue_from_operations"]["FY26A"].sources[0].file == "Example_Accounts.pdf"
+    q = next(x for x in s.questions if x.id == "data_entry:plan_vs_reported")
+    assert "Revenue from operations FY26A: plan 5,200.00 vs reported 5,000.00" in q.text
+    plan_rows = [r for r in s.financials.master_rows if "Example_Plan.xlsx" in r["sources"] and r["role"] != "input"]
+    assert plan_rows and not any("FY26A" in r["values"] for r in plan_rows)

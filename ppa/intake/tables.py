@@ -463,6 +463,24 @@ _PDF_NOTE_HEADING = re.compile(r"^\s*X*\s*\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+[A-Z][A
 _PDF_STATEMENT = re.compile(r"statement of (?:profit|cash|changes)|balance sheet|profit and loss|cash flow", re.I)
 
 
+_PERSON = re.compile(r"^\s*X*\s*\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+(?:mr|ms|mrs|miss|dr|prof|shri|smt|sri)\b", re.I)
+
+
+def _note_number(line: str) -> tuple[int, ...] | None:
+    m = re.match(r"^\s*X*\s*(\d{1,2}(?:\.\d{1,2}){0,3})", line)
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def _next_note(line: str, last: tuple[int, ...] | None) -> bool:
+    """A numbered line opens a note only if it continues the notes' numbering (2.7 after 2.6, 12 after 11)
+    and names a subject, not a person: a numbered list inside a note (serial numbers of related parties,
+    "7 Mr. A B") restarts at 1 or names people, and must not be read as note 7."""
+    if _PERSON.match(line):
+        return False
+    n = _note_number(line)
+    return n is not None and (last is None or n >= last)
+
+
 def _statement_kind(title: str) -> str | None:
     """Classification from a statement page's own title; None when the title says nothing."""
     t = title.lower()
@@ -576,6 +594,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     import pdfplumber
     out = []
     note_heading, note_closed = "", False          # notes run across pages ("(Contd.)")
+    note_seq: tuple[int, ...] | None = None        # number of the last note opened
     in_notes = False
     # the statement table read from the part (page, or half of a spread) before this one, and whether it ended
     # there (signatures / "see accompanying notes" / its closing total): a statement that did not end runs on
@@ -606,11 +625,12 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             if notes_head and not statement_page:
                 in_notes = True                # every later page of the file is notes, until a statement
             elif statement_page and header_idx is not None:
-                in_notes = False
+                in_notes, note_seq = False, None
             if header_idx is None:
                 if in_notes:                   # a note that starts on this page continues on the next
                     for line in lines:
-                        if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1:
+                        if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1 and _next_note(line, note_seq):
+                            note_seq = _note_number(line)
                             note_heading, note_closed, sub = re.sub(r"^\s*X+\s*", "", line.strip()), False, ""
                 continue
             is_notes = in_notes
@@ -649,7 +669,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     heading = line.strip()
                     continue
                 if is_notes:
-                    if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1:
+                    if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1 and _next_note(line, note_seq):
+                        note_seq = _note_number(line)
                         note_heading, note_closed, sub = re.sub(r"^\s*X+\s*", "", line.strip()), False, ""
                         continue
                     if _PDF_PERIOD.search(line):
