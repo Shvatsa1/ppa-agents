@@ -270,3 +270,49 @@ def test_for_an_actual_year_the_reported_statement_wins_over_the_plan(tmp_path, 
     oi = s.financials.historicals["other_income"]["FY26A"]
     assert oi.value == 100 and oi.sources[0].file == "Example_Accounts.pdf"
     assert any("Other Income FY26A differs" in q.text for q in s.questions)
+
+
+def test_a_plan_line_with_no_side_takes_the_side_the_accounts_give_it(tmp_path, monkeypatch):
+    """A plan balance sheet without current / non-current headings: 'Borrowings' goes where the reported
+    balance sheet holds most of it, 'Other liabilities' to the current side, both flagged for review, so the
+    plan's balance sheet balances. No figure is split or changed."""
+    def reply(req):
+        out = []
+        for n, line in re.findall(r"^#(\d+) \| (.+)$", req.user_content, re.M):
+            label, head = line.split(" | ")[0].lower(), line.lower()
+            fid = ("long_term_borrowings" if "borrowings" in label and "heading: non-current" in head else
+                   "short_term_borrowings" if "borrowings" in label and "heading: current" in head else "unmapped")
+            out.append({"row": int(n), "fsa_id": fid, "confidence": "high" if fid != "unmapped" else "low",
+                        "reasoning": "recorded"})
+        return {"mappings": out}
+    mock = llm_provider.MockProvider(reply)
+    monkeypatch.setattr(llm_provider, "get_provider", lambda name=None: mock)
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Plan BS"
+    for row in (["(In Rs. crore)"], ["Particulars", "FY26A", "FY27E"],
+                ["Property, plant and equipment", 1000, 1100], ["Cash and cash equivalents", 500, 600],
+                ["Total assets", 1500, 1700], ["Equity share capital", 900, 1000], ["Total equity", 900, 1000],
+                ["Borrowings", 450, 400], ["Other liabilities", 150, 300], ["Total equity and liabilities", 1500, 1700]):
+        ws.append(row)
+    plan = tmp_path / "Example_Plan.xlsx"
+    wb.save(plan)
+    accounts = ["Example Limited", "Balance Sheet", *HEAD, "Non-current assets",
+                "Property, plant and equipment 1,000 900", "Current assets", "Cash and cash equivalents 500 400",
+                "Total assets 1,500 1,300", "Equity", "Equity share capital 900 800", "Total equity 900 800",
+                "Non-current liabilities", "Borrowings 350 300", "Current liabilities", "Borrowings 100 50",
+                "Trade payables 150 150", "Total equity and liabilities 1,500 1,300"]
+    pdf = tmp_path / "Example_Accounts.pdf"
+    write_pdf(pdf, [accounts])
+    store.create_deal(DealMeta(id="sd", name="Example", base_unit="INR_crore"))
+    add_local_file("sd", plan)
+    add_local_file("sd", pdf)
+    s = runner.run_agent("sd", "data_entry")
+    p = s.financials.projections
+    assert p["long_term_borrowings"]["FY27E"].value == 400
+    assert p["other_current_liabilities"]["FY27E"].value == 300
+    bal = {c.period: c.status for c in s.financials.checks if c.id.startswith("bal:")}
+    assert bal.get("FY27E") == "pass"
+    flagged = [d for d in s.mapping_log if d.source_label in ("Borrowings", "Other liabilities") and d.source.sheet]
+    assert flagged and all(d.confidence == "low" and "current or non-current" in d.reasoning for d in flagged)
