@@ -23,7 +23,7 @@ from ppa.agents.data_entry.schema import MappingBatch
 from ppa.intake.classifier import SUPPORTING_TYPES
 from ppa.intake import segments
 from ppa.intake import fsa, mapper, notes as notes_mod, reconcile, units
-from ppa.intake.tables import SourceRow, SourceTable, tables_from_file
+from ppa.intake.tables import SECTION_HEAD, SourceRow, SourceTable, tables_from_file
 from ppa.state.models import (DealState, Financials, MappingDecision, Question, SourceRef, Val)
 
 PROMPT = Path(__file__).with_name("prompt.md")
@@ -142,6 +142,7 @@ class DataEntryAgent(Agent):
 
         # 3. map
         decisions, row_map = self._map(state, ctx, fin_tables, answers, notes)
+        self._side_not_stated(fin_tables, row_map)
         face_keys = {r.key for t in fin_tables for r in t.rows}
 
         # 3b. notes to accounts: break face lines into their constituents where the note adds up
@@ -242,6 +243,9 @@ class DataEntryAgent(Agent):
             (d := row_map.get(r.key)) and d.fsa_id in fsa.by_id() and fsa.by_id()[d.fsa_id].is_subtotal
             for r in t.rows)}
         same_doc_picks: list[str] = []
+        # tables that hold a plan (estimate columns): for an actual year they never outrank a reported statement
+        plan_groups = {f"{t.file}|{t.sheet or t.page}" for t in fin_tables
+                       if t.classification == "projections" or any(p.endswith("E") for p in t.periods)}
         rev_chosen: dict[str, list] = {}
         used_entries: list[tuple[str, str, list]] = []      # (fsa id, period, entries) -> Master Data
         for fid, per in list(raw_inputs.items()):
@@ -252,6 +256,8 @@ class DataEntryAgent(Agent):
                 # the same year can come from several files (e.g. face-only and with-notes copies): when the
                 # totals agree, use the most detailed one (most lines, e.g. the note breakdown)
                 groups = self._one_figure_per_document(by_table, statement_groups, fid, period, same_doc_picks)
+                if period.endswith("A"):
+                    groups = self._reported_first(groups, plan_groups)
                 chosen = groups[0]
                 if len(groups) > 1:
                     totals = [sum(e[0] for e in g) for g in groups]
@@ -326,10 +332,14 @@ class DataEntryAgent(Agent):
                              and fsa.by_id()[row_map[r.key].fsa_id].statement == "pnl"
                              and fsa.by_id()[row_map[r.key].fsa_id].section in ("cogs", "operating_expenses")})
         explained_gaps: list[dict] = []
+        self._unplaced = self._lines_above_profit(fin_tables, row_map, table_units, base_unit)
         questions += self._check_questions(checks, zero_lines, fin_tables, explained_gaps, notes)
 
         # 7. mapping questions (low confidence, or unmapped and material)
         questions += self._mapping_questions(decisions, fin_tables, flat, base_unit, table_units)
+        reported_periods = self._reported_periods(hist, plan_groups)
+        questions += self._plan_cross_check(fin_tables, row_map, table_units, base_unit, flat, reported_periods,
+                                            plan_groups)
 
         n_rows = sum(len(t.rows) for t in fin_tables)
         good = sum(1 for d in decisions if d.id in face_keys and d.confidence in ("high", "medium") and d.fsa_id and (
@@ -348,7 +358,7 @@ class DataEntryAgent(Agent):
                             + (f", {len(split_views) - n_split} kept as one line (note doesn't add up)"
                                if len(split_views) > n_split else "") + ".")
         master = self._master_rows(used_entries, fin_tables, row_map, table_units, base_unit, split_views,
-                                   splits, checks, periods_a + periods_e)
+                                   splits, checks, periods_a + periods_e, reported_periods, plan_groups)
         master += self._segment_rows(segment_tables, periods_a, periods_e)
         master += self._scenario_rows(scenario_tables, fin_tables, periods_a)
         master += explained_gaps
@@ -522,7 +532,7 @@ class DataEntryAgent(Agent):
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod
     def _master_rows(used_entries, fin_tables, row_map, table_units, base_unit, split_views, splits, checks,
-                     periods) -> list[dict]:
+                     periods, reported_periods: set | None = None, plan_groups: set | None = None) -> list[dict]:
         """Every client line item, as reported, with the FSA line it feeds and year-wise figures in the deal
         unit (GT's sign: expenses positive). The FSA input cells sum these rows by FSA line (SUMIFS), so
         the FSA sheets can never disagree with this sheet. Lines that feed nothing are listed too."""
@@ -573,12 +583,16 @@ class DataEntryAgent(Agent):
             if unit is None:
                 continue
             stmt = "bs" if t.classification == "bs" else "pnl"
+            # a plan's columns for years the reported statements give are not shown: the plan is not their source
+            skip = (reported_periods or set()) if f"{t.file}|{t.sheet or t.page}" in (plan_groups or set()) else set()
             for row in t.rows:
                 if row.key in used_keys and row.key not in kept_flag:
                     continue
                 d = row_map.get(row.key)
                 vals = {}
                 for p_, v in row.values.items():
+                    if p_ in skip:
+                        continue
                     try:
                         vals[p_] = round(units.convert(v, unit, base_unit), 6)
                     except ValueError:
@@ -719,6 +733,131 @@ class DataEntryAgent(Agent):
 
     # ------------------------------------------------------------------ duplicate statements
     @staticmethod
+    def _side_not_stated(tables, row_map) -> None:
+        """A balance sheet line with nothing to say which side of the 12-month line it sits on (a plan's
+        'Borrowings' or 'Other liabilities', with no current / non-current heading) gives the model no basis
+        for a side, so it came back unmapped and the balance sheet could not balance. Such a line is placed
+        in code: on the side the same line takes in a balance sheet that does state it (the side holding
+        more of it in that table's latest year), else on the current side. Confidence is low, so Master Data
+        flags it for review; the figure itself is never changed or split."""
+        by_id = fsa.by_id()
+
+        def sided(r) -> bool:
+            return any(SECTION_HEAD.search(x or "") for x in (r.heading, getattr(r, "section", ""), r.label))
+
+        seen: dict[str, dict[str, float]] = defaultdict(dict)
+        for t in tables:
+            latest = max(t.periods, key=lambda p: (p[2:4], p[-1] == "A"), default=None)
+            for r in t.rows:
+                d = row_map.get(r.key)
+                li = by_id.get(d.fsa_id or "") if d else None
+                if li and li.statement == "bs" and not li.is_subtotal and "current_" in li.section and sided(r):
+                    k = mapper.normalise_label(r.label)
+                    seen[k][li.id] = seen[k].get(li.id, 0.0) + abs(r.values.get(latest) or 0.0)
+        for t in tables:
+            if t.classification not in ("bs", "projections", "other"):
+                continue
+            for r in t.rows:
+                d = row_map.get(r.key)
+                if (not d or d.fsa_id not in (None, "unmapped") or d.method == "user" or sided(r)
+                        or reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label)):
+                    continue
+                fid, why = None, ""
+                cands = seen.get(mapper.normalise_label(r.label))
+                if cands:
+                    fid, why = max(cands, key=cands.get), "the side most of it sits on in the balance sheet that states it"
+                else:
+                    for prefix in ("short term ", "current "):
+                        m = mapper.deterministic_match(prefix + r.label, "bs", {})
+                        if m and m.fsa_id in by_id and by_id[m.fsa_id].section.startswith("current_"):
+                            fid = m.fsa_id
+                            break
+                    if fid is None:
+                        side = ("liabilities" if re.search(r"liabilit|payable|borrowing|provision", r.label, re.I) else
+                                "assets" if re.search(r"asset|receivable|inventor|cash|investment", r.label, re.I)
+                                else None)
+                        fid = f"other_current_{side}" if side else None
+                    why = "the current side, as nothing on the statement says otherwise"
+                if fid not in by_id:
+                    continue
+                d.fsa_id, d.confidence, d.statement = fid, "low", "bs"
+                d.reasoning = (f"The statement does not say whether '{r.label}' is current or non-current; shown "
+                               f"as {by_id[fid].label}, {why}. Check the side.")
+
+    @staticmethod
+    def _reported_periods(hist, plan_groups) -> set[str]:
+        """Actual years for which some FSA figure comes from a reported statement (not a plan table)."""
+        return {p for per in hist.values() for p, v in per.items()
+                if any(f"{s.file}|{s.sheet or s.page}" not in plan_groups for s in v.sources)}
+
+    def _plan_cross_check(self, tables, row_map, table_units, base_unit, flat, reported_periods,
+                          plan_groups) -> list[Question]:
+        """A plan's 'actual' column for a year the reported statements give is never a source; it is only
+        compared. Its totals, results and revenue are checked against the line of the same name in a reported
+        statement for that year, as the client printed it (not as rebuilt on GT's FSA); any difference is one
+        question."""
+        def key(t):
+            return f"{t.file}|{t.sheet or t.page}"
+
+        def norm(label):
+            return mapper.normalise_label(segments.clean(label))
+
+        reported: dict[tuple[str, str], list[float]] = defaultdict(list)
+        for t in tables:
+            unit = table_units.get(t.where)
+            if unit is None or key(t) in plan_groups:
+                continue
+            for r in t.rows:
+                for p, v in r.values.items():
+                    try:
+                        reported[(norm(r.label), p)].append(units.convert(v, unit, base_unit))
+                    except ValueError:
+                        pass
+        # a name printed twice for one year (borrowings under non-current and current) has no single figure
+        reported = {k: v[0] for k, v in reported.items() if len(v) == 1}
+        diffs = []
+        for t in tables:
+            unit = table_units.get(t.where)
+            if unit is None or key(t) not in plan_groups:
+                continue
+            for r in t.rows:
+                # totals, results and revenue: a plan groups its other lines its own way (cost of materials
+                # with the change in inventories, PPE with work in progress), which is not a difference
+                d = row_map.get(r.key)
+                if not (reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label)
+                        or (d and (d.fsa_id or "").startswith("revenue"))):
+                    continue
+                for p, v in r.values.items():
+                    ours = reported.get((norm(r.label), p)) if p in reported_periods else None
+                    if ours is None:
+                        continue
+                    try:
+                        theirs = units.convert(v, unit, base_unit)
+                    except ValueError:
+                        continue
+                    if not reconcile.close(theirs, ours):
+                        diffs.append(f"{r.label} {p}: plan {reconcile.fmt(theirs)} vs reported {reconcile.fmt(ours)}")
+        if not diffs:
+            return []
+        return [Question(
+            id=_qid("plan_vs_reported"), agent=self.name, field_path="financials.checks",
+            text=("The plan's figures for years the reported statements cover differ from them ("
+                  + "; ".join(diffs[:6]) + (f"; and {len(diffs) - 6} more" if len(diffs) > 6 else "")
+                  + "). The reported statements are used for those years; the plan only for its projections."),
+            options=["Noted", "I will upload a corrected plan"])]
+
+    @staticmethod
+    def _reported_first(groups: list, plan_groups: set[str]) -> list:
+        """For an actual year, figures from a reported statement (a table with actual columns only, e.g. the
+        audited accounts) come before a plan's column for the same year, however many lines each has. A plan
+        figure is used for an actual year only when no reported statement gives that line. Where the two
+        disagree, the conflict question still lists both, with the reported figure in use."""
+        def key(g) -> str:
+            e = g[0]
+            return getattr(e[3], "group", None) or (e[1].file + "|" + str(e[1].sheet or e[1].page))
+        return sorted(groups, key=lambda g: key(g) in plan_groups)
+
+    @staticmethod
     def _drop_duplicate_statements(tables, files_with_notes: set[str], notes: list[str]):
         """The same statement often arrives twice (a face-only PDF and the same accounts with notes).
         A table whose periods and figures all appear in another table of the same kind is read once:
@@ -846,6 +985,11 @@ class DataEntryAgent(Agent):
             if mismatch and answers.get(qid, "").startswith("Use the note"):
                 ok |= set(mismatch)
                 mismatch = {}
+            if mismatch and not ok and all(abs(a - b) > 0.1 * abs(b) for a, b in mismatch.values()):
+                # nowhere near the face amount in any year (16 against 2,144): this is another table of the
+                # note (a reconciliation, a sub-analysis), not the breakdown of this line. The face amount is
+                # used, as for any unsplit line, without a flag that would send a reviewer to the wrong table.
+                continue
             review = None
             if mismatch:      # not a question: the face amount is used and the Master Data row is flagged
                 lab = units.LABELS.get(base_unit, base_unit)
@@ -1124,6 +1268,41 @@ class DataEntryAgent(Agent):
                 return note, t.where
         return None
 
+    @staticmethod
+    def _lines_above_profit(tables, row_map, table_units, base_unit) -> list[tuple[str, dict[str, float]]]:
+        """P&L lines a reported statement prints above its profit before tax that feed no FSA line (no row
+        on GT's sheet for them, e.g. a share of an associate's result): (label, {period: amount in the
+        deal unit}). Used to name the line when the client's profit and the FSA's differ by exactly it."""
+        out = []
+        by_id = fsa.by_id()
+        for t in tables:
+            unit = table_units.get(t.where)
+            pbt_at = next((i for i, r in enumerate(t.rows) if (d := row_map.get(r.key)) and d.fsa_id == "pbt"), None)
+            if unit is None or pbt_at is None or any(p.endswith("E") for p in t.periods):
+                continue
+            for r in t.rows[:pbt_at]:
+                d = row_map.get(r.key)
+                fid = d.fsa_id if d else None
+                if (fid in by_id or reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label)
+                        or not r.values):
+                    continue
+                try:
+                    out.append((r.label, {p: units.convert(v, unit, base_unit) for p, v in r.values.items()}))
+                except ValueError:
+                    continue
+        return out
+
+    def _unplaced_gap(self, cs) -> list[str]:
+        """The lines from _lines_above_profit whose amounts make up the whole gap in every failing year."""
+        lines = getattr(self, "_unplaced", [])
+        if not lines or not cs:
+            return []
+        for c in cs:
+            gap = (c.expected or 0.0) - (c.actual or 0.0)
+            if not reconcile.close(sum(v.get(c.period, 0.0) for _, v in lines), gap):
+                return []
+        return [lab for lab, _ in lines]
+
     def _check_questions(self, checks, zero_lines: list[str] | None = None, fin_tables=None,
                          explained_gaps: list | None = None, notes: list | None = None) -> list[Question]:
         """One question per problem, not per period; skip subtotals whose difference is fully
@@ -1193,6 +1372,18 @@ class DataEntryAgent(Agent):
                 detail = "; ".join(f"{c.period}: lines give {reconcile.fmt(c.actual)} vs client {reconcile.fmt(c.expected)}"
                                    for c in cs)
                 hint = (f" Lines shown as zero: {', '.join(zero_lines)}." if zero_lines else "")
+                unplaced = self._unplaced_gap(cs)
+                if unplaced:
+                    out.append(Question(
+                        id=_qid("check", "sub", sid), agent=self.name, field_path=f"financials.checks.{sid}",
+                        text=(f"The client's {lab} includes "
+                              + ", ".join(f"'{x}'" for x in dict.fromkeys(unplaced))
+                              + (", which have no row" if len(set(unplaced)) > 1 else ", which has no row")
+                              + f" on GT's FSA, so the FSA's {lab} differs from the client's by that amount "
+                              f"({detail}). Listed in Master Data. Add to an FSA row, or accept the difference."),
+                        options=["Accept the difference", "I will add it to an FSA row"]))
+                    pl = []
+            if pl:
                 out.append(Question(
                     id=_qid("check", "sub", sid), agent=self.name, field_path=f"financials.checks.{sid}",
                     text=(f"The client's {lab} does not match its own lines ({detail}). A cost or income line is "
@@ -1225,6 +1416,13 @@ class DataEntryAgent(Agent):
                                          for c in own})[:6])
                      + "), so a line is missing from the file. ") if own else \
                     "Check the lines flagged in Master Data's Review column. "
+            # a side with nothing on it: the files hold only half of that year's balance sheet
+            no_assets = [c.period for c in bal if not c.actual and c.expected]
+            no_other = [c.period for c in bal if c.actual and not c.expected]
+            for periods, side in ((no_assets, "asset"), (no_other, "equity or liability")):
+                if periods:
+                    cause = (f"No {side} lines were found for {', '.join(periods)}: the files hold only one side of "
+                             f"the balance sheet for {'that year' if len(periods) == 1 else 'those years'}. ") + cause
             out.append(Question(
                 id=_qid("check", "balance"), agent=self.name, field_path="financials.checks.balance", blocking=True,
                 text=f"The FSA balance sheet does not balance ({detail}). {cause}Upload corrected figures, or "
