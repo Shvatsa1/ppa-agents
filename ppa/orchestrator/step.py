@@ -1,0 +1,218 @@
+"""One agent step over a deal's state, with no saving and no event-store I/O.
+
+The runner (and the LangGraph graph built on it) owns persistence; this module owns the rules:
+
+* `blocked_reason`  — why an agent cannot run yet (empty required input, upstream error or open question).
+* `apply_result`    — the write guard (`WriteViolation` for a path outside the agent's `writes`) and the
+                      override-preserving merge: an analyst override (status "overridden", mapping method
+                      "user") is never overwritten by a re-run.
+* `run_step`        — run one agent on a copy of the state, apply its result, set its board status.
+* `apply_answer`    — record an analyst's answer to a question; returns the changed field paths.
+
+Events are handed to an `on_event(event, save)` callback so the caller decides where they go.
+"""
+from __future__ import annotations
+
+import traceback
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from pydantic import BaseModel
+
+from ppa.agents.base import Agent, AgentResult, RunContext
+from ppa.orchestrator.graph import paths_overlap
+from ppa.state.models import AgentState, DealState, RunEvent, now_iso
+
+
+class WriteViolation(Exception):
+    pass
+
+
+OnEvent = Callable[[RunEvent, bool], None]     # (event, save state now?)
+
+
+@dataclass
+class StepOutcome:
+    status: str                                 # done | blocked | error | not_built
+    notes: list[str] = field(default_factory=list)
+    error: str | None = None
+    open_blocking: int = 0
+
+
+def _noop(event: RunEvent, save: bool) -> None:
+    return None
+
+
+def run_step(state: DealState, agent: Agent, ctx: RunContext, deps: dict[str, set[str]],
+             by_name: dict[str, Agent], on_event: OnEvent = _noop) -> StepOutcome:
+    """Run one agent and fold its result into `state` (in place). Never raises for an agent failure:
+    the error is recorded on the agent's board entry, and other branches continue."""
+    name = agent.name
+    st = state.agents.setdefault(name, AgentState())
+    if not agent.built:
+        st.status = "not_built"
+        st.notes = [f"Planned for phase {agent.phase}."]
+        return StepOutcome("not_built", st.notes)
+
+    reason = blocked_reason(agent, state, deps, by_name)
+    if reason:
+        st.status, st.notes, st.last_run = "blocked", [reason], now_iso()
+        on_event(RunEvent(kind="agent_blocked", agent=name, message=reason), True)
+        return StepOutcome("blocked", [reason])
+
+    st.status, st.error = "running", None
+    on_event(RunEvent(kind="agent_start", agent=name), True)
+    ctx.log = lambda msg, _n=name: on_event(RunEvent(kind="info", agent=_n, message=msg), False)
+    outcome = StepOutcome("done")
+    try:
+        result = agent.run(state.model_copy(deep=True), ctx)
+        answered_ids = {q.id for q in state.questions if q.answer}
+        apply_result(state, agent, result)
+        open_blocking = [q for q in result.questions
+                         if q.blocking and not q.answer and q.id not in answered_ids]
+        st.status = "blocked" if open_blocking else "done"
+        st.notes = result.notes + (
+            [f"{len(open_blocking)} blocking question(s) need an answer."] if open_blocking else [])
+        outcome = StepOutcome(st.status, st.notes, open_blocking=len(open_blocking))
+        on_event(RunEvent(kind="agent_end", agent=name, message=st.status,
+                          data={"questions": len(result.questions)}), False)
+    except Exception as exc:
+        st.status, st.error = "error", f"{type(exc).__name__}: {exc}"
+        outcome = StepOutcome("error", [], error=st.error)
+        on_event(RunEvent(kind="agent_error", agent=name, message=st.error,
+                          data={"traceback": traceback.format_exc()[-2000:]}), False)
+    st.last_run = now_iso()
+    return outcome
+
+
+# --------------------------------------------------------------------------- blocking
+
+def blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]],
+                   by_name: dict[str, Agent] | None = None) -> str | None:
+    by_name = by_name or {}
+    ups = deps.get(agent.name, set())
+    required_ups: set[str] = set()
+    for path in agent.required:
+        producers = [u for u in sorted(ups) if u in by_name
+                     and any(paths_overlap(path, w) for w in by_name[u].writes)]
+        if not producers:
+            continue                                   # uploads / deal form: the precheck covers these
+        required_ups.update(producers)
+        if is_empty(get_path(state, path)):
+            who = ", ".join(f"{by_name[u].title} ({agent_status(state, u)})" for u in producers)
+            return f"Needs {path} from {who} or an analyst entry."
+    if not agent.required:                             # no declaration: every upstream agent is required
+        required_ups = set(ups)
+    for up in sorted(required_ups):
+        status = agent_status(state, up)
+        if status in ("error", "queued", "running", "not_run"):
+            if status == "not_run" and not is_empty(_outputs(state, by_name.get(up))):
+                continue                               # produced in an earlier run
+            return f"Waiting on upstream agent '{up}' ({status.replace('_', ' ')})."
+    pending = [q for q in state.questions if q.blocking and not q.answer and q.agent in required_ups]
+    if pending:
+        return f"{len(pending)} unanswered blocking question(s) from upstream agents."
+    return agent.precheck(state)
+
+
+def agent_status(state: DealState, name: str) -> str:
+    st = state.agents.get(name)
+    return st.status if st else "not_run"
+
+
+def _outputs(state: DealState, agent: Agent | None) -> Any:
+    return [get_path(state, w) for w in agent.writes] if agent else None
+
+
+def get_path(state: DealState, path: str) -> Any:
+    obj: Any = state
+    for p in path.split("."):
+        if obj is None:
+            return None
+        obj = obj.get(p) if isinstance(obj, dict) else getattr(obj, p, None)
+    return obj
+
+
+def is_empty(v: Any) -> bool:
+    if v is None or v == "" or v == [] or v == {}:
+        return True
+    if isinstance(v, list):
+        return all(is_empty(x) for x in v)
+    if isinstance(v, BaseModel):
+        if hasattr(v, "value") and hasattr(v, "set_by"):           # Val
+            return v.value is None
+        return not v.model_dump(exclude_defaults=True)
+    return False
+
+
+# --------------------------------------------------------------------------- applying a result
+
+def apply_result(state: DealState, agent: Agent, result: AgentResult) -> None:
+    """The write guard, then the override-preserving merge. Nothing is written if any path is foreign."""
+    for path in result.updates:
+        if not any(path == w or path.startswith(w + ".") for w in agent.writes):
+            raise WriteViolation(f"{agent.name} may not write '{path}' (allowed: {agent.writes})")
+    for path, value in result.updates.items():
+        set_path(state, path, value)
+
+    # Questions: keep answered ones; replace this agent's unanswered ones with the new set.
+    answered = {q.id: q for q in state.questions if q.answer}
+    kept = [q for q in state.questions if q.agent != agent.name or q.answer]
+    for q in result.questions:
+        q.agent = agent.name
+        if q.id in answered:
+            continue
+        kept.append(q)
+    state.questions = kept
+
+
+def set_path(state: DealState, path: str, value: Any) -> None:
+    parts = path.split(".")
+    obj: Any = state
+    for p in parts[:-1]:
+        nxt = obj.get(p) if isinstance(obj, dict) else getattr(obj, p)
+        if nxt is None:
+            nxt = {}
+            _assign(obj, p, nxt)
+        obj = nxt
+    last = parts[-1]
+    existing = obj.get(last) if isinstance(obj, dict) else getattr(obj, last, None)
+    _assign(obj, last, merge_preserving_overrides(existing, value))
+
+
+def _assign(obj: Any, key: str, value: Any) -> None:
+    if isinstance(obj, dict):
+        obj[key] = value
+    else:
+        setattr(obj, key, value)
+
+
+def is_locked(v: Any) -> bool:
+    if isinstance(v, BaseModel):
+        return getattr(v, "status", None) == "overridden" or getattr(v, "method", None) == "user"
+    if isinstance(v, dict):
+        return v.get("status") == "overridden" or v.get("method") == "user"
+    return False
+
+
+def merge_preserving_overrides(existing: Any, new: Any) -> Any:
+    """Recursively merge, keeping any analyst-overridden leaf from `existing`."""
+    if is_locked(existing):
+        return existing
+    if isinstance(existing, BaseModel) and isinstance(new, BaseModel) and type(existing) is type(new):
+        for f in type(new).model_fields:
+            setattr(new, f, merge_preserving_overrides(getattr(existing, f), getattr(new, f)))
+        return new
+    if isinstance(existing, dict) and isinstance(new, dict):
+        out = dict(new)
+        for k, v in existing.items():
+            if k in out:
+                out[k] = merge_preserving_overrides(v, out[k])
+            elif is_locked(v):
+                out[k] = v
+        return out
+    if isinstance(existing, list) and isinstance(new, list):
+        locked = [x for x in existing if is_locked(x)]
+        locked_ids = {getattr(x, "id", None) for x in locked} - {None}
+        return locked + [x for x in new if getattr(x, "id", None) not in locked_ids]
+    return new
