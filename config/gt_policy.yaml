@@ -1,0 +1,13 @@
+# Discount-rate policy. null until GT gives a value; the agent asks per deal and
+# stores the answer on that deal only. It does not write back into this file.
+discount_rates:
+  nwc_debt_weight: null
+  fixed_assets_debt_weight: null
+  premium_over_wacc:
+    customer_contracts: null
+    customer_relationships: null
+    brand: null
+    software: null
+    non_compete: null
+    assembled_workforce: null
+    goodwill: null
