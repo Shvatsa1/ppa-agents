@@ -171,6 +171,5 @@ Any future template version must go through the same tool before it is committed
   numbers. The template reads a blank as zero. An empty grade is left blank; zero headcount is written only
   when the consultant asks for it, because pay divided by zero is the error the sheet shows, and that is
   reported in the run notes.
-- Only confirmed amounts are written into the workbook. The check of the assembled-workforce total loads the
-  template and applies this agent's cells. Charges that depend on the rest of the model wait until the
-  model is assembled in one function.
+- Only confirmed amounts are written into the workbook. The check of the assembled-workforce total uses
+  `assemble`, which builds the model in memory, and then reads the Workforce total back.

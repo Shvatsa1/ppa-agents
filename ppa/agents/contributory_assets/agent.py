@@ -694,39 +694,41 @@ class ContributoryAssetsAgent(Agent):
 
 
 def read_back_state(workforce: dict) -> tuple[dict, list]:
-    """Evaluate the template after this agent's filled cells, and compare J14 with the formula."""
-    from openpyxl import load_workbook
-    from openpyxl.utils import coordinate_to_tuple, get_column_letter
+    """Assemble the model with this agent's filled cells and compare J14 with the formula."""
+    import tempfile
+    from pathlib import Path
 
-    from ppa.excel.attrition_cr import MODEL_TEMPLATE
+    from openpyxl.utils import get_column_letter
+
     from ppa.excel.calc import Calc
-    from ppa.excel.contributions import apply
-    from ppa.state.models import DealState, DealMeta
+    from ppa.excel.model import assemble
+    from ppa.state.models import DealMeta, DealState
 
     probe = DealState(deal=DealMeta(id="probe", name="probe"))
     probe.intangibles = {"workforce": workforce}
     writes = model_writes(probe)
     expected = _expected_j14(writes)
-    if not MODEL_TEMPLATE.exists():
-        return {}, [{"id": "workforce_j14", "status": "fail", "expected": expected,
-                     "actual": None, "message": "The model template is not in the repository."}]
-    wb = load_workbook(MODEL_TEMPLATE)
     readback = {}
     try:
-        apply(wb, writes, wb)
-        calc = Calc(wb)
-        for cell in ("C14", "J14", "J18"):
-            readback[f"Workforce!{cell}"] = _cell(calc, "Workforce", cell)
-        ws = wb["Contributory Assets"]
-        for row in G.READBACK_ROWS:
-            for col in range(3, 10):
-                ref = f"{get_column_letter(col)}{row}"
-                existing = ws._cells.get((row, col))
-                if existing is None or not (isinstance(existing.value, str) and existing.value.startswith("=")):
-                    continue
-                readback[f"Contributory Assets!{ref}"] = _cell(calc, "Contributory Assets", ref)
-    finally:
-        wb.close()
+        with tempfile.TemporaryDirectory() as folder:
+            wb = assemble(probe, Path(folder))
+        try:
+            calc = Calc(wb)
+            for cell in ("C14", "J14", "J18"):
+                readback[f"Workforce!{cell}"] = _cell(calc, "Workforce", cell)
+            ws = wb["Contributory Assets"]
+            for row in G.READBACK_ROWS:
+                for col in range(3, 10):
+                    ref = f"{get_column_letter(col)}{row}"
+                    existing = ws._cells.get((row, col))
+                    if existing is None or not (isinstance(existing.value, str) and existing.value.startswith("=")):
+                        continue
+                    readback[f"Contributory Assets!{ref}"] = _cell(calc, "Contributory Assets", ref)
+        finally:
+            wb.close()
+    except FileNotFoundError:
+        return {}, [{"id": "workforce_j14", "status": "fail", "expected": expected,
+                     "actual": None, "message": "The model template is not in the repository."}]
     actual = readback.get("Workforce!J14")
     ok = _j14_matches(expected, actual)
     message = ("Assembled-workforce total matches the sheet formula." if ok
