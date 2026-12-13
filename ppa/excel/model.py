@@ -85,53 +85,88 @@ def _cell_record(sheet: str, cell: str, value, agent: str, state_path: str = "")
             "state_path": state_path, "sources": []}
 
 
-def write_model(state: DealState, ctx, *, include_attrition: bool | None = None) -> dict:
-    """Save `<run>/model.xlsx`, `model_inputs.json` and `pending_inputs.json`. Return the model report."""
+def _contribute(state: DealState, wb, rep: dict, template_path) -> None:
+    """Header cells and every agent's writes. The written rows and the pending list stay on `rep`."""
+    template_wb = load_workbook(template_path)
+    try:
+        report = apply(wb, header_writes(state) + agent_writes(state), template_wb)
+        written_keys = {(r["sheet"], r["cell"]) for r in report.written}
+        inputs = list(report.written)
+        for sheet, cell in rep.get("copied_cells") or []:
+            if (sheet, cell) in written_keys:
+                continue
+            agent = "customer_relationships" if sheet == "Attrition" else "data_entry"
+            if sheet == "Inputs_v2" and cell == "C143":
+                agent, path = "customer_relationships", "intangibles.customer_relationships.base_year"
+            elif sheet == "Inputs_v2" and cell == "C148":
+                agent, path = "customer_relationships", "intangibles.customer_relationships.sga_share"
+            else:
+                path = ""
+            inputs.append(_cell_record(sheet, cell, wb[sheet][cell].value, agent, path))
+            written_keys.add((sheet, cell))
+        pending = pending_inputs(template_wb, written_keys)
+    finally:
+        template_wb.close()
+    rep["inputs"] = inputs
+    rep["pending"] = pending
+    rep["cells_by_agent"] = {}
+    for row in inputs:
+        rep["cells_by_agent"][row["agent"]] = rep["cells_by_agent"].get(row["agent"], 0) + 1
+    rep["pending_count"] = len(pending)
+    rep["refused_not_owned"] = report.refused_not_owned
+    rep["refused_formula"] = report.refused_formula
+    rep["skipped_status"] = report.skipped_status
+
+
+def _calculation_settings(wb) -> None:
+    wb.calculation.iterate = True
+    wb.calculation.iterateCount = 100
+    wb.calculation.iterateDelta = 0.0001
+    wb.calculation.fullCalcOnLoad = True
+
+
+def assemble(state: DealState, upload_dir, *, include_attrition: bool | None = None):
+    """Build the model in memory. Does not save and does not store formula results.
+
+    Specs 04 and 07 read this workbook back. `write_model` is what saves it.
+    """
+    from pathlib import Path
     if include_attrition is None:
         include_attrition = not _awaiting_attrition(state)
-    out = ctx.outputs.path("model.xlsx")
+    upload_dir = Path(upload_dir)
     de_out = store.deal_dir(state.deal.id) / state.output_workbook if state.output_workbook else None
-    template_path = attrition_cr.model_template(state, ctx.upload_dir)
-    held: dict = {}
+    wb, rep = attrition_cr.build_workbook(
+        state, upload_dir, de_out, include_attrition=include_attrition)
+    _contribute(state, wb, rep, attrition_cr.model_template(state, upload_dir))
+    _calculation_settings(wb)
+    wb.assemble_report = rep
+    return wb
 
-    def before_save(wb, rep):
-        template_wb = load_workbook(template_path)
-        try:
-            report = apply(wb, header_writes(state) + agent_writes(state), template_wb)
-            written_keys = {(r["sheet"], r["cell"]) for r in report.written}
-            inputs = list(report.written)
-            for sheet, cell in rep.get("copied_cells") or []:
-                if (sheet, cell) in written_keys:
-                    continue
-                agent = "customer_relationships" if sheet == "Attrition" else "data_entry"
-                if sheet == "Inputs_v2" and cell == "C143":
-                    agent, path = "customer_relationships", "intangibles.customer_relationships.base_year"
-                elif sheet == "Inputs_v2" and cell == "C148":
-                    agent, path = "customer_relationships", "intangibles.customer_relationships.sga_share"
-                else:
-                    path = ""
-                inputs.append(_cell_record(sheet, cell, wb[sheet][cell].value, agent, path))
-                written_keys.add((sheet, cell))
-            pending = pending_inputs(template_wb, written_keys)
-        finally:
-            template_wb.close()
-        held["inputs"] = inputs
-        held["pending"] = pending
-        rep["cells_by_agent"] = {}
-        for row in inputs:
-            rep["cells_by_agent"][row["agent"]] = rep["cells_by_agent"].get(row["agent"], 0) + 1
-        rep["pending_count"] = len(pending)
-        rep["refused_not_owned"] = report.refused_not_owned
-        rep["refused_formula"] = report.refused_formula
-        rep["skipped_status"] = report.skipped_status
 
-    report = attrition_cr.export_model(
-        state, ctx.upload_dir, out, de_out, include_attrition=include_attrition, before_save=before_save)
+def write_model(state: DealState, ctx, *, include_attrition: bool | None = None) -> dict:
+    """Save `<run>/model.xlsx`, `model_inputs.json` and `pending_inputs.json`. Return the model report."""
+    wb = assemble(state, ctx.upload_dir, include_attrition=include_attrition)
+    out = ctx.outputs.path("model.xlsx")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(out)
+    report = dict(getattr(wb, "assemble_report", None) or {})
+    try:
+        from ppa.excel import calc
+        sheets = [name for name in (attrition_cr.SHEET, attrition_cr.MASTER, *attrition_cr.FSA_COPY)
+                  if name in wb.sheetnames]
+        st = calc.cache_values(out, wb, sheets=sheets)
+        report.setdefault("notes", []).append(
+            f"Stored results for {st['cached'] + st['errors']} formula cell(s); {st['skipped']} left for Excel.")
+    except Exception as exc:
+        report.setdefault("notes", []).append(
+            f"Could not store formula results ({type(exc).__name__}); Excel computes them on open.")
     folder = out.parent
+    inputs = report.pop("inputs", None) or []
+    pending = report.pop("pending", None) or []
     (folder / "model_inputs.json").write_text(
-        json.dumps({"cells": held.get("inputs") or []}, indent=2, default=str), encoding="utf-8")
+        json.dumps({"cells": inputs}, indent=2, default=str), encoding="utf-8")
     (folder / "pending_inputs.json").write_text(
-        json.dumps({"cells": held.get("pending") or []}, indent=2, default=str), encoding="utf-8")
+        json.dumps({"cells": pending}, indent=2, default=str), encoding="utf-8")
     report.pop("copied_cells", None)
     report["path"] = f"{ctx.run_ts}/model.xlsx"
     report["inputs_path"] = f"{ctx.run_ts}/model_inputs.json"

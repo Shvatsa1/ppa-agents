@@ -28,7 +28,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import shutil
 from copy import copy
 from pathlib import Path
 from typing import Any
@@ -508,21 +507,19 @@ def model_template(state, upload_dir: Path) -> Path:
     return MODEL_TEMPLATE
 
 
-def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None, *,
-                 include_attrition: bool = True, before_save=None) -> dict:
-    """Write the full model file. Returns a report dict (written cells, copies, notes).
+def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
+                   include_attrition: bool = True):
+    """Data Entry's sheets and Attrition on the template, in memory.
 
-    `before_save(wb, rep)`, when given, runs after Data Entry's sheets and Attrition are in place and
-    before the calculation settings and the save. The model builder uses it to add every other agent's cells.
+    No calculation settings, no save, and no stored formula results. `export_model` saves this;
+    `ppa.excel.model.assemble` adds every other agent's cells first.
     """
     cr = ((state.intangibles or {}).get("customer_relationships") or {}) if include_attrition else {}
     wbin = cr.get("workbook_inputs") or {}
     rep: dict = {"template": None, "notes": [], "fsa_copied": {}, "attrition": None, "copied_cells": []}
     tpl = model_template(state, upload_dir)
     rep["template"] = tpl.name
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(tpl, out_path)
-    wb = load_workbook(out_path)
+    wb = load_workbook(tpl)
 
     # 1-3. Data Entry's sheets
     if de_output and de_output.exists():
@@ -576,14 +573,26 @@ def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None
                             f"customers in Attrition, so a renamed customer counts as lost and new.")
     rep["pending_merges"] = pending
 
+    return wb, rep
+
+
+def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None, *,
+                 include_attrition: bool = True, before_save=None) -> dict:
+    """Write the full model file. Returns a report dict (written cells, copies, notes).
+
+    `before_save(wb, rep)`, when given, runs after Data Entry's sheets and Attrition are in place and
+    before the calculation settings and the save.
+    """
+    wb, rep = build_workbook(state, upload_dir, de_output, include_attrition=include_attrition)
     if before_save is not None:
         before_save(wb, rep)
 
-    # 5. circular tax amortisation blocks need iteration
+    # circular tax amortisation blocks need iteration
     wb.calculation.iterate = True
     wb.calculation.iterateCount = 100
     wb.calculation.iterateDelta = 0.0001
     wb.calculation.fullCalcOnLoad = True
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)
     try:
         from ppa.excel import calc

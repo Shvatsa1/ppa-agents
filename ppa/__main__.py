@@ -91,10 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     model = sub.add_parser("model")
     model.add_argument("--deal", required=True)
 
-    market = sub.add_parser("market")
-    market_sub = market.add_subparsers(dest="market_cmd", required=True)
-    for name in ("build-pack", "fetch-rates", "fetch-reference", "update", "status"):
-        market_sub.add_parser(name)
+    _register_market(sub)
 
     args = parser.parse_args(argv)
 
@@ -183,6 +180,28 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "market":
+        return _run_market(args)
+
+    return 1
+
+
+def _register_market(sub) -> None:
+    """Spec 02 registers the real commands. Until that module exists, a stub keeps the name."""
+    try:
+        from ppa.market.cli import register
+    except ImportError:
+        market = sub.add_parser("market")
+        market_sub = market.add_subparsers(dest="market_cmd", required=True)
+        for name in ("build-pack", "fetch-rates", "fetch-reference", "update", "status"):
+            market_sub.add_parser(name)
+        return
+    register(sub)
+
+
+def _run_market(args) -> int:
+    try:
+        from ppa.market.cli import run
+    except ImportError:
         print(f"market {args.market_cmd} is not built yet (spec 02)")
         if args.market_cmd == "status":
             from ppa.market.pack import PackMissing, coverage
@@ -191,8 +210,7 @@ def main(argv: list[str] | None = None) -> int:
             except PackMissing as exc:
                 print(exc)
         return 0
-
-    return 1
+    return run(args)
 
 
 if __name__ == "__main__":
