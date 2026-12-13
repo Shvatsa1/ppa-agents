@@ -1,0 +1,214 @@
+"""Cost of capital: rate files, the WACC_US arithmetic, and what is allowed into the model."""
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+from openpyxl import Workbook
+
+from ppa.agents.base import RunContext
+from ppa.agents.wacc import billing, compute
+from ppa.agents.wacc.agent import WaccAgent
+from ppa.agents.wacc.workbook import model_writes
+from ppa.market import rates
+from ppa.state.models import DealMeta, DealState, Question, Val
+
+
+def test_fred_skips_holidays_and_takes_the_last_observation_on_or_before():
+    series = rates.parse_fred_csv(
+        "observation_date,DGS20\n2024-06-27,4.50\n2024-06-28,.\n2024-06-30,4.63\n2024-07-01,4.70\n")
+    observed, value = rates.last_on_or_before(series, date(2024, 6, 29))
+    assert observed == date(2024, 6, 27) and value == 4.50
+    assert (date(2024, 6, 29) - observed).days == 2
+
+
+def test_edition_dates_and_the_one_in_force():
+    assert rates.parse_edition("damodaran_ctryprem_2024-07") == date(2024, 7, 1)
+    assert rates.parse_edition("imf_weo_April_2024") == date(2024, 4, 1)
+    assert rates.parse_edition("damodaran_ctryprem_24") == date(2024, 1, 1)
+    jan = SimpleNamespace(stem="damodaran_ctryprem_2024-01")
+    jul = SimpleNamespace(stem="damodaran_ctryprem_2024-07")
+    # edition_on_or_before wants Path-like stems only through parse_edition(path.stem)
+    from pathlib import Path
+    root = Path(".")
+    assert rates.parse_edition(jan.stem) <= date(2024, 6, 30) < rates.parse_edition(jul.stem)
+
+
+def test_damodaran_percent_points_and_country_lookup(tmp_path):
+    book = Workbook()
+    ws = book.active
+    ws["A1"] = "Country"
+    ws["B1"] = "Country Risk Premium"
+    ws["A2"] = "United States"
+    ws["B2"] = 0
+    ws["A3"] = "India"
+    ws["B3"] = 2.22
+    ws["A4"] = "United Kingdom"
+    ws["B4"] = 0.48
+    path = tmp_path / "damodaran_ctryprem_2024-01.xlsx"
+    book.save(path)
+    table = rates.parse_damodaran_crp(path, "country risk premium")
+    assert rates.lookup_country(table, "United States") == 0
+    assert rates.lookup_country(table, "India") == pytest.approx(0.0222)
+    assert rates.lookup_country(table, "UK") == pytest.approx(0.0048)
+
+
+def test_imf_pcpipch_and_the_three_year_rules(tmp_path):
+    path = tmp_path / "imf_weo_2024-04.tsv"
+    years = list(range(2020, 2031))
+    header = ["ISO", "WEO Subject Code", *[str(y) for y in years]]
+    usa = ["USA", "PCPIPCH", *[str(2.0 + (y - 2020) * 0.1) for y in years]]
+    ind = ["IND", "NGDP", *[str(y) for y in years]]
+    path.write_text("\t".join(header) + "\n" + "\t".join(usa) + "\n" + "\t".join(ind) + "\n", encoding="utf-8")
+    table = rates.parse_imf_weo(path)
+    series = table["USA"]
+    assert compute.inflation_for_rule(series, 2024, "valuation_year")[0] == pytest.approx(2.4)
+    assert compute.inflation_for_rule(series, 2024, "valuation_year_plus_5")[0] == pytest.approx(2.9)
+    avg, label = compute.inflation_for_rule(series, 2024, "average_next_5")
+    assert label == "2025-2029"
+    assert avg == pytest.approx(sum(series[y] for y in range(2025, 2030)) / 5)
+    assert "IND" not in table
+
+
+def test_entity_names_do_not_confuse_aus_with_us_or_pvt_ltd_with_ltd():
+    patterns = billing.patterns_from({
+        "entity_currency": [
+            {"pattern": "pvt ltd", "currency": "INR"},
+            {"pattern": "aus", "currency": "AUD"},
+            {"pattern": "pty", "currency": "AUD"},
+            {"pattern": "india", "currency": "INR"},
+            {"pattern": "uk", "currency": "GBP"},
+            {"pattern": "us", "currency": "USD"},
+            {"pattern": "ltd", "currency": "GBP"},
+        ]})
+    assert billing.currency_from_label("AUS Books", patterns) == "AUD"
+    assert billing.currency_from_label("US Books", patterns) == "USD"
+    assert billing.currency_from_label("Acme Pvt Ltd", patterns) == "INR"
+    assert billing.currency_from_label("Acme Ltd", patterns) == "GBP"
+    assert billing.currency_from_label("Northwind", patterns) is None
+
+
+def test_two_currencies_split_and_a_third_does_not():
+    slots = billing.two_slots({"USD": 30.0, "INR": 70.0}, "USD")
+    assert slots["share1"] == pytest.approx(0.3) and slots["share2"] == pytest.approx(0.7)
+    assert billing.two_slots({"USD": 40.0, "INR": 35.0, "AUD": 25.0}, "USD") is None
+    assert billing.last_full_year(date(2024, 9, 30), "03-31", [2023, 2024, 2025]) == 2024
+
+
+def test_ke_and_wacc_follow_the_sheet():
+    # Rf 4.63%, ERP 5%, beta 0.8, D/E 0.2, tax 25%, CSRP 1%, size 0.5%,
+    # shares 60/40, CRP 0 and 3%, inflation 2% and 4%, Kd add-on 1%.
+    result = compute.chain(
+        rf_pct=4.63, erp_pct=5, size=0.005, crp1=0.0, crp2=0.03,
+        share1=0.6, share2=0.4, inf1_pct=2.0, inf2_pct=4.0, addon=0.01,
+        csrp=0.01, beta_u=0.8, de=0.2, tax=0.25)
+    assert result["relevered"] == pytest.approx(0.92)
+    assert result["crp"] == pytest.approx(0.012)
+    assert result["irp"] == pytest.approx(0.008)
+    assert result["ke"] == pytest.approx(0.1273)
+    assert result["kd"] == pytest.approx(0.03)
+    assert result["kd_post"] == pytest.approx(0.0225)
+    assert result["wacc"] == pytest.approx(0.0225 * (0.2 / 1.2) + 0.1273 * (1 / 1.2))
+
+
+def test_suggested_csrp_is_not_written_and_a_filled_yield_is():
+    state = DealState(deal=DealMeta(id="t", name="Northwind", valuation_date="2024-06-30"))
+    state.wacc = {
+        "rf": Val(value=4.63, unit="%", status="filled", set_by="wacc", reasoning="observed").model_dump(),
+        "csrp": Val(value=0.01, unit="decimal", status="suggested", set_by="wacc", reasoning="suggestion").model_dump(),
+    }
+    writes = {(w.sheet, w.cell): w for w in model_writes(state)}
+    assert writes[("Rf_US", "K16680")].value == 4.63
+    assert ("Inputs_v2", "C113") not in writes
+
+
+def test_shares_that_do_not_sum_are_refused():
+    assert billing.shares_from_text("About 60% of billing is in the United States and 40% in India.") == {
+        "USD": pytest.approx(0.6), "INR": pytest.approx(0.4)}
+    assert not compute.shares_ok(0.6, 0.3)
+
+
+def _deal():
+    return DealState(deal=DealMeta(
+        id="t", name="Northwind", target="Northwind Components", acquirer="Zenith Holdings",
+        valuation_date="2024-06-30", currency="INR", base_unit="INR_mn", fiscal_year_end="03-31"))
+
+
+def test_agent_reads_synthetic_yields_and_asks_for_the_open_inputs(tmp_path, monkeypatch):
+    root = tmp_path / "market"
+    rates_dir = root / "rates"
+    rates_dir.mkdir(parents=True)
+    (root / "manifest.json").write_text("{}", encoding="utf-8")
+    (rates_dir / "DGS20_2024-06-30.csv").write_text(
+        "observation_date,DGS20\n2024-06-28,4.63\n", encoding="utf-8")
+    (rates_dir / "DGS1_2024-06-30.csv").write_text(
+        "observation_date,DGS1\n2024-06-28,5.10\n", encoding="utf-8")
+    monkeypatch.setenv("MARKET_PACK_DIR", str(root))
+    monkeypatch.setattr("ppa.agents.wacc.agent.evaluate", lambda state, upload_dir=None: {})
+    monkeypatch.setattr("ppa.agents.wacc.agent._erp_rows", lambda: [
+        {"effective_from": "2024-01-01", "erp_pct": 5.0, "basis": "test row", "source": "config/market/erp.yaml"}])
+    ctx = RunContext(deal_id="t", run_ts="t", run_dir=tmp_path, upload_dir=tmp_path, llm=None)
+    result = WaccAgent().run(_deal(), ctx)
+    assert result.updates["wacc"]["rf"]["value"] == 4.63
+    assert result.updates["wacc"]["rf"]["status"] == "filled"
+    assert result.updates["wacc"]["erp"]["value"] == 5.0
+    assert result.updates["wacc"]["irp"].get("currency1") is None
+    ids = {q.id for q in result.questions}
+    assert "wacc:irp_year" in ids
+    assert "wacc:size_premium" in ids
+    assert "wacc:csrp" in ids
+    assert "wacc:kd_addon" in ids
+    assert "wacc:policy" in ids
+    assert all(not q.blocking for q in result.questions)
+    state = _deal()
+    state.wacc = result.updates["wacc"]
+    cells = {(w.sheet, w.cell) for w in model_writes(state)}
+    assert ("Rf_US", "K16680") in cells and ("ERP", "D9") in cells
+    assert ("IRP", "DL189") not in cells and ("Inputs_v2", "C113") not in cells
+
+
+def test_a_size_premium_answer_is_written_as_an_override(tmp_path, monkeypatch):
+    from ppa.market.pack import PackMissing
+    monkeypatch.setattr("ppa.agents.wacc.agent.evaluate", lambda state, upload_dir=None: {})
+
+    def _missing():
+        raise PackMissing(tmp_path)
+
+    monkeypatch.setattr("ppa.market.rates.open_pack", _missing)
+    state = _deal()
+    state.questions = [Question(
+        id="wacc:size_premium", agent="wacc", field_path="wacc.size_premium",
+        text="size", answer="0.75%", answered_by="user:analyst")]
+    ctx = RunContext(deal_id="t", run_ts="t", run_dir=tmp_path, upload_dir=tmp_path, llm=None)
+    result = WaccAgent().run(state, ctx)
+    premium = result.updates["wacc"]["size_premium"]
+    assert premium["value"] == pytest.approx(0.0075)
+    assert premium["status"] == "overridden"
+    state.wacc = result.updates["wacc"]
+    written = {(w.sheet, w.cell): w.value for w in model_writes(state)}
+    assert written[("Size Premium", "T11")] == pytest.approx(0.0075)
+
+
+def test_readback_matches_python_on_the_template(tmp_path):
+    from ppa.agents.wacc.readback import evaluate
+    state = _deal()
+    def filled(value, unit):
+        return Val(value=value, unit=unit, status="filled", set_by="wacc", reasoning="test").model_dump()
+    state.wacc = {
+        "rf": filled(4, "%"),
+        "erp": filled(5, "%"),
+        "size_premium": filled(0.01, "decimal"),
+        "crp": {"currency1": filled(0, "decimal"), "currency2": filled(0, "decimal")},
+        "irp": {"currency1": filled(2, "%"), "currency2": filled(2, "%")},
+        "billing": {"shares": {"currency1": filled(1, "decimal"), "currency2": filled(0, "decimal")}},
+        "kd_addon": filled(0, "decimal"),
+    }
+    readback = evaluate(state, tmp_path)
+    result = compute.chain(
+        rf_pct=4, erp_pct=5, size=0.01, crp1=0, crp2=0, share1=1, share2=0,
+        inf1_pct=2, inf2_pct=2, addon=0, csrp=0, beta_u=0, de=0, tax=0)
+    assert readback["WACC_US!C29"] == pytest.approx(result["wacc"], abs=1e-9)
+    assert readback["WACC_US!C22"] == pytest.approx(result["ke"], abs=1e-9)
+    assert readback["WACC_US!L28"] == pytest.approx(result["growth"], abs=1e-9)
+    checks = compute.compare_readback(state, readback)
+    link = next(c for c in checks if c["id"] == "wacc:template_link")
+    assert link["status"] == "pass"

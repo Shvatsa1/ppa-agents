@@ -17,7 +17,7 @@ def test_registry_graph_matches_spec():
     deps = build_graph(all_agents())
     assert deps["data_entry"] == set() and deps["spa_reader"] == set()
     assert {"data_entry", "spa_reader"} <= deps["identification"]
-    assert deps["comparables"] == set()
+    assert deps["comparables"] == {"data_entry", "spa_reader"}
     assert "comparables" in deps["wacc"]
     assert {"spa_reader", "wacc"} <= deps["consideration_fv"]
     assert {"wacc", "data_entry", "consideration_fv"} <= deps["dcf"]
@@ -32,7 +32,8 @@ def test_registry_graph_matches_spec():
 
 def test_downstream_of_data_entry():
     d = downstream(all_agents(), {"data_entry"})
-    assert {"data_entry", "customer_relationships", "identification", "wacc", "fair_value", "consideration_fv",
+    assert {"data_entry", "customer_relationships", "comparables", "contributory_assets",
+            "customer_contracts", "identification", "wacc", "fair_value", "consideration_fv",
             "dcf", "mpeem", "rfr", "assembly"} == d
 
 

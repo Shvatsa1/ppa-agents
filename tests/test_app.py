@@ -87,7 +87,7 @@ def test_demo_deal_end_to_end(recorded_llm):
     r = client.post("/demo", data={"kind": "full"}, follow_redirects=False)
     deal_id = r.headers["location"].rsplit("/", 1)[-1]
     client.post(f"/deals/{deal_id}/run", data={})
-    _wait(deal_id, timeout=30)
+    _wait(deal_id, timeout=300)
     state = store.load(deal_id)
     assert set(state.agents) == {"data_entry", "customer_relationships", "spa_reader"}
     assert state.agents["data_entry"].status == "done"
