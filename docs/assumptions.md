@@ -11,8 +11,10 @@ Conventions chosen where GT's practice was not yet confirmed. Each is configurab
   post-tax royalty rate, so `mpeem` reads `intangibles.rfr`.
 - **Earn-out discount rates come from WACC/Ke, not the IRR.** This breaks the potential circularity
   (IRR needs consideration at FV). If GT derives them from the IRR, a second pass is needed.
-- **Assembled workforce and contributory asset charges belong to MPEEM.** They are used only as charges
-  against CR/CC; the workforce stays in goodwill.
+- **The assembled workforce is an input, not a charge the agent computes.** `contributory_assets` writes
+  headcount and annual pay to Appendix 2 and each grade's parameters to Inputs_v2. The Workforce sheet
+  computes the replacement cost. That cost is a contributory asset charge; the workforce itself stays in
+  goodwill.
 - **Data Entry only inventories supporting schedules** (customer list, order book, headcount, fixed asset
   register); the consuming agent parses them, so nothing is processed twice.
 - **Single tax rate source:** `wacc.capital_structure.tax_rate`, analyst-confirmed, read by DCF, RFR, MPEEM.
@@ -143,3 +145,32 @@ engagements (85 external workbook links, ~3,600 stale named ranges, a SharePoint
 any cell. `python -m ppa.tools.sanitize_template` removes them by editing the package XML only; sheets, cells,
 formulas and styles are unchanged (verified cell by cell, and a real-case rerun gives identical figures).
 Any future template version must go through the same tool before it is committed.
+
+## Assembled workforce (employee file)
+
+- An employee is in the workforce when they joined on or before the valuation date and left after it, or have
+  no exit date. An exit on the valuation date is out. A date written as numbers, with both parts 12 or less,
+  is read as day-month-year. If the first number is above 12 it is day-month-year; if the second is above 12
+  it is month-day-year.
+- Contractors, consultants and interns are left out until the consultant's answer starts with "Include".
+- Pay is annualised from the column heading. "Monthly" wins over "CTC" when both words are in the heading.
+  When the heading says nothing, the scale (annual or monthly, and units, thousands or lakh) is the one
+  within 25% of the last actual year's employee cost, taken as a positive amount in the deal's currency.
+  Millions and crores are used only when the heading says so. A stated scale that misses the 25% band is
+  still used, and the gap is a non-blocking question.
+- Currency comes from a currency column, otherwise from the entity name. The longest matching token wins,
+  so "Pvt Ltd" is rupees rather than pounds. A foreign amount needs a rate stated in the file or answered
+  as `USD=83.2`. A rate below 1 is ignored.
+- Designations or bands become four grades, grade 1 the most senior. The mapping stays a suggestion until
+  the consultant confirms it, or the run is set to approve the workforce without that question. Fewer than
+  four groups leave the spare grades blank. Median pay that rises towards the junior grades is reported and
+  not corrected. A later row with a duplicate employee id is dropped.
+- A sheet that is already one row per grade (a headcount above 1 and no employee id) is summed as groups.
+  When the pay heading says "total", that amount is the group's pay.
+- Grade parameters left blank in the policy are not written. One non-blocking question asks for the sixteen
+  numbers. The template reads a blank as zero. An empty grade is left blank; zero headcount is written only
+  when the consultant asks for it, because pay divided by zero is the error the sheet shows, and that is
+  reported in the run notes.
+- Only confirmed amounts are written into the workbook. The check of the assembled-workforce total loads the
+  template and applies this agent's cells. Charges that depend on the rest of the model wait until the
+  model is assembled in one function.
