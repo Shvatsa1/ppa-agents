@@ -1,0 +1,27 @@
+# Cost of capital settings (spec 04). GT policy that is still unknown stays null;
+# the agent asks and writes nothing for that input until it is answered.
+reference_currency: USD
+reference_country: United States
+rf_series: DGS20
+tenor_series: [DGS1, DGS2, DGS3]
+crp_column: "Country Risk Premium"
+irp_year_rule: null   # valuation_year | valuation_year_plus_5 | average_next_5
+size_premium_options: [0.0, 0.0025, 0.005, 0.0075, 0.01]
+csrp_options: [0.0, 0.005, 0.01, 0.015, 0.02, 0.025, 0.03]
+# Candidates shown on the cost-of-debt add-on question. Not a default.
+kd_addon_options: [0.0, 0.01, 0.02, 0.03, 0.04, 0.05]
+stale_days: 7
+# Sheet or entity names. Longer patterns are tried first in code.
+entity_currency:
+  - {pattern: "pvt ltd", currency: INR}
+  - {pattern: "aus", currency: AUD}
+  - {pattern: pty, currency: AUD}
+  - {pattern: india, currency: INR}
+  - {pattern: uk, currency: GBP}
+  - {pattern: us, currency: USD}
+  - {pattern: ltd, currency: GBP}
+currencies:
+  USD: {country: United States, iso: US, iso3: USA}
+  AUD: {country: Australia, iso: AU, iso3: AUS}
+  INR: {country: India, iso: IN, iso3: IND}
+  GBP: {country: United Kingdom, iso: GB, iso3: GBR}

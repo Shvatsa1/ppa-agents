@@ -107,7 +107,7 @@ def test_nodes_follow_the_dependency_order():
     built = [n for n in topo_order(agents) if next(a for a in agents if a.name == n).built]
     assert nodes == ["load", *[flow.node_name(n) for n in built], "export", "ask"]
     assert built == ["data_entry", "spa_reader", "customer_relationships", "contributory_assets",
-                     "consideration_fv", "customer_contracts"]
+                     "customer_contracts", "wacc", "consideration_fv"]
 
 
 def test_wave1_placeholders_stay_unbuilt():
