@@ -173,3 +173,17 @@ Any future template version must go through the same tool before it is committed
   reported in the run notes.
 - Only confirmed amounts are written into the workbook. The check of the assembled-workforce total uses
   `assemble`, which builds the model in memory, and then reads the Workforce total back.
+
+## Order book stub (spec 06)
+
+- The stub is the valuation date through the next fiscal year-end, both days included. A column that
+  crosses that window is split by the share of its days inside it. The template counts
+  `next year-end − start` for discounting on the customer-contracts sheet; this agent does not write
+  that cell.
+- A month header is that month. `FY26`, `2025-26` and a bare year are the fiscal year ending in that
+  year, using the deal's fiscal year-end. There is no default year-end.
+- A column with no period is not allocated until the consultant says it is all in the stub, or gives
+  the split. Revenue dated before the valuation date is not written into the order-book total.
+- With no unit caption, the printed figures are taken as the deal's base unit when that stays within
+  150% of last actual revenue for the same fraction of the year, and the consultant is asked to confirm
+  that unit and the figure. A result above that is asked, not written.

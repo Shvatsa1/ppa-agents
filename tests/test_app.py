@@ -87,9 +87,10 @@ def test_demo_deal_end_to_end(recorded_llm):
     r = client.post("/demo", data={"kind": "full"}, follow_redirects=False)
     deal_id = r.headers["location"].rsplit("/", 1)[-1]
     client.post(f"/deals/{deal_id}/run", data={})
-    _wait(deal_id, timeout=180)
+    _wait(deal_id, timeout=180)   # the full template is copied into the model after the agents; that save can exceed 30s
     state = store.load(deal_id)
-    assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets", "spa_reader"}
+    assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets",
+                                 "customer_contracts", "spa_reader"}
     assert state.agents["data_entry"].status == "done"
     page = client.get(f"/deals/{deal_id}").text
     assert "FSA-PL" in page and "SPA Reader" in page
