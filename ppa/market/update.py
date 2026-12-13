@@ -218,17 +218,15 @@ def _store_holidays(conn, holidays: set[date]) -> None:
 
 
 def _refresh_manifest(pack: Path, db: Path) -> None:
+    """Rewrite coverage from the database. A partial update used to leave symbol and action counts stale."""
+    from ppa.market.build import _coverage, _write_meta
+
     path = pack / "manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    with open_db(db, readonly=True) as conn:
-        price = conn.execute("SELECT COUNT(*), MIN(d), MAX(d) FROM prices").fetchone()
-        index = conn.execute("SELECT COUNT(*), MIN(d), MAX(d) FROM indices").fetchone()
-    coverage = manifest.get("coverage") or {}
-    coverage["prices"] = {**(coverage.get("prices") or {}), "rows": price[0], "min_d": price[1], "max_d": price[2]}
-    coverage["indices"] = {**(coverage.get("indices") or {}), "rows": index[0], "min_d": index[1], "max_d": index[2]}
-    manifest["coverage"] = coverage
+    manifest["coverage"] = _coverage(db)
     manifest["pack_bytes"] = db.stat().st_size
     path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    _write_meta(db, manifest)
 
 
 def _zip_or_text(content: bytes) -> str:

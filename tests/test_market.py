@@ -149,6 +149,10 @@ def test_bhav_adjustment_and_resume(tmp_path):
     status = db.execute("SELECT status FROM corporate_actions WHERE ex_d=20240104").fetchone()
     assert status[0] == "auto"
     assert calls and all("BhavCopy" in url for url in calls)
+    manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["coverage"]["prices"]["max_d"] == 20240104
+    assert manifest["coverage"]["prices"]["rows"] == 3
+    assert manifest["coverage"]["corporate_actions"]["rows"] == 2
     again = []
     update_pack(pack, date(2024, 1, 4), fetch=lambda url: again.append(url))
     assert again == []
