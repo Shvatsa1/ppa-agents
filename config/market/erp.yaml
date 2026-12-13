@@ -1,0 +1,3 @@
+# Kroll recommended U.S. equity risk premium. One row per announcement. Filled by a person from Kroll's
+# published announcements, with the source link. The code never adds or edits rows.
+rows: []          # - {effective_from: "YYYY-MM-DD", erp_pct: <number>, basis: "normalized Rf ...", source: "<url>"}
