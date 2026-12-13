@@ -19,6 +19,9 @@ BLOCKED_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".pdf", ".docx", ".doc", ".jpeg
 # (structure only, no client data) and GT's blank template (approved by GT; cleaned with
 # ppa.tools.sanitize_template). Everything is still scanned against local/denylist.txt.
 ALLOWED_DATA_PREFIXES = ("fixtures/synthetic/", "fixtures/public_spa/", "docs/tracker/", "templates/")
+# Saved filings (e.g. an SPA from EDGAR) are HTML; only the app's own templates may be HTML.
+HTML_EXT = {".htm", ".html"}
+ALLOWED_HTML_PREFIX = "app/templates/"
 BLOCKED_PREFIXES = ("local/", "data/", "Master SHeet refernce/")
 
 
@@ -30,6 +33,8 @@ def violations(paths: list[str]) -> list[str]:
             bad.append(f"{p}: files under local/ or data/ must never be committed")
         elif PurePosixPath(p).suffix.lower() in BLOCKED_EXT and not p.startswith(ALLOWED_DATA_PREFIXES):
             bad.append(f"{p}: data files are only allowed under {', '.join(ALLOWED_DATA_PREFIXES)}")
+        elif PurePosixPath(p).suffix.lower() in HTML_EXT and not p.startswith((*ALLOWED_DATA_PREFIXES, ALLOWED_HTML_PREFIX)):
+            bad.append(f"{p}: HTML documents are only allowed under {', '.join(ALLOWED_DATA_PREFIXES)} (or app templates)")
     return bad
 
 

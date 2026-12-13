@@ -1,4 +1,4 @@
-"""Text from legal documents (PDF / Word) as clause-numbered passages with page numbers.
+"""Text from legal documents (PDF / Word / HTML) as clause-numbered passages with page numbers.
 
 Used by the SPA reader: search by section first, send only relevant clauses to the model, then
 verify every quote the model returns against the real text.
@@ -100,16 +100,43 @@ def pages_of(path: Path, allow_ocr: bool = True) -> list[tuple[int, str]]:
                 cur.append(" | ".join(c.text for c in row.cells))
         pages.append((n, "\n".join(cur)))
         return pages
+    if ext in (".htm", ".html"):
+        from ppa.intake.html_text import html_pages
+        return html_pages(path.read_bytes().decode("utf-8", errors="replace"))
     if ext in (".txt", ".md"):
         return [(1, path.read_text(encoding="utf-8", errors="replace"))]
     raise ValueError(f"unsupported document type: {ext}")
 
 
-def passages(pages: list[tuple[int, str]]) -> list[Passage]:
+NUMBER_ONLY = re.compile(r"^\s*(?:clause\s+|article\s+|section\s+)?\(?\d{1,2}(?:\.\d{1,2}){0,3}\.?\)?\s*$", re.I)
+PART_CHARS = 2_500     # long clauses (definitions, schedules) are cut into parts so search stays precise
+
+
+def _joined_lines(text: str) -> list[str]:
+    """A clause number printed on its own line ('3.7.') is joined to the heading line after it."""
+    out: list[str] = []
+    pending = ""
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if NUMBER_ONLY.match(line):
+            pending = (pending + " " + line.strip()).strip()
+            continue
+        out.append(f"{pending} {line.strip()}" if pending else line)
+        pending = ""
+    if pending:
+        out.append(pending)
+    return out
+
+
+def passages(pages: list[tuple[int, str]], part_chars: int = PART_CHARS) -> list[Passage]:
     out: list[Passage] = []
     cur = Passage(page=pages[0][0] if pages else None, clause=None, text="")
     for pno, text in pages:
-        for line in text.splitlines():
+        for line in _joined_lines(text):
+            if len(cur.text) > part_chars:          # same clause continues in a new part
+                out.append(cur)
+                cur = Passage(page=pno, clause=cur.clause, text="")
             m = CLAUSE.match(line)
             s = SCHEDULE.match(line)
             if m and len(m.group(1)) <= 8 and not re.match(r"^\d{1,2}\s+(?:months?|years?|days?|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", line.strip(), re.I):
@@ -156,3 +183,35 @@ def locate(quote: str, pages: list[tuple[int, str]]) -> int | None:
 def score(p: Passage, keywords: dict[str, float]) -> float:
     t = p.text.lower()
     return sum(w for k, w in keywords.items() if k in t)
+
+
+def select(ps: list[Passage], keywords: dict[str, float], topics: dict[str, list[str]], budget: int,
+           min_score: float = 2) -> list[Passage]:
+    """Pick passages for the model within a character budget.
+
+    1. the opening passage (parties, date) · 2. the best two passages for every topic that the
+    document mentions at all, so one long section cannot crowd out the earn-out or the closing
+    clause · 3. the rest by keyword score. A passage that would overflow the budget is skipped, not
+    truncated, so quotes stay verbatim. Returned in document order.
+    """
+    if not ps:
+        return []
+    scores = [score(p, keywords) for p in ps]
+    keep: list[int] = [0]
+    size = len(ps[0].text)
+
+    def add(i: int) -> None:
+        nonlocal size
+        if i not in keep and size + len(ps[i].text) <= budget:
+            keep.append(i)
+            size += len(ps[i].text)
+
+    for words in topics.values():
+        hits = [i for i, p in enumerate(ps) if any(w in p.text.lower() for w in words)]
+        for i in sorted(hits, key=lambda i: -scores[i])[:2]:
+            add(i)
+    for i in sorted(range(len(ps)), key=lambda i: -scores[i]):
+        if scores[i] < min_score:
+            break
+        add(i)
+    return [ps[i] for i in sorted(keep)]

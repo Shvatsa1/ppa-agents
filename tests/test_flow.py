@@ -106,7 +106,7 @@ def test_nodes_follow_the_dependency_order():
     nodes = [n for n in flow.build(agents).nodes if n not in ("__start__",)]
     built = [n for n in topo_order(agents) if next(a for a in agents if a.name == n).built]
     assert nodes == ["load", *[flow.node_name(n) for n in built], "export", "ask"]
-    assert built == ["data_entry", "customer_relationships"]        # Vishal's order for the steps built today
+    assert built == ["data_entry", "spa_reader", "customer_relationships"]
 
 
 def test_unbuilt_agents_get_no_node():
