@@ -4,7 +4,7 @@ from openpyxl import load_workbook
 
 from ppa.excel.attrition_cr import MODEL_TEMPLATE
 from ppa.excel.contributions import CellWrite, apply, pending_inputs
-from ppa.excel.ownership import AGENT_FORMULA_CELLS, OWNERSHIP
+from ppa.excel.ownership import AGENT_FORMULA_CELLS, OWNERSHIP, STATEMENT_RANGES, VARIABLE
 from ppa.orchestrator.step import apply_answer, parse_fye
 from ppa.state.models import DealMeta, DealState, Question
 
@@ -21,6 +21,15 @@ def test_placeholders_are_pending_and_formulas_are_not_owned():
         assert ("CIQ", "A3") not in pending          # variable table: owned, not listed
         assert OWNERSHIP[("CIQ", "A3")] == "comparables"
         assert ("CIQ", "CJ19") in AGENT_FORMULA_CELLS
+        owned_fsa = next(key for key in OWNERSHIP if key[0] == "FSA-PL")
+        assert owned_fsa in VARIABLE
+        assert owned_fsa not in pending
+        for sheet, rng in STATEMENT_RANGES:
+            assert pending[(sheet, rng)]["agent"] == "data_entry"
+            assert not any(s == sheet and ":" not in c for s, c in pending)
+        partial = {(r["sheet"], r["cell"]): r for r in pending_inputs(wb, {("FSA-PL", owned_fsa[1])})}
+        assert ("FSA-PL", STATEMENT_RANGES[0][1]) not in partial
+        assert ("FSA -BS", STATEMENT_RANGES[1][1]) in partial
     finally:
         wb.close()
 
@@ -94,3 +103,92 @@ def test_header_uses_the_next_fiscal_year_end():
 def test_export_each_step_is_on_in_config():
     from ppa.config import load_yaml
     assert load_yaml("platform")["EXPORT_EACH_STEP"] is True
+
+
+def test_market_command_uses_the_module_when_it_imports(monkeypatch, capsys):
+    import sys
+    import types
+    mod = types.ModuleType("ppa.market.cli")
+
+    def register(subparsers):
+        market = subparsers.add_parser("market")
+        commands = market.add_subparsers(dest="market_cmd", required=True)
+        commands.add_parser("status")
+
+    def run(args):
+        print(f"ran {args.market_cmd}")
+        return 7
+
+    mod.register = register
+    mod.run = run
+    monkeypatch.setitem(sys.modules, "ppa.market.cli", mod)
+    from ppa.__main__ import main
+    assert main(["market", "status"]) == 7
+    assert "ran status" in capsys.readouterr().out
+
+
+def test_market_status_before_the_module_exists(capsys):
+    from ppa.__main__ import main
+    assert main(["market", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "not built yet" in out
+    assert "not installed" in out
+
+
+def test_assemble_returns_a_workbook_and_does_not_save(tmp_path):
+    from datetime import date
+    from openpyxl.workbook.workbook import Workbook
+    from ppa.excel.contributions import excel_serial
+    from ppa.excel.model import assemble
+    state = DealState(deal=DealMeta(
+        id="t", name="t", acquirer="Buyer Co", target="Target Co",
+        valuation_date="2024-06-30", fiscal_year_end="03-31"))
+    wb = assemble(state, tmp_path)
+    try:
+        assert isinstance(wb, Workbook)
+        assert wb["Inputs_v2"]["C20"].value == "Buyer Co"
+        assert wb["Inputs_v2"]["C21"].value == "Target Co"
+        assert wb["Inputs_v2"]["C23"].value == excel_serial(date(2024, 6, 30))
+        assert wb["Inputs_v2"]["C24"].value == excel_serial(date(2025, 3, 31))
+        assert wb.calculation.iterate is True
+        assert wb.calculation.iterateCount == 100
+        assert wb.calculation.iterateDelta == 0.0001
+        assert wb.calculation.fullCalcOnLoad is True
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        wb.close()
+
+
+def test_write_model_saves_the_assembled_workbook(tmp_path, monkeypatch):
+    from openpyxl import Workbook
+    from ppa.agents.base import RunContext
+    from ppa.excel import model
+
+    built = Workbook()
+    built.assemble_report = {
+        "notes": ["Attrition left as in the template (fewer than two years of customer data)."],
+        "inputs": [{"sheet": "Inputs_v2", "cell": "C20", "value": "Buyer Co", "agent": "deal",
+                    "state_path": "deal.acquirer", "sources": []}],
+        "pending": [],
+        "copied_cells": [("FSA-PL", "C15")],
+        "cells_by_agent": {"deal": 1},
+        "pending_count": 0,
+        "refused_not_owned": [],
+        "refused_formula": [],
+        "skipped_status": [],
+    }
+
+    def fake_assemble(state, upload_dir, *, include_attrition=None):
+        return built
+
+    monkeypatch.setattr(model, "assemble", fake_assemble)
+    monkeypatch.setattr("ppa.excel.calc.cache_values", lambda *args, **kwargs: {"cached": 0, "errors": 0, "skipped": 0})
+    state = DealState(deal=DealMeta(id="t", name="t", acquirer="Buyer Co"))
+    ctx = RunContext(deal_id="t", run_ts="run1", run_dir=tmp_path, upload_dir=tmp_path)
+    report = model.write_model(state, ctx)
+    assert (tmp_path / "model.xlsx").is_file()
+    assert report["path"] == "run1/model.xlsx"
+    assert report["cells_by_agent"]["deal"] == 1
+    assert "copied_cells" not in report
+    assert "inputs" not in report
+    assert "Stored results for 0 formula cell(s)" in report["notes"][-1]
