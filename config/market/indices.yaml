@@ -5,6 +5,9 @@
 aliases:
   "Nifty 50":
     - "CNX Nifty"
+  # The prefix rule would look for "Nifty Junior", which is not this series.
+  "Nifty Next 50":
+    - "CNX Nifty Junior"
 
 # Lower-case industry text -> canonical index name. An industry with no entry
 # has no sector index; the caller reports that option as unavailable.

@@ -14,7 +14,7 @@ from ppa.market.httpclient import FetchError
 from ppa.market.pack import PackMissing, closes, coverage, masked_dates, rate_series, security, shares_outstanding
 from ppa.market.rawstore import save_raw
 from ppa.market.screener import borrowings_breakdown, company, fetch_raw, parse_number
-from ppa.market.stitch import sector_index, stitch_closes, stitching_map
+from ppa.market.stitch import alias_table, sector_index, stitch_closes, stitching_map
 from ppa.market.update import parse_bhav, update_pack
 
 
@@ -33,6 +33,14 @@ def test_dates_and_index_stitching():
     assert mapping["CNX Nifty"] == "Nifty 50"
     assert mapping["CNX 500"] == "Nifty 500"
     assert "CNX DEFTY" not in mapping
+    aliases = alias_table()
+    assert "CNX Nifty Junior" in aliases["Nifty Next 50"]
+    junior = stitching_map(
+        {"CNX Nifty Junior", "Nifty Junior", "Nifty Next 50", "CNX DEFTY"},
+        aliases,
+    )
+    assert junior["CNX Nifty Junior"] == "Nifty Next 50"
+    assert "CNX DEFTY" not in junior
     merged, report = stitch_closes([
         ("CNX 500", 20200101, 1.0),
         ("Nifty 500", 20200101, 2.0),
