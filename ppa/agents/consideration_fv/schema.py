@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Quote(BaseModel):
@@ -14,7 +14,9 @@ class Quote(BaseModel):
 
 class Tranche(BaseModel):
     tranche_id: str = Field(..., description="Short id, e.g. SG1-Y1-revenue")
-    seller_group: int = Field(..., description="1 or 2")
+    # Text, not an integer: the reply schema may only ask the model for positions.
+    # Python parses this to 1 or 2.
+    seller_group: Literal["1", "2"] = Field(..., description="1 or 2, as printed")
     kind: Literal["annual", "deferred", "catch_up"]
     metric: Literal["revenue", "ebitda", "none"]
     period_start_text: str = ""
@@ -33,6 +35,13 @@ class Tranche(BaseModel):
     max_amount_text: str = ""
     catch_up_rule_text: str | None = None
     quotes: list[Quote] = []
+
+    @field_validator("seller_group", mode="before")
+    @classmethod
+    def _group_text(cls, value):
+        if isinstance(value, int) and value in (1, 2):
+            return str(value)
+        return value
 
 
 class PayoffTable(BaseModel):

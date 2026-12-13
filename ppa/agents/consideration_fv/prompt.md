@@ -8,7 +8,7 @@ Rules:
 
 - Copy amounts, dates and the payout sentence verbatim into the text fields. Do not convert units or rewrite a formula.
 - Every quote is copied from the exhibit, not paraphrased.
-- seller_group is 1 or 2 as the document numbers the sellers. One seller is group 1.
+- seller_group is the text "1" or "2" as the document numbers the sellers. One seller is "1".
 - kind is annual for a payment that depends on one year's metric, catch_up for a payment that looks back at earlier years, deferred for a payment that is delayed but still tied to a stated period.
 - metric is revenue, ebitda, or none when the payment does not depend on a performance metric.
 - payout_rule is one of:

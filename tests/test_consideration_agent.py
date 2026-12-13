@@ -81,7 +81,7 @@ def _model(path: Path):
 
 def _tranche(**kw):
     base = dict(
-        tranche_id="SG1-Y1-revenue", seller_group=1, kind="annual", metric="revenue",
+        tranche_id="SG1-Y1-revenue", seller_group="1", kind="annual", metric="revenue",
         period_start_text="1 April 2024", period_end_text="31 March 2025",
         payment_date_text="31 March 2025", target_text="INR 100 million",
         threshold_text="INR 80 million",
