@@ -5,8 +5,8 @@ owned: Inputs_v2!C149:C153 stay formulas, and so does every other formula. Varia
 so a block write is legal, and they are omitted from the pending-inputs list (only their fixed cells
 appear there).
 
-Data Entry's FSA sheets are owned for the value cells on labelled rows (columns C-L, rows 1-150).
-The copy in attrition_cr writes those cells directly; they count as written when the copy records them.
+Data Entry's statement copies are one range per sheet (columns C-L, rows 1-150), the same kind of
+owned block as the variable tables. pending_inputs does not list those cells one by one.
 """
 from __future__ import annotations
 
@@ -76,6 +76,14 @@ _fix("Consideration", "C50 C51 C52 F51 F52 D24 D25 D26 D27 D28 D31 D32 D33 D34 "
      "H24 H25 H26 H27 H28 H31 H32 H33 H34", "consideration_fv")
 _fix("Operational Leverage", "F7 G7 H7", "consideration_fv")
 
+# Data Entry's statement copies. One range per sheet, omitted from the cell-by-cell pending list.
+STATEMENT_RANGES: tuple[tuple[str, str], ...] = (
+    ("FSA-PL", "C1:L150"),
+    ("FSA -BS", "C1:L150"),
+)
+for _sheet, _a1 in STATEMENT_RANGES:
+    _rng(_sheet, _a1, "data_entry", True)
+
 
 def _expand(a1: str) -> list[str]:
     if ":" not in a1:
@@ -96,31 +104,6 @@ def _formula(wb, sheet: str, cell: str) -> bool:
     if existing is None:
         return False
     return isinstance(existing.value, str) and existing.value.startswith("=")
-
-
-def _fsa_value_cells(wb) -> list[tuple[str, str]]:
-    """Value cells on labelled FSA rows, columns C-L, rows 1-150. Formulas and text are left out.
-    Empty year-cells are included without creating them in the workbook."""
-    found = []
-    for name in ("FSA-PL", "FSA -BS"):
-        if name not in wb.sheetnames:
-            continue
-        ws = wb[name]
-        labelled: set[int] = set()
-        skip: set[tuple[int, int]] = set()
-        for (r, c), cell in ws._cells.items():
-            if r > 150:
-                continue
-            if c == 2 and isinstance(cell.value, str) and cell.value.strip():
-                labelled.add(r)
-            if 3 <= c <= 12 and isinstance(cell.value, str):
-                skip.add((r, c))
-        for r in labelled:
-            for c in range(3, 13):
-                if (r, c) in skip:
-                    continue
-                found.append((name, f"{get_column_letter(c)}{r}"))
-    return found
 
 
 def _build() -> tuple[dict[tuple[str, str], str], set[tuple[str, str]]]:
@@ -147,8 +130,6 @@ def _build() -> tuple[dict[tuple[str, str], str], set[tuple[str, str]]]:
         for sheet, a1, owner, is_variable in _RANGES:
             for cell in _expand(a1):
                 add(sheet, cell, owner, is_variable, required=False)
-        for sheet, cell in _fsa_value_cells(wb):
-            add(sheet, cell, "data_entry", False, required=False)
     finally:
         wb.close()
     return owned, variable

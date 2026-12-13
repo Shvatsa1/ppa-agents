@@ -4,7 +4,7 @@ from openpyxl import load_workbook
 
 from ppa.excel.attrition_cr import MODEL_TEMPLATE
 from ppa.excel.contributions import CellWrite, apply, pending_inputs
-from ppa.excel.ownership import AGENT_FORMULA_CELLS, OWNERSHIP
+from ppa.excel.ownership import AGENT_FORMULA_CELLS, OWNERSHIP, STATEMENT_RANGES, VARIABLE
 from ppa.orchestrator.step import apply_answer, parse_fye
 from ppa.state.models import DealMeta, DealState, Question
 
@@ -21,6 +21,15 @@ def test_placeholders_are_pending_and_formulas_are_not_owned():
         assert ("CIQ", "A3") not in pending          # variable table: owned, not listed
         assert OWNERSHIP[("CIQ", "A3")] == "comparables"
         assert ("CIQ", "CJ19") in AGENT_FORMULA_CELLS
+        owned_fsa = next(key for key in OWNERSHIP if key[0] == "FSA-PL")
+        assert owned_fsa in VARIABLE
+        assert owned_fsa not in pending
+        for sheet, rng in STATEMENT_RANGES:
+            assert pending[(sheet, rng)]["agent"] == "data_entry"
+            assert not any(s == sheet and ":" not in c for s, c in pending)
+        partial = {(r["sheet"], r["cell"]): r for r in pending_inputs(wb, {("FSA-PL", owned_fsa[1])})}
+        assert ("FSA-PL", STATEMENT_RANGES[0][1]) not in partial
+        assert ("FSA -BS", STATEMENT_RANGES[1][1]) in partial
     finally:
         wb.close()
 
@@ -94,3 +103,33 @@ def test_header_uses_the_next_fiscal_year_end():
 def test_export_each_step_is_on_in_config():
     from ppa.config import load_yaml
     assert load_yaml("platform")["EXPORT_EACH_STEP"] is True
+
+
+def test_market_command_uses_the_module_when_it_imports(monkeypatch, capsys):
+    import sys
+    import types
+    mod = types.ModuleType("ppa.market.cli")
+
+    def register(subparsers):
+        market = subparsers.add_parser("market")
+        commands = market.add_subparsers(dest="market_cmd", required=True)
+        commands.add_parser("status")
+
+    def run(args):
+        print(f"ran {args.market_cmd}")
+        return 7
+
+    mod.register = register
+    mod.run = run
+    monkeypatch.setitem(sys.modules, "ppa.market.cli", mod)
+    from ppa.__main__ import main
+    assert main(["market", "status"]) == 7
+    assert "ran status" in capsys.readouterr().out
+
+
+def test_market_status_before_the_module_exists(capsys):
+    from ppa.__main__ import main
+    assert main(["market", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "not built yet" in out
+    assert "not installed" in out
