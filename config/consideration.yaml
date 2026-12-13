@@ -1,0 +1,17 @@
+# Holdbacks and non-contingent deferred payments (spec 08 A2).
+# acquirer_kd — tenor nearest the payment, from the consultant's Inputs_v2 C163:C165. Never estimated.
+# rf         — the matching US Treasury yield (DGS1, DGS2, DGS3) from the market pack, as a decimal.
+fixed_payment_rate: acquirer_kd
+
+# Monte Carlo (spec 08 B4). Seed is fixed so a re-run repeats.
+seed: 20261213
+paths: 100000
+paths_retry: 400000
+se_limit: 0.01
+
+# Shocks for revenue and EBITDA. 1.0 when EBITDA volatility is revenue volatility
+# times the operating-leverage factor (spec 08 B3).
+revenue_ebitda_correlation: 1.0
+
+# Year fractions use this divisor. Operational Leverage Q23 divides by 365.
+day_count: 365
