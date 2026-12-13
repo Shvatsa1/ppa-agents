@@ -1,9 +1,12 @@
 """Download rate and reference files. The bytes are saved before any parsing."""
 from __future__ import annotations
 
+import csv
+import io
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from ppa.market.build import apply_reference
 from ppa.market.httpclient import FetchError, NSE_HEADERS, Throttle, client, get_bytes, warm_nse
@@ -64,7 +67,7 @@ def fetch_rates(pack: Path, *, series: str | None = None, from_file: Path | None
         if series in (None, "histimpl"):
             _try(report, http, throttle, HISTIMPL, rates, "damodaran_histimpl", "xls", required=True)
         if weo_url:
-            _try(report, http, throttle, weo_url, rates, f"imf_weo_{weo_edition}", "tsv", required=True)
+            _fetch_weo(report, http, throttle, weo_url, rates, weo_edition)
     return report
 
 
@@ -108,6 +111,65 @@ def _manual_stem(series: str | None, source: Path, edition: str | None) -> tuple
     if series == "IMF_WEO":
         return f"imf_weo_{edition or 'latest'}", fmt
     raise SystemExit(f"unknown series {series}")
+
+
+def payload_format(url: str, content: bytes) -> str:
+    """Extension of a download whose URL often has none. The IMF series arrives as comma-separated text."""
+    suffix = Path(urlsplit(url).path).suffix.lower().lstrip(".")
+    if suffix in {"csv", "tsv", "xls", "xlsx"}:
+        return suffix
+    if content[:2] == b"PK":
+        return "xlsx"
+    if content[:8] == bytes.fromhex("d0cf11e0a1b11ae1"):
+        return "xls"
+    first = content.splitlines()[0] if content else b""
+    if b"\t" in first:
+        return "tsv"
+    return "csv"
+
+
+def as_tsv(content: bytes, fmt: str) -> bytes | None:
+    """Tab-separated copy of a text download. Spreadsheets stay as saved; they are not rewritten."""
+    if fmt == "tsv":
+        return content
+    if fmt != "csv":
+        return None
+    text = content.decode("utf-8-sig")
+    reader = csv.reader(io.StringIO(text))
+    buf = io.StringIO()
+    csv.writer(buf, delimiter="\t", lineterminator="\n").writerows(reader)
+    return buf.getvalue().encode("utf-8")
+
+
+def weo_request_url(url: str) -> str:
+    """The IMF data API returns 400 when a query bracket is left raw. Encode those two characters only."""
+    parts = urlsplit(url)
+    query = parts.query.replace("[", "%5B").replace("]", "%5D")
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
+def _fetch_weo(report, http, throttle, url: str, folder: Path, edition: str) -> None:
+    # The data API returns XML unless the caller asks for text. The workbook page is a different host.
+    url = weo_request_url(url)
+    headers = {"Accept": "text/csv, text/tab-separated-values, */*"}
+    try:
+        content = get_bytes(http, url, throttle, headers)
+    except FetchError as exc:
+        report.failed.append(f"{url} ({exc})")
+        return
+    if content[:1] in (b"<", b"{"):
+        report.failed.append(f"{url} (not a data file)")
+        return
+    fmt = payload_format(url, content)
+    stem = f"imf_weo_{edition}"
+    path = save_raw(folder, stem, content, url, fmt)
+    report.saved.append(str(path))
+    if fmt == "tsv":
+        return
+    tsv = as_tsv(content, fmt)
+    if tsv is None:
+        return
+    report.saved.append(str(save_raw(folder, stem, tsv, url, "tsv")))
 
 
 def _try(report, http, throttle, url, folder, stem, fmt, *, required: bool, headers=None) -> None:

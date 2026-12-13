@@ -1,6 +1,7 @@
 """Market pack: stitching, the read API, a tiny build, bhavcopy adjustments, Screener parsing."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -272,6 +273,38 @@ def _page(balance: bool) -> bytes:
     </table></section>
     """
     return html.encode()
+
+
+def test_weo_csv_is_kept_raw_and_copied_as_tsv(tmp_path, monkeypatch):
+    body = b"COUNTRY,INDICATOR,TIME_PERIOD,OBS_VALUE\nIND,PCPIPCH,2026,4.2\nUSA,PCPIPCH,2026,2.1\n"
+    url = "https://api.imf.org/external/sdmx/3.0/data/dataflow/IMF.RES/WEO/~/*?c[INDICATOR]=PCPIPCH"
+
+    class Dummy:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    seen = {}
+
+    def grab(http, requested, throttle, headers=None):
+        seen["url"] = requested
+        return body
+
+    monkeypatch.setattr("ppa.market.rates.client", lambda: Dummy())
+    monkeypatch.setattr("ppa.market.rates.get_bytes", grab)
+    from ppa.market.rates import fetch_rates
+    report = fetch_rates(tmp_path, series="IMF_WEO", weo_url=url, weo_edition="2026oct")
+    assert report.ok
+    assert "%5BINDICATOR%5D=PCPIPCH" in seen["url"]
+    saved = list((tmp_path / "rates").glob("imf_weo_2026oct_*.csv"))
+    tsvs = [path for path in (tmp_path / "rates").glob("imf_weo_2026oct_*.tsv") if path.is_file()]
+    assert len(saved) == 1 and len(tsvs) == 1
+    assert saved[0].read_bytes() == body
+    assert b"IND\tPCPIPCH\t2026\t4.2" in tsvs[0].read_bytes()
+    meta = json.loads(Path(str(saved[0]) + ".meta.json").read_text(encoding="utf-8"))
+    assert "PCPIPCH" in meta["url"]
 
 
 def test_reference_header_not_on_first_line(tmp_path):
