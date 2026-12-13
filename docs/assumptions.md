@@ -135,6 +135,15 @@ formula outside that scope keeps no stored result rather than a guessed one.
   the total built from the lines (before the one-off); Master Data lists the difference, worked out from the
   client's two figures, with the note quoted.
 
+## Consideration and earn-out (spec 08, 14 Dec 2026)
+
+GT has not confirmed the three open points in the spec (holdback discount rate, volatility basis, monthly or annual paths). Until then:
+
+- Holdbacks and non-contingent deferred payments use `config/consideration.yaml` `fixed_payment_rate`, default the acquirer's pre-tax cost of debt at the tenor nearest the payment. The rate is the consultant's answer. It is never filled from a Treasury yield. A payable working-capital true-up is stored as a negative amount on Inputs_v2 C85; that row is outside total consideration.
+- Year fractions divide day count by 365, the same divisor as Operational Leverage Q23. The simulation steps once a year. `t_mid` is the midpoint of the earn-out year: halfway from the valuation date to the first period end, then halfway between successive period ends.
+- Revenue and EBITDA shocks are correlated at `revenue_ebitda_correlation` (default 1). EBITDA volatility is revenue volatility times `1 + (Operational Leverage H28 / H29)` when both calculated values are present. Weekly equity volatility, when a pack is available, is annualised with sqrt(52) before it is multiplied by E/(D+E), because the simulation's sigma is annual.
+- A catch-up pays the gap between the sum of the annual caps and what the annual tranches paid on that path, when the cumulative metric meets the cumulative target, and caps the gap at the catch-up maximum. A linear catch-up scales that gap by where the cumulative metric sits between the cumulative threshold and the cumulative target.
+
 ## GT's blank FSA template in the repo (9 Dec 2026)
 
 GT approved committing its blank FSA template. It lives in `templates/GT_FSA_Template.xlsx` and is used when no
