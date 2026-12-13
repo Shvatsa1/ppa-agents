@@ -17,6 +17,7 @@ def test_registry_graph_matches_spec():
     deps = build_graph(all_agents())
     assert deps["data_entry"] == set() and deps["spa_reader"] == set()
     assert {"data_entry", "spa_reader"} <= deps["identification"]
+    # comparables reads financials and the valuation date, so it follows data entry and the SPA reader.
     assert deps["comparables"] == {"data_entry", "spa_reader"}
     assert "comparables" in deps["wacc"]
     assert {"spa_reader", "wacc"} <= deps["consideration_fv"]
@@ -43,7 +44,7 @@ def test_planned_agents_blocked_and_precheck():
     assert state.agents["data_entry"].status == "blocked"          # no files yet
     assert "Upload" in state.agents["data_entry"].notes[0]
     assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets",
-                                 "customer_contracts", "spa_reader"}   # only the active agents run
+                                 "customer_contracts", "consideration_fv", "spa_reader"}   # only the active agents run
     assert state.agents["spa_reader"].status == "blocked"                  # no SPA uploaded
     assert state.agents["customer_relationships"].status == "blocked"      # waits for Data Entry
 
