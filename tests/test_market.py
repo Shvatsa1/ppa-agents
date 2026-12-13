@@ -18,6 +18,13 @@ from ppa.market.stitch import sector_index, stitch_closes, stitching_map
 from ppa.market.update import parse_bhav, update_pack
 
 
+def test_module_entry_accepts_the_command(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("MARKET_PACK_DIR", str(tmp_path))
+    from ppa.market.cli import main
+    assert main(["market", "status"]) == 1
+    assert "market data package not installed" in capsys.readouterr().out
+
+
 def test_dates_and_index_stitching():
     assert parse_d("2011-01-03T09:15:00") == 20110103
     assert parse_d("02-06-2014") == 20140602
