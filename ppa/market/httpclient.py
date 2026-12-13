@@ -36,8 +36,10 @@ class Throttle:
 
 
 def client() -> httpx.Client:
+    # A browser User-Agent makes the Treasury yield host stall until the read times out.
+    # NSE and Screener pass that header themselves; everyone else gets the default client.
     kwargs: dict = {
-        "headers": {"User-Agent": BROWSER, "Accept": "*/*"},
+        "headers": {"Accept": "*/*"},
         "timeout": 60.0,
         "follow_redirects": True,
     }

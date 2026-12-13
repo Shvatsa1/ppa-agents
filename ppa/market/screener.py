@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
-from ppa.market.httpclient import FetchError, Throttle, client, get_bytes
+from ppa.market.httpclient import BROWSER, FetchError, Throttle, client, get_bytes
 from ppa.market.paths import pack_dir
 from ppa.market.rawstore import write_new
 
@@ -305,4 +305,4 @@ def _cached(directory, today: str, page: str, ext: str) -> bytes | None:
 
 def _download(url: str) -> bytes:
     with client() as http:
-        return get_bytes(http, url, Throttle())
+        return get_bytes(http, url, Throttle(), {"User-Agent": BROWSER, "Accept": "text/html"})
