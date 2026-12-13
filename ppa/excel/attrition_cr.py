@@ -16,6 +16,7 @@ Attrition at 100 customers x 4 years, CR, CC, DCF and the rest as formulas. This
     authority and the model never does this arithmetic.
   * `read_overrides(path)` reads consultant-typed Inputs_v2 cells and Attrition merge-into cells back.
   * `pending_upstream(...)` classifies CR error cells: pending (traces to a blank upstream input) or broken.
+    Pass `target="C70"` to list blank inputs of that cell instead (a zero counts as filled).
 
 Lost rules (setting CR_LOST_RULE):
   first_drop    (default, Shantanu's rule D2) lost in the first later year at or below the threshold, once,
@@ -621,12 +622,19 @@ ERRORS = ("#DIV/0!", "#REF!", "#NAME?", "#VALUE!", "#N/A", "#NUM!", "#NULL!")
 
 
 def pending_upstream(formula_wb, values: dict[str, dict[tuple[int, int], Any]], sheet: str = "CR",
-                     ours: tuple[str, ...] = (SHEET,)) -> dict:
+                     ours: tuple[str, ...] = (SHEET,), target: str | None = None) -> dict:
     """Classify every error cell on `sheet`: 'pending' when the error traces back to a blank input cell, through
     precedents that are errors or formulas evaluating to zero or blank (a #DIV/0! from a denominator that is
     0 because the DCF is not filled yet); 'broken' otherwise (#REF!, #NAME?, or an error with no blank input
     behind it). A blank input on `sheet` itself or on one of `ours` (the sheets this agent fills) does not
-    count: that is a gap of ours, not an upstream input still to come."""
+    count: that is a gap of ours, not an upstream input still to come.
+
+    When `target` is a cell on `sheet`, the pending list is the blank input cells that feed it (None or
+    empty text). A template zero is filled. Sheets in `ours` are still ignored."""
+    if target:
+        from ppa.excel.links import unfilled_upstream
+        pending = unfilled_upstream(formula_wb, values, sheet, target, ours=ours)
+        return {"pending": pending, "broken": [], "pass": not pending}
     memo: dict[tuple, bool | None] = {}
     zmemo: dict[tuple, bool | None] = {}
 
