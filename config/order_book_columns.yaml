@@ -1,0 +1,70 @@
+# Header words for an order-book sheet. Matching ignores case and punctuation.
+# A header matches when it equals a word below, or contains that word on its own.
+customer:
+  - customer
+  - customer name
+  - client
+  - client name
+  - party
+  - buyer
+sow:
+  - sow
+  - statement of work
+  - contract
+  - contract no
+  - po number
+  - purchase order
+  - work order
+  - so number
+  - order no
+  - reference
+type:
+  - type
+  - category
+  - nature
+start:
+  - start
+  - start date
+  - order date
+  - commencement
+  - effective date
+  - from date
+end:
+  - end
+  - end date
+  - expiry
+  - expiry date
+  - completion
+  - completion date
+  - valid till
+  - valid until
+amount_open:
+  - unexecuted
+  - backlog
+  - open order
+  - remaining
+  - yet to execute
+  - order book
+amount:
+  - amount
+  - order value
+  - contract value
+  - value
+  - revenue
+  - fee
+  - consideration
+total_labels:
+  - total
+  - grand total
+  - signed sows
+  - signed sow
+  - subtotal
+  - sub total
+  - sub-total
+type_keep:
+  - orderbook
+  - order book
+  - backlog
+  - signed
+  - signed sow
+  - signed sows
