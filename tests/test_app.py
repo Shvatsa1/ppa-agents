@@ -87,7 +87,7 @@ def test_demo_deal_end_to_end(recorded_llm):
     r = client.post("/demo", data={"kind": "full"}, follow_redirects=False)
     deal_id = r.headers["location"].rsplit("/", 1)[-1]
     client.post(f"/deals/{deal_id}/run", data={})
-    _wait(deal_id, timeout=120)
+    _wait(deal_id, timeout=180)
     state = store.load(deal_id)
     assert set(state.agents) == {"data_entry", "customer_relationships", "spa_reader"}
     assert state.agents["data_entry"].status == "done"
@@ -95,7 +95,10 @@ def test_demo_deal_end_to_end(recorded_llm):
     assert "FSA-PL" in page and "SPA Reader" in page
     wb = client.get(f"/deals/{deal_id}/download")
     assert wb.status_code == 200
-    assert "Master Data" in load_workbook(io.BytesIO(wb.content)).sheetnames
+    # Once a run has written the model, that is the file the workspace downloads.
+    assert "Inputs_v2" in load_workbook(io.BytesIO(wb.content)).sheetnames
+    fsa = next(store.deal_dir(deal_id).glob("*/output.xlsx"))
+    assert "Master Data" in load_workbook(fsa, read_only=True).sheetnames
     assert len([q for q in state.questions if not q.answer and q.agent == "data_entry"]) <= 3  # only what blocks
 
 

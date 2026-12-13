@@ -1,0 +1,8 @@
+# GT's four workforce grades. Grade 1 is the most senior. Names and descriptions stay null
+# until GT supplies them; the agent never invents a grade name.
+order: senior_first
+grades:
+  - {id: 1, name: null, description: null}
+  - {id: 2, name: null, description: null}
+  - {id: 3, name: null, description: null}
+  - {id: 4, name: null, description: null}

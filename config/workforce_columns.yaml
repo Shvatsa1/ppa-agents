@@ -1,0 +1,86 @@
+# Header synonyms for an employee file. Matching is normalised, then rapidfuzz >= 90.
+# employee_id is included so duplicate rows can be dropped; it is never sent to a model.
+designation:
+  - designation
+  - job title
+  - position
+  - job role
+  - role title
+grade:
+  - grade
+  - band
+  - job band
+  - pay grade
+  - career level
+  - level
+department:
+  - department
+  - function
+  - division
+entity:
+  - entity
+  - legal entity
+  - company
+  - employer
+location:
+  - location
+  - work location
+  - office
+  - city
+currency:
+  - currency
+  - ccy
+  - pay currency
+  - salary currency
+annual_pay:
+  - annual ctc
+  - annual salary
+  - annual compensation
+  - annual pay
+  - cost to company
+  - total ctc
+  - ctc
+  - gross annual
+monthly_pay:
+  - monthly salary
+  - monthly pay
+  - monthly ctc
+  - per month
+pay:
+  - salary
+  - compensation
+  - wages
+  - remuneration
+joining_date:
+  - date of joining
+  - joining date
+  - doj
+  - hire date
+  - start date
+exit_date:
+  - date of exit
+  - exit date
+  - relieving date
+  - last working day
+  - date of leaving
+status:
+  - employment status
+  - employee status
+  - status
+employment_type:
+  - employment type
+  - employee type
+  - worker type
+  - engagement type
+employee_id:
+  - employee id
+  - employee code
+  - emp id
+  - emp code
+  - staff id
+  - employee number
+headcount:
+  - headcount
+  - head count
+  - no of employees
+  - number of employees

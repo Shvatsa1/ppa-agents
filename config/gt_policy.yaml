@@ -1,0 +1,9 @@
+# Workforce parameters per grade. Null means the consultant is asked; nothing here is invented.
+# workforce_auto_approve is for command-line tests only. It confirms a mapping the agent already
+# produced. It does not choose grades.
+workforce_auto_approve: false
+workforce:
+  1: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
+  2: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
+  3: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
+  4: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
