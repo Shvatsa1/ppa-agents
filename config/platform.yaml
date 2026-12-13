@@ -2,3 +2,7 @@
 # One write_model on the template with a filled synthetic deal: 15.5 seconds (13 Dec 2026).
 # Under 20 seconds, so this stays on.
 EXPORT_EACH_STEP: true
+
+# Adjustment names in DCF column B. Off: those cells keep the template's own labels.
+# The names need approval before this is turned on, and column B is not an owned input yet.
+DCF_WRITE_ADJUSTMENT_LABELS: false
