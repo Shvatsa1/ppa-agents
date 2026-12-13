@@ -1,4 +1,6 @@
 """Structured replies for the two mapping calls. The model assigns columns and grades; it does not total pay."""
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -24,7 +26,8 @@ class ColumnGuess(BaseModel):
 
 class GradeAssignment(BaseModel):
     item: str = Field(description="The designation or band, copied exactly")
-    grade: int = Field(ge=1, le=4)
+    grade: Literal["1", "2", "3", "4"] = Field(
+        description="Which of the four grades this designation belongs to. 1 is the most senior.")
     reason: str = Field(max_length=200)
 
 

@@ -19,7 +19,7 @@ You receive distinct designations or bands, each with a headcount and a median a
 Grade 1 is the most senior and grade 4 the most junior.
 
 Rules:
-1. Assign every item to exactly one of grades 1, 2, 3, 4. Copy the item text exactly.
+1. Assign every item to exactly one of grades 1, 2, 3, 4. The grade value is the text "1", "2", "3" or "4". Copy the item text exactly.
 2. Group by seniority. Median pay should fall from grade 1 to grade 4. Do not move an item to force that; if two items sit oddly, say so in the reason and still assign by seniority.
 3. If the items form fewer than four natural groups, leave the extra grades unused. Do not invent a grade.
 4. `reason` is one short line about seniority. Do not put a calculated figure in it.

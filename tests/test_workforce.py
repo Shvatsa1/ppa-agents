@@ -113,7 +113,7 @@ class _FakeLLM:
                 items.append(line.split("|", 1)[0][2:].strip())
         n = len(items)
         data = req.schema.model_validate({"assignments": [
-            {"item": item, "grade": min(4, int(i * 4 / n) + 1), "reason": "seniority"}
+            {"item": item, "grade": str(min(4, int(i * 4 / n) + 1)), "reason": "seniority"}
             for i, item in enumerate(items)]})
         return LLMResult(data=data, raw=_Raw(), attempts=1, total_cost_usd=0)
 
