@@ -154,3 +154,6 @@ Any future template version must go through the same tool before it is committed
   year, using the deal's fiscal year-end. There is no default year-end.
 - A column with no period is not allocated until the consultant says it is all in the stub, or gives
   the split. Revenue dated before the valuation date is not written into the order-book total.
+- With no unit caption, the printed figures are taken as the deal's base unit when that stays within
+  150% of last actual revenue for the same fraction of the year, and the consultant is asked to confirm
+  that unit and the figure. A result above that is asked, not written.

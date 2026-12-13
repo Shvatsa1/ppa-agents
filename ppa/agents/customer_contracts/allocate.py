@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from ppa.agents.customer_contracts.periods import Allocation, DateSpan, allocate
-from ppa.agents.customer_contracts.read_table import OrderTable, total_mismatches
+from ppa.agents.customer_contracts.read_table import DataRow, OrderTable, total_mismatches
 
 
 @dataclass
@@ -54,6 +54,21 @@ class Split:
 
 def _column_map(table: OrderTable) -> dict[str, object]:
     return {c.header or c.letter: c for c in table.value_columns()}
+
+
+def use_lone_total(table: OrderTable) -> OrderTable:
+    """A sheet with a total and no customer rows: the total is the order book, not a failed sum."""
+    if table.rows or not table.totals:
+        return table
+    total = table.totals[0]
+    amounts = {k: v for k, v in total.amounts.items() if k != "Total"}
+    if not amounts and "Total" in total.amounts:
+        amounts = {"Total": total.amounts["Total"]}
+    if not amounts:
+        return table
+    table.rows.append(DataRow(row=total.row, customer=total.label, amounts=amounts))
+    table.totals = []
+    return table
 
 
 def split_table(table: OrderTable, stub: DateSpan, fraction: float | None = None) -> Split:

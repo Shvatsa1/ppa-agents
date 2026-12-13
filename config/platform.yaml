@@ -2,3 +2,6 @@
 # One write_model on the template with a filled synthetic deal: 15.5 seconds (13 Dec 2026).
 # Under 20 seconds, so this stays on.
 EXPORT_EACH_STEP: true
+
+# Detail rows on Order book details, from column D. Headers: Customer, SOW, Period, Amount, Stub amount, Source.
+ORDER_BOOK_WRITE_DETAIL: true
