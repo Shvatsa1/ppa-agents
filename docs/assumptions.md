@@ -143,3 +143,14 @@ engagements (85 external workbook links, ~3,600 stale named ranges, a SharePoint
 any cell. `python -m ppa.tools.sanitize_template` removes them by editing the package XML only; sheets, cells,
 formulas and styles are unchanged (verified cell by cell, and a real-case rerun gives identical figures).
 Any future template version must go through the same tool before it is committed.
+
+## Order book stub (spec 06)
+
+- The stub is the valuation date through the next fiscal year-end, both days included. A column that
+  crosses that window is split by the share of its days inside it. The template counts
+  `next year-end − start` for discounting on the customer-contracts sheet; this agent does not write
+  that cell.
+- A month header is that month. `FY26`, `2025-26` and a bare year are the fiscal year ending in that
+  year, using the deal's fiscal year-end. There is no default year-end.
+- A column with no period is not allocated until the consultant says it is all in the stub, or gives
+  the split. Revenue dated before the valuation date is not written into the order-book total.
