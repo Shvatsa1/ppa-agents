@@ -300,7 +300,8 @@ def write_text(cell, text: str) -> None:
     cell.data_type = "s"
 
 
-def fill_attrition(wb, lay: Layout, customers: list[dict], base_year: int, years: list[int]) -> int:
+def fill_attrition(wb, lay: Layout, customers: list[dict], base_year: int, years: list[int],
+                   written_cells: list | None = None) -> int:
     """customers: [{name, merge_into, values: {year: float}}] in sheet order. Values only."""
     ws = wb[SHEET]
     if len(customers) > lay.n:
@@ -309,8 +310,12 @@ def fill_attrition(wb, lay: Layout, customers: list[dict], base_year: int, years
     for i, cu in enumerate(customers):
         r = FIRST + i
         write_text(ws.cell(r, 2), cu["name"])
+        if written_cells is not None:
+            written_cells.append((SHEET, ws.cell(r, 2).coordinate))
         if cu.get("merge_into"):
             write_text(ws.cell(r, 3), cu["merge_into"])
+            if written_cells is not None:
+                written_cells.append((SHEET, ws.cell(r, 3).coordinate))
         for j, y in enumerate(years):
             cell = ws.cell(r, lay.raw(j))
             if _is_formula(cell):
@@ -318,11 +323,15 @@ def fill_attrition(wb, lay: Layout, customers: list[dict], base_year: int, years
             v = (cu.get("values") or {}).get(str(y), (cu.get("values") or {}).get(y))
             cell.value = round(float(v), 6) if v is not None else 0.0
             written += 1
+            if written_cells is not None:
+                written_cells.append((SHEET, cell.coordinate))
     sh, coord = BASE_YEAR_CELL
     cell = wb[sh][coord]
     if _is_formula(cell):
         raise ValueError(f"refusing to overwrite formula cell {sh}!{coord}")
     cell.value = int(base_year)
+    if written_cells is not None:
+        written_cells.append((sh, coord))
     return written
 
 
@@ -433,9 +442,10 @@ def _labels(ws) -> list:
     return [ws.cell(r, 2).value for r in range(1, ws.max_row + 1)]
 
 
-def copy_changed_cells(de_ws, base_ws, model_ws) -> tuple[int, str | None]:
+def copy_changed_cells(de_ws, base_ws, model_ws, copied: list | None = None) -> tuple[int, str | None]:
     """Copy every cell Data Entry changed relative to the template it started from. Refuses (returns a
-    reason) when the base and model templates do not have the same column B labels row for row."""
+    reason) when the base and model templates do not have the same column B labels row for row.
+    `copied`, when given, receives (sheet, cell) for each value copied."""
     if _labels(base_ws) != _labels(model_ws):
         return 0, (f"{model_ws.title}: row labels differ between Data Entry's template and the model "
                    f"template, so its figures were not copied")
@@ -447,6 +457,8 @@ def copy_changed_cells(de_ws, base_ws, model_ws) -> tuple[int, str | None]:
         if dv != bv:
             model_ws.cell(row=r, column=c).value = dv
             n += 1
+            if copied is not None:
+                copied.append((model_ws.title, model_ws.cell(row=r, column=c).coordinate))
     return n, None
 
 
@@ -496,11 +508,16 @@ def model_template(state, upload_dir: Path) -> Path:
     return MODEL_TEMPLATE
 
 
-def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None, *, include_attrition: bool = True) -> dict:
-    """Write the full model file. Returns a report dict (written cells, copies, notes)."""
+def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None, *,
+                 include_attrition: bool = True, before_save=None) -> dict:
+    """Write the full model file. Returns a report dict (written cells, copies, notes).
+
+    `before_save(wb, rep)`, when given, runs after Data Entry's sheets and Attrition are in place and
+    before the calculation settings and the save. The model builder uses it to add every other agent's cells.
+    """
     cr = ((state.intangibles or {}).get("customer_relationships") or {}) if include_attrition else {}
     wbin = cr.get("workbook_inputs") or {}
-    rep: dict = {"template": None, "notes": [], "fsa_copied": {}, "attrition": None}
+    rep: dict = {"template": None, "notes": [], "fsa_copied": {}, "attrition": None, "copied_cells": []}
     tpl = model_template(state, upload_dir)
     rep["template"] = tpl.name
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -528,7 +545,7 @@ def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None
                 rep["notes"].append(f"{name}: Data Entry did not use GT's FSA template, so its figures were "
                                     f"not copied into the model.")
                 continue
-            n, why = copy_changed_cells(de_wb[name], base_wb[name], wb[name])
+            n, why = copy_changed_cells(de_wb[name], base_wb[name], wb[name], rep["copied_cells"])
             rep["fsa_copied"][name] = n
             if why:
                 rep["notes"].append(why)
@@ -541,7 +558,7 @@ def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None
     if customers and len(years) >= 2:
         n = size_for(len(customers))
         lay = resize_attrition(wb, n, len(years), wbin.get("lost_rule") or lost_rule())
-        written = fill_attrition(wb, lay, customers, years[0], years)
+        written = fill_attrition(wb, lay, customers, years[0], years, rep["copied_cells"])
         rep["attrition"] = {"rows": n, "years": len(years), "values_written": written,
                             "rule": wbin.get("lost_rule") or lost_rule()}
         sga = wbin.get("sga_share")
@@ -549,6 +566,7 @@ def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None
             cell = wb[SGA_CELL[0]][SGA_CELL[1]]
             if not _is_formula(cell) and cell.value is None:
                 cell.value = float(sga)
+                rep["copied_cells"].append(SGA_CELL)
     else:
         rep["notes"].append("Attrition left as in the template (fewer than two years of customer data).")
 
@@ -557,6 +575,9 @@ def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None
         rep["notes"].append(f"{pending} suggested merge(s) not yet confirmed: those names are still separate "
                             f"customers in Attrition, so a renamed customer counts as lost and new.")
     rep["pending_merges"] = pending
+
+    if before_save is not None:
+        before_save(wb, rep)
 
     # 5. circular tax amortisation blocks need iteration
     wb.calculation.iterate = True

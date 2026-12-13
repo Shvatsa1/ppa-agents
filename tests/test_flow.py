@@ -109,6 +109,14 @@ def test_nodes_follow_the_dependency_order():
     assert built == ["data_entry", "spa_reader", "customer_relationships"]
 
 
+def test_wave1_placeholders_stay_unbuilt():
+    from ppa.agents.registry import BUILT, PLANNED, all_agents
+    assert set(PLANNED).isdisjoint(BUILT)
+    agents = {a.name: a for a in all_agents()}
+    for name in PLANNED:
+        assert name in agents and not agents[name].built
+
+
 def test_unbuilt_agents_get_no_node():
     from ppa.agents.registry import all_agents
     agents = all_agents()
@@ -217,4 +225,5 @@ def test_answers_without_a_pause_rerun_only_what_they_affect():
     before = (Producer.calls, Consumer.calls, Independent.calls)
     state = runner.resume(d, {"prod:rate": "0.4"}, agents=agents)  # nothing paused now
     assert (Producer.calls, Consumer.calls, Independent.calls) == (before[0] + 1, before[1] + 1, before[2])
-    assert state.questions[0].answer == "0.4"
+    answered = next(q for q in state.questions if q.id == "prod:rate")
+    assert answered.answer == "0.4"

@@ -13,7 +13,7 @@ EXTERNAL = ("files", "deal")
 def test_every_agent_has_a_spec_and_built_agents_match_it():
     agents = all_agents()
     assert [a.name for a in agents] == [s.name for s in SPECS]
-    assert len(agents) == 12
+    assert len(agents) == 14
     for name, cls in BUILT.items():
         sp = spec_by_name()[name]
         assert sorted(cls.reads) == sorted(sp.reads), name
@@ -57,10 +57,13 @@ def test_every_internal_read_has_a_producer_and_no_double_writers():
 
 def test_stages():
     st = stages(all_agents())
-    assert st["data_entry"] == st["spa_reader"] == st["comparables"] == 1
-    assert st["rfr"] < st["mpeem"] < st["assembly"]
-    assert st["consideration_fv"] < st["dcf"]
-    assert st["customer_relationships"] == 2
+    assert st["data_entry"] == st["spa_reader"] == 1
+    assert st["customer_relationships"] == st["contributory_assets"] == st["comparables"] == 2
+    assert st["identification"] == st["fair_value"] == 2
+    assert st["customer_contracts"] == st["wacc"] == 3
+    assert st["consideration_fv"] == 4
+    assert st["dcf"] == 5
+    assert st["dcf"] < st["rfr"] < st["mpeem"] < st["assembly"]
     assert st["customer_relationships"] < st["mpeem"]
 
 

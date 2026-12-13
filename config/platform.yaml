@@ -1,0 +1,4 @@
+# Rebuild model.xlsx after each agent.
+# One write_model on the template with a filled synthetic deal: 15.5 seconds (13 Dec 2026).
+# Under 20 seconds, so this stays on.
+EXPORT_EACH_STEP: true

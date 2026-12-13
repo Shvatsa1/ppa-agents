@@ -116,6 +116,10 @@ def run_log(request: Request, deal_id: str):
 @router.get("/deals/{deal_id}/download")
 def download(deal_id: str):
     state = _load(deal_id)
+    from ppa.excel.model import newest_model_file
+    newest = newest_model_file(deal_id)
+    if newest is not None:
+        return FileResponse(newest, filename=f"{state.deal.id}_model.xlsx")
     report = state.output_report or {}
     model = report.get("model") or {}
     if model.get("path"):

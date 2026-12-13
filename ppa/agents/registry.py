@@ -16,6 +16,9 @@ BUILT: dict[str, type[Agent]] = {"data_entry": DataEntryAgent, "customer_relatio
                                  "spa_reader": SpaReaderAgent}
 # What the app runs and shows. The other agents stay in specs.py as the plan (Agent Tracker), not in the app.
 ACTIVE = ("data_entry", "customer_relationships", "spa_reader")
+# Wave 1 placeholders. Packages exist; they are not built and not run. build/integration adds each name
+# to BUILT and ACTIVE when its wave 2 branch is merged.
+PLANNED = ("comparables", "wacc", "dcf", "consideration_fv", "contributory_assets", "customer_contracts")
 
 
 def _planned(spec: AgentSpec) -> Agent:

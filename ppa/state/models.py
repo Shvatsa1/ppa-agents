@@ -65,6 +65,7 @@ class DealMeta(BaseModel):
     currency: str = "INR"
     base_unit: str = "INR_mn"
     valuation_date: str | None = None
+    fiscal_year_end: str | None = None          # "MM-DD"; no default. Required before customer contracts.
     client: str = ""
     # Filled from the SPA when the analyst left them empty (see SpaReaderAgent._deal_fields).
     sellers: str = ""
@@ -98,7 +99,8 @@ class FileRecord(BaseModel):
     # spa: the share purchase agreement · deal_doc: funds flow, closing statement, disclosure letter
     # market_data: Capital IQ / Bloomberg peer export, Rf / ERP / size premium / CRP tables
     # customer_list: customer-wise revenue by year (Customer Attrition & Relationships agent)
-    role: Literal["client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other"] = "client_data"
+    role: Literal["client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other",
+                  "order_book", "headcount", "tax_report", "model", "business_profile"] = "client_data"
     sheets: list[SheetProfile] = []
     pages: int | None = None
     profile_error: str | None = None

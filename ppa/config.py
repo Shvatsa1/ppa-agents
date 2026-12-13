@@ -57,3 +57,16 @@ def env() -> dict[str, str]:
 
 def setting(key: str, default: str | None = None) -> str | None:
     return os.environ.get(key) or env().get(key, default)
+
+
+def flag(key: str, default: bool = False) -> bool:
+    """A boolean setting. Environment wins, then config/platform.yaml, then `default`."""
+    raw = os.environ.get(key)
+    if raw is None or str(raw).strip() == "":
+        raw = env().get(key)
+    if raw is not None and str(raw).strip() != "":
+        return str(raw).strip().lower() in ("1", "true", "yes", "on")
+    data = load_yaml("platform")
+    if key in data:
+        return bool(data[key])
+    return default

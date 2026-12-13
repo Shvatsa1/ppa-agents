@@ -30,7 +30,7 @@ from langgraph.types import Command, interrupt
 from ppa.agents.base import Agent, RunContext
 from ppa.orchestrator import checkpoints
 from ppa.orchestrator.graph import build_graph, downstream, readers_of, topo_order
-from ppa.orchestrator.step import apply_answer, run_step
+from ppa.orchestrator.step import apply_answer, ensure_fiscal_year_end, run_step
 from ppa.state import store
 from ppa.state.models import AgentState, DealState, RunEvent
 
@@ -81,6 +81,7 @@ def build(agents: list[Agent]) -> StateGraph:
         deal = store.load(deal_id)
         from ppa.agents.registry import ACTIVE       # questions/status left by agents no longer in the app
         deal.questions = [q for q in deal.questions if q.agent in ACTIVE or q.agent.startswith("user")]
+        ensure_fiscal_year_end(deal)
         deal.agents = {k: v for k, v in deal.agents.items() if k in ACTIVE}
         for n in topo_order(agents):
             if only is None or n in only:
@@ -108,6 +109,10 @@ def build(agents: list[Agent]) -> StateGraph:
 
             run_step(deal, by_name[name], ctx, deps, by_name, on_event)
             store.save(deal, snapshot_dir=ctx.run_dir)
+            from ppa.config import flag
+            if flag("EXPORT_EACH_STEP", True):
+                export_model(deal, ctx)
+                store.save(deal, snapshot_dir=ctx.run_dir)
             return {"deal": _dump(deal)}
         return run
 
@@ -260,12 +265,9 @@ def export_model(state: DealState, ctx: RunContext) -> None:
     state.output_report = {**(state.output_report or {}), "model": {}}
     try:
         from ppa.excel import attrition_cr
+        from ppa.excel.model import write_model
         out = ctx.outputs.path("model.xlsx")
-        de_out = store.deal_dir(state.deal.id) / state.output_workbook if state.output_workbook else None
-        report = attrition_cr.export_model(
-            state, ctx.upload_dir, out, de_out, include_attrition=not awaiting_attrition
-        )
-        report["path"] = f"{ctx.run_ts}/model.xlsx"
+        report = write_model(state, ctx, include_attrition=not awaiting_attrition)
         from ppa.excel import recalc
         if recalc.backend() == "xlwings" and report.get("attrition"):
             report["verification"] = attrition_cr.verify_model(out, cr)

@@ -62,6 +62,12 @@ def test_guess_role_new_roles():
     assert guess_role("CapitalIQ_peers.xlsx", "excel") == "market_data"
     assert guess_role("Acme_SPA.pdf", "pdf") == "spa"
     assert guess_role("Acme_Business_Plan.xlsx", "excel") == "client_data"
+    assert guess_role("Order_Book.xlsx", "excel") == "order_book"
+    assert guess_role("Signed-SOWs.xlsx", "excel") == "order_book"
+    assert guess_role("Headcount.xlsx", "excel") == "headcount"
+    assert guess_role("Employee_List.xlsx", "excel") == "headcount"
+    assert guess_role("Tax_Due_Diligence.pdf", "pdf") == "tax_report"
+    assert guess_role("Information_Memorandum.pdf", "pdf") == "business_profile"
 
 
 def test_fresh_case_inner_subtotal_not_double_counted():

@@ -21,6 +21,12 @@ def tmp_data_dir(tmp_path, monkeypatch):
     from ppa.excel import writer
     monkeypatch.setattr(writer, "REPO_TEMPLATES", tmp_path / "templates")   # tests opt in explicitly
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    # The product default rebuilds the model after every agent. Graph tests opt out; test_contributions
+    # calls write_model itself.
+    monkeypatch.setenv("EXPORT_EACH_STEP", "false")
+    # The product default rebuilds the model after every agent. Graph tests opt out; test_contributions
+    # calls write_model itself.
+    monkeypatch.setenv("EXPORT_EACH_STEP", "false")
     return tmp_path / "data"
 
 

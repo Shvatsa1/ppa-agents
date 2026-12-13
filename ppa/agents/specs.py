@@ -302,8 +302,77 @@ SPECS: list[AgentSpec] = [
         human_in_loop=["Earn-out treatment", "Deferred PV yes/no", "Final completion adjustment"],
     ),
     AgentSpec(
+        name="contributory_assets", title="Contributory Asset Charges", phase=2,
+        reads=["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date"],
+        writes=["intangibles.workforce", "intangibles.contributory_assets"], required=["financials"],
+        purpose="Workforce cost by grade, and the contributory asset charges the customer-relationship "
+                "calculation uses. An empty grade is reported; the template formulas are not changed.",
+        responsibilities=[
+            "Headcount, fully loaded cost and time to productivity, by the grades the template already has.",
+            "Contributory charges for working capital, fixed assets, workforce and brand.",
+            "Write only this agent's cells. Do not change the template's grade formulas.",
+        ],
+        tasks=["Read headcount and financials.", "Write Appendix 2 and Inputs_v2 C95:C110.",
+               "Report a grade the template cannot divide."],
+        outcome="intangibles.workforce and intangibles.contributory_assets, with sources.",
+        inputs=[
+            In("Headcount, payroll, tax report", "upload:headcount", "files", "Excel or PDF", False),
+            In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
+            In("Financials", "agent:data_entry", "financials", "FSA grids", True),
+            In("Base unit", "deal", "deal.base_unit", "", False),
+            In("Currency", "deal", "deal.currency", "", False),
+            In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", False),
+        ],
+        outputs=[
+            Out("Assembled workforce", "intangibles.workforce", "grades and value", "Appendix 2"),
+            Out("Contributory asset charges", "intangibles.contributory_assets", "charges", "Contributory Assets"),
+        ],
+        checks=[Check("A grade the template divides by is empty or zero", "Reported; formula left as it is", True)],
+        tools=["template writer"],
+        model="None for numbers.",
+        tabs=["Appendix 2", "Inputs_v2"],
+        human_in_loop=["Grade costs"],
+    ),
+    AgentSpec(
+        name="customer_contracts", title="Customer Contracts", phase=2,
+        reads=["files", "supporting", "financials", "intangibles.customer_relationships",
+               "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end"],
+        writes=["intangibles.customer_contracts"],
+        required=["deal.valuation_date", "deal.fiscal_year_end"],
+        purpose="Order-book revenue and the remaining term of signed customer contracts.",
+        responsibilities=[
+            "Read the order book and signed statements of work.",
+            "Write the order-book total and the contract rows. B32 is thousands of the deal currency.",
+            "Fiscal year-end comes from the deal. There is no default.",
+        ],
+        tasks=["Read the order book.", "Write Order book details.", "Leave the template formulas."],
+        outcome="intangibles.customer_contracts: order-book total and contract rows.",
+        inputs=[
+            In("Order book", "upload:order_book", "files", "Excel", False),
+            In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
+            In("Financials", "agent:data_entry", "financials", "FSA grids", False),
+            In("Customer relationships", "agent:customer_relationships", "intangibles.customer_relationships",
+               "", False),
+            In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", True),
+            In("Base unit", "deal", "deal.base_unit", "", False),
+            In("Currency", "deal", "deal.currency", "", False),
+            In("Fiscal year-end", "deal", "deal.fiscal_year_end", "MM-DD", True),
+        ],
+        outputs=[
+            Out("Customer contracts", "intangibles.customer_contracts", "order book and rows",
+                "Order book details"),
+        ],
+        checks=[Check("No order book", "Question; the block stays blank", True),
+                Check("Fiscal year-end missing", "Blocking question on the deal", True)],
+        tools=["order-book reader"],
+        model="Mapping role only, for an unreadable layout.",
+        tabs=["Order book details"],
+        human_in_loop=["Contract rows"],
+    ),
+    AgentSpec(
         name="comparables", title="Comparables", phase=2,
-        reads=["files", "deal.currency"], writes=["comparables"], required=["files"],
+        reads=["files", "deal.valuation_date", "deal.currency", "financials", "supporting"],
+        writes=["comparables"], required=["deal.valuation_date"],
         purpose="Build the peer set from the analyst's Capital IQ / Bloomberg export and compute unlevered betas.",
         responsibilities=[
             "Parse the peer export tolerating column-name variants.",
@@ -318,7 +387,10 @@ SPECS: list[AgentSpec] = [
         outcome="comparables: peer table with include flags and reasons, unlevered betas, summary statistics.",
         inputs=[
             In("Peer export (Capital IQ / Bloomberg)", "upload:market_data", "files",
-               ".xlsx/.csv with beta, debt, market cap, tax", True),
+               ".xlsx/.csv with beta, debt, market cap, tax", False),
+            In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", True),
+            In("Financials", "agent:data_entry", "financials", "FSA grids", False),
+            In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
             In("Deal currency", "deal", "deal.currency", "", False, "For currency mismatches in the export."),
             In("Target business description", "upload:client_data", "files", "Any", False,
                "For relevance of peers."),
@@ -381,8 +453,9 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="wacc", title="WACC", phase=2,
-        reads=["comparables", "files", "deal.valuation_date", "deal.currency", "financials"],
-        writes=["wacc"], required=["comparables", "deal.valuation_date"],
+        reads=["files", "deal.valuation_date", "deal.currency", "financials",
+               "intangibles.customer_relationships", "supporting", "comparables"],
+        writes=["wacc"], required=["deal.valuation_date"],
         purpose="Assemble cost of equity and cost of debt inputs; the template computes WACC.",
         responsibilities=[
             "Relever the median unlevered beta at the target capital structure.",
@@ -398,13 +471,16 @@ SPECS: list[AgentSpec] = [
         outcome="wacc: every CAPM input with source and date, target D/E, Kd, CSRP (suggested), computed "
                 "Ke/WACC (Python check vs template), per-asset discount rates.",
         inputs=[
-            In("Unlevered beta, D/E", "agent:comparables", "comparables", "summary", True),
-            In("Rf, ERP, size premium, CRP, IRP tables", "upload:market_data", "files", ".xlsx/.csv/.pdf", True),
+            In("Unlevered beta, D/E", "agent:comparables", "comparables", "summary", False),
+            In("Rf, ERP, size premium, CRP, IRP tables", "upload:market_data", "files", ".xlsx/.csv/.pdf", False),
             In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", True,
                "Analyst override wins."),
             In("Revenue split by geography; tax rate", "agent:data_entry", "financials", "FSA grids", False,
                "Geography split usually a question."),
-            In("Deal currency", "deal", "deal.currency", "e.g. INR", True,
+            In("Customer relationships", "agent:customer_relationships", "intangibles.customer_relationships",
+               "", False),
+            In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
+            In("Deal currency", "deal", "deal.currency", "e.g. INR", False,
                "Rf, ERP and CRP must be in the same currency as the cash flows."),
             In("CSRP, premiums over WACC per asset class", "analyst", None, "%", True),
         ],
@@ -461,8 +537,9 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="consideration_fv", title="Earn-out & Consideration FV", phase=2,
-        reads=["consideration", "deal.valuation_date", "financials", "wacc", "files"],
-        writes=["consideration_fv"], required=["consideration", "deal.valuation_date"],
+        reads=["consideration", "deal.valuation_date", "deal.base_unit", "deal.currency", "financials",
+               "comparables", "wacc", "files"],
+        writes=["consideration_fv"], required=["deal.valuation_date"],
         purpose="Turn the contractual consideration into purchase consideration at fair value: PV of deferred "
                 "and holdback payments, and the fair value of the earn-out.",
         responsibilities=[
@@ -481,11 +558,14 @@ SPECS: list[AgentSpec] = [
                 "with simulation settings; total consideration at fair value.",
         inputs=[
             In("Consideration components, payment dates, earn-out terms", "agent:spa_reader", "consideration",
-               "items, contingent_max, adjustments", True),
+               "items, contingent_max, adjustments", False),
             In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", True),
+            In("Base unit", "deal", "deal.base_unit", "", False),
+            In("Currency", "deal", "deal.currency", "", False),
             In("Projected revenue / EBITDA (earn-out metric)", "agent:data_entry", "financials",
                "projection grids", False, "Management case for the earn-out years."),
             In("Ke, Kd, WACC", "agent:wacc", "wacc", "result", False, "Discount rates for payments and metrics."),
+            In("Peer set", "agent:comparables", "comparables", "summary", False),
             In("Management earn-out scenarios / probabilities", "upload:client_data", "files", ".xlsx", False),
             In("Metric volatility, payment risk rate", "analyst", None, "%", False),
         ],
@@ -512,8 +592,9 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="dcf", title="DCF / BEV", phase=2,
-        reads=["financials", "wacc", "consideration_fv", "deal.valuation_date"], writes=["dcf"],
-        required=["financials", "wacc", "deal.valuation_date"],
+        reads=["financials", "files", "deal.valuation_date", "deal.base_unit", "consideration",
+               "consideration_fv", "comparables", "wacc"], writes=["dcf"],
+        required=["financials", "deal.valuation_date"],
         purpose="Business enterprise value from the projections, and the IRR implied by the price.",
         responsibilities=[
             "Write projection drivers: revenue, EBITDA, D&A, capex, change in NWC, tax (with loss carry-forward), "
@@ -530,10 +611,14 @@ SPECS: list[AgentSpec] = [
         inputs=[
             In("Projections and closing BS (cash, DTA, NWC, capex)", "agent:data_entry", "financials",
                "FSA grids", True),
-            In("WACC", "agent:wacc", "wacc", "result", True),
+            In("WACC", "agent:wacc", "wacc", "result", False),
             In("Total consideration at fair value", "agent:consideration_fv", "consideration_fv",
                "total", False, "Needed for IRR only; BEV runs without it."),
+            In("Contractual consideration", "agent:spa_reader", "consideration", "items", False),
+            In("Peer set", "agent:comparables", "comparables", "summary", False),
             In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", True),
+            In("Base unit", "deal", "deal.base_unit", "", False),
+            In("Business description and other uploads", "upload:client_data", "files", "Any", False),
             In("Terminal growth, tax rate, deal-specific adjustments", "analyst", None, "%", True),
         ],
         outputs=[
@@ -591,10 +676,10 @@ SPECS: list[AgentSpec] = [
         name="mpeem", title="MPEEM Intangibles", phase=3,
         reads=["identification", "dcf", "wacc", "financials", "supporting", "intangibles.rfr",
                "intangibles.customer_relationships"],
-        writes=["intangibles.mpeem", "intangibles.contributory_assets", "intangibles.workforce"],
+        writes=["intangibles.mpeem"],
         required=["identification", "dcf", "wacc", "financials"],
-        purpose="Value customer relationships and order backlog by MPEEM, including the contributory asset "
-                "charges and the assembled workforce they depend on.",
+        purpose="Value customer relationships and order backlog by multi-period excess earnings. Workforce "
+                "and contributory asset charges are written by the contributory-assets agent.",
         responsibilities=[
             "Assembled workforce: headcount x (recruiting + training + lost productivity) per grade.",
             "Contributory asset charges: NWC and fixed assets as % of revenue x required return; workforce x "
@@ -605,8 +690,7 @@ SPECS: list[AgentSpec] = [
         ],
         tasks=["Parse the order book.", "Workforce value.",
                "CAC table.", "CR and CC cash flows -> template; read back values."],
-        outcome="intangibles.mpeem (CR, CC values and inputs), intangibles.contributory_assets, "
-                "intangibles.workforce.",
+        outcome="intangibles.mpeem: customer-relationship and order-backlog values and the inputs behind them.",
         inputs=[
             In("Primary MPEEM asset, backlog, lives", "agent:identification", "identification", "assets", True),
             In("Revenue path, EBIT margin, tax", "agent:dcf", "dcf", "projection", True),
@@ -622,10 +706,6 @@ SPECS: list[AgentSpec] = [
         outputs=[
             Out("CR and CC values and inputs", "intangibles.mpeem",
                 "{cr: {...}, cc: {...}} attrition, margin, CAC, rate, TAB, value Val", "CR, CC"),
-            Out("Contributory asset charges", "intangibles.contributory_assets",
-                "{nwc, fixed_assets, workforce, brand: % of revenue}", "Contributory Assets"),
-            Out("Assembled workforce value", "intangibles.workforce", "Val[float] (in goodwill, CAC only)",
-                "Workforce"),
         ],
         checks=[                Check("Brand valued but RFR not yet run", "Agent blocked until RFR is done", True),
                 Check("Backlog revenue exceeds existing-customer revenue", "Error; question"),
@@ -633,7 +713,7 @@ SPECS: list[AgentSpec] = [
                 Check("No headcount file", "Question; workforce CAC suggested from cost data")],
         tools=["customer churn calculator", "order-book parser", "CAC builder", "PV / TAB helpers"],
         model="None for numbers; Opus to suggest attrition when history is missing.",
-        tabs=["CR", "CC", "Contributory Assets", "Workforce", "Order book details", "Appendix 2"],
+        tabs=["CR", "CC"],
         human_in_loop=["Attrition", "Workforce cost assumptions"],
     ),
     AgentSpec(

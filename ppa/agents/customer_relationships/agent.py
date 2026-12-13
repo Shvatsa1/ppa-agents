@@ -714,7 +714,7 @@ class CustomerRelationshipsAgent(Agent):
     def _overrides(self, state: DealState, ctx: RunContext) -> dict:
         """Consultant-typed cells in a full model uploaded as the template (Inputs_v2, Attrition column C)."""
         for f in state.files:
-            if f.role == "template" and f.kind == "excel" and ctx.inputs.path(f.name).exists():
+            if f.role in ("template", "model") and f.kind == "excel" and ctx.inputs.path(f.name).exists():
                 try:
                     o = attrition_cr.read_overrides(ctx.inputs.path(f.name))
                 except Exception:

@@ -13,15 +13,17 @@ Events are handed to an `on_event(event, save)` callback so the caller decides w
 """
 from __future__ import annotations
 
+import re
 import traceback
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Callable
 
 from pydantic import BaseModel
 
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.orchestrator.graph import paths_overlap
-from ppa.state.models import AgentState, DealState, RunEvent, now_iso
+from ppa.state.models import AgentState, DealState, Question, RunEvent, now_iso
 
 
 class WriteViolation(Exception):
@@ -116,7 +118,10 @@ def blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]],
             if status == "not_run" and not is_empty(_outputs(state, by_name.get(up))):
                 continue                               # produced in an earlier run
             return f"Waiting on upstream agent '{up}' ({status.replace('_', ' ')})."
-    pending = [q for q in state.questions if q.blocking and not q.answer and q.agent in required_ups]
+    # The fiscal-year question is asked in data_entry's name so the pause can see it. It is not
+    # data_entry's own question: agents that do not require deal.fiscal_year_end still run.
+    pending = [q for q in state.questions if q.blocking and not q.answer and q.agent in required_ups
+               and q.field_path != "deal.fiscal_year_end"]
     if pending:
         return f"{len(pending)} unanswered blocking question(s) from upstream agents."
     return agent.precheck(state)
@@ -261,13 +266,73 @@ def merge_preserving_overrides(existing: Any, new: Any) -> Any:
 
 # --------------------------------------------------------------------------- answers
 
+_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+           "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+_MONTH_NAMES = {i: n for i, n in enumerate(
+    ["January", "February", "March", "April", "May", "June",
+     "July", "August", "September", "October", "November", "December"], 1)}
+
+
+def infer_fye_hint(state: DealState) -> str | None:
+    """A month-end the statements' period labels look like, for the fiscal-year question. Not a default."""
+    import calendar
+    labels = list(state.financials.periods_actual) + list(state.financials.periods_estimate)
+    for lab in labels:
+        s = str(lab)
+        m = re.search(r"(20\d{2})-(\d{2})-(\d{2})", s)
+        if m and 1 <= int(m.group(2)) <= 12:
+            return f"{int(m.group(3))} {_MONTH_NAMES[int(m.group(2))]}"
+        m = re.search(r"(\d{1,2})[ -/]([A-Za-z]{3,9})[ -/](20\d{2})", s)
+        if m and _MONTHS.get(m.group(2).lower()[:3]):
+            mon = _MONTHS[m.group(2).lower()[:3]]
+            return f"{int(m.group(1))} {_MONTH_NAMES[mon]}"
+        m = re.search(r"([A-Za-z]{3,9})[ -/](20\d{2})", s)
+        if m and _MONTHS.get(m.group(1).lower()[:3]):
+            mon = _MONTHS[m.group(1).lower()[:3]]
+            last = calendar.monthrange(int(m.group(2)), mon)[1]
+            return f"{last} {_MONTH_NAMES[mon]}"
+    return None
+
+
+def ensure_fiscal_year_end(state: DealState) -> None:
+    """One blocking question when the deal has no fiscal year-end. No default is stored."""
+    if state.deal.fiscal_year_end:
+        state.questions = [q for q in state.questions
+                           if q.answer or q.field_path != "deal.fiscal_year_end"]
+        return
+    if any(q.field_path == "deal.fiscal_year_end" and not q.answer for q in state.questions):
+        return
+    hint = infer_fye_hint(state)
+    text = "What is the fiscal year-end? Enter it as MM-DD."
+    if hint:
+        text += f" The statements' period labels look like {hint}."
+    state.questions.append(Question(
+        id="deal:fiscal_year_end", agent="data_entry", field_path="deal.fiscal_year_end",
+        text=text, blocking=True))
+
+
+def parse_fye(answer: str) -> str:
+    """MM-DD, a real calendar day (29 February is accepted). Raises ValueError otherwise."""
+    mmdd = answer.strip()
+    if not re.fullmatch(r"(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])", mmdd):
+        raise ValueError("fiscal year-end must be MM-DD")
+    datetime.strptime(f"2024-{mmdd}", "%Y-%m-%d")
+    return mmdd
+
+
 def apply_answer(state: DealState, question_id: str, answer: str, user: str = "analyst") -> list[str]:
     """Record an analyst's answer on the question (in place). Returns the changed field paths, from which the
     caller works out what to re-run (runner.targets_after_answer). The asking agent reads the answer on its
     next run and writes the value with status "overridden" (method "user" for a mapping), which the
-    override-preserving merge then keeps. KeyError for an unknown question id."""
+    override-preserving merge then keeps. KeyError for an unknown question id.
+
+    Fiscal year-end has no agent that writes it, so the answer is stored on the deal here. Anything that
+    is not MM-DD is refused and the question stays open.
+    """
     q = next((q for q in state.questions if q.id == question_id), None)
     if q is None:
         raise KeyError(question_id)
+    if q.field_path == "deal.fiscal_year_end":
+        state.deal.fiscal_year_end = parse_fye(answer)
     q.answer, q.answered_by = answer, f"user:{user}"
     return [q.field_path]

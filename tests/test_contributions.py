@@ -1,0 +1,96 @@
+"""Cell ownership, what may be written, and the fiscal year-end the platform asks for."""
+import pytest
+from openpyxl import load_workbook
+
+from ppa.excel.attrition_cr import MODEL_TEMPLATE
+from ppa.excel.contributions import CellWrite, apply, pending_inputs
+from ppa.excel.ownership import AGENT_FORMULA_CELLS, OWNERSHIP
+from ppa.orchestrator.step import apply_answer, parse_fye
+from ppa.state.models import DealMeta, DealState, Question
+
+
+def test_placeholders_are_pending_and_formulas_are_not_owned():
+    wb = load_workbook(MODEL_TEMPLATE)
+    try:
+        pending = {(r["sheet"], r["cell"]): r for r in pending_inputs(wb, set())}
+        assert pending[("Consideration", "F51")]["template_value"] == 1
+        assert pending[("Consideration", "F51")]["agent"] == "consideration_fv"
+        assert pending[("DCF", "D19")]["template_value"] == 0
+        assert pending[("Inputs_v2", "C144")]["template_value"] == 0
+        assert ("Inputs_v2", "C149") not in OWNERSHIP
+        assert ("CIQ", "A3") not in pending          # variable table: owned, not listed
+        assert OWNERSHIP[("CIQ", "A3")] == "comparables"
+        assert ("CIQ", "CJ19") in AGENT_FORMULA_CELLS
+    finally:
+        wb.close()
+
+
+def test_apply_refuses_unowned_and_formulas_and_skips_suggested():
+    wb = load_workbook(MODEL_TEMPLATE)
+    try:
+        skipped = apply(wb, [CellWrite("Inputs_v2", "C20", "Northwind", agent="deal", status="suggested")], wb)
+        assert skipped.skipped_status and not skipped.written
+        assert wb["Inputs_v2"]["C20"].value in (None, "")
+
+        written = apply(wb, [CellWrite("Inputs_v2", "C20", "Northwind", agent="deal",
+                                       state_path="deal.acquirer")], wb)
+        assert written.written[0]["value"] == "Northwind"
+
+        refused = apply(wb, [CellWrite("Inputs_v2", "C22", 1, agent="deal")], wb)
+        assert any(item.endswith("C22") for item in refused.refused_not_owned)
+        assert not any(row["cell"] == "C22" for row in refused.written)
+
+        formula = apply(wb, [CellWrite("Inputs_v2", "C21", formula="=1+1", agent="deal")], wb)
+        assert any(item.endswith("C21") for item in formula.refused_formula)
+    finally:
+        wb.close()
+
+
+def test_fiscal_year_end_is_stored_from_the_answer_and_has_no_default():
+    state = DealState(deal=DealMeta(id="t", name="t"), questions=[Question(
+        id="deal:fiscal_year_end", agent="data_entry", field_path="deal.fiscal_year_end",
+        text="What is the fiscal year-end? Enter it as MM-DD.", blocking=True)])
+    assert state.deal.fiscal_year_end is None
+    apply_answer(state, "deal:fiscal_year_end", "03-31")
+    assert state.deal.fiscal_year_end == "03-31"
+    with pytest.raises(ValueError):
+        apply_answer(state, "deal:fiscal_year_end", "31-03")
+    assert state.deal.fiscal_year_end == "03-31"
+    with pytest.raises(ValueError):
+        parse_fye("02-31")
+
+
+def test_reupload_records_an_override(tmp_path):
+    import json
+    from openpyxl import Workbook
+    from ppa.excel.contributions import record_model_overrides
+    book = Workbook()
+    book.active.title = "Inputs_v2"
+    book["Inputs_v2"]["C20"] = "Changed"
+    path = tmp_path / "model.xlsx"
+    book.save(path)
+    sidecar = tmp_path / "model_inputs.json"
+    sidecar.write_text(json.dumps({"cells": [{
+        "sheet": "Inputs_v2", "cell": "C20", "value": "Buyer Co", "agent": "deal",
+        "state_path": "deal.acquirer", "sources": []}]}), encoding="utf-8")
+    state = DealState(deal=DealMeta(id="t", name="t", acquirer="Buyer Co"))
+    changed = record_model_overrides(state, path, sidecar)
+    assert changed == ["deal.acquirer"]
+    assert state.deal.acquirer == "Changed"
+
+
+def test_header_uses_the_next_fiscal_year_end():
+    from datetime import date
+    from ppa.excel.contributions import excel_serial
+    from ppa.excel.model import header_writes
+    state = DealState(deal=DealMeta(
+        id="t", name="t", acquirer="Buyer Co", target="Target Co",
+        valuation_date="2024-06-30", fiscal_year_end="03-31"))
+    cells = {w.cell: w.value for w in header_writes(state)}
+    assert cells["C23"] == excel_serial(date(2024, 6, 30))
+    assert cells["C24"] == excel_serial(date(2025, 3, 31))
+
+
+def test_export_each_step_is_on_in_config():
+    from ppa.config import load_yaml
+    assert load_yaml("platform")["EXPORT_EACH_STEP"] is True

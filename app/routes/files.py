@@ -9,14 +9,15 @@ from fastapi.responses import HTMLResponse
 
 from app.web import templates, workspace_context
 from ppa.intake.profiler import kind_of, profile_file
-from ppa.intake.uploads import guess_role as _guess_role, safe_name as _safe_name, unique_dest
+from ppa.intake.uploads import assign_role, note_model_upload, safe_name as _safe_name, unique_dest
 from ppa.state import store
 from ppa.state.models import FileRecord, RunEvent
 
 router = APIRouter()
 
 MAX_BYTES = 200 * 1024 * 1024
-ROLES = {"client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other"}
+ROLES = {"client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other",
+         "order_book", "headcount", "tax_report", "model", "business_profile"}
 
 
 def _files_panel(request: Request, deal_id: str):
@@ -46,15 +47,17 @@ async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(
                     raise HTTPException(413, f"{up.filename} is larger than 200 MB")
                 fh.write(chunk)
         kind = kind_of(name)
-        rec = FileRecord(name=dest.name, original_name=up.filename, kind=kind, size_bytes=size,
-                         role=_guess_role(up.filename, kind))
-        records.append(profile_file(dest, rec))
+        rec = profile_file(dest, FileRecord(name=dest.name, original_name=up.filename, kind=kind,
+                                            size_bytes=size, role="other"))
+        rec.role = assign_role(up.filename, kind, [s.name for s in rec.sheets])
+        records.append((rec, dest))
 
     with store.edit(deal_id) as state:
-        state.files.extend(records)
-        for r in records:
-            store.log_event(state, RunEvent(kind="upload", message=r.original_name,
-                                            data={"kind": r.kind, "role": r.role}))
+        for rec, dest in records:
+            state.files.append(rec)
+            note_model_upload(state, rec, dest)
+            store.log_event(state, RunEvent(kind="upload", message=rec.original_name,
+                                            data={"kind": rec.kind, "role": rec.role}))
     return _files_panel(request, deal_id)
 
 
