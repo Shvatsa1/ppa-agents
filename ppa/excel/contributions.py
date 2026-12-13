@@ -15,7 +15,7 @@ from typing import Any
 
 from openpyxl.utils import coordinate_to_tuple, get_column_letter
 
-from ppa.excel.ownership import AGENT_FORMULA_CELLS, OWNERSHIP, VARIABLE
+from ppa.excel.ownership import AGENT_FORMULA_CELLS, OWNERSHIP, STATEMENT_RANGES, VARIABLE
 
 
 @dataclass(frozen=True)
@@ -119,11 +119,19 @@ def _label(template_wb, sheet: str, cell: str):
     return label if isinstance(label, str) and label.strip() else None
 
 
-def pending_inputs(template_wb, written: set[tuple[str, str]]) -> list[dict]:
-    """Owned fixed cells this export did not write, including template zeros and ones.
+def _pending_sort(row: dict):
+    cell = row["cell"] or ""
+    if ":" in cell:
+        return (row["sheet"], (10**9, 0))
+    return (row["sheet"], coordinate_to_tuple(cell))
 
-    Variable tables (the peer block, the order-book block, the attrition grid) are owned but
-    listed only through their fixed cells, which are not in VARIABLE.
+
+def pending_inputs(template_wb, written: set[tuple[str, str]]) -> list[dict]:
+    """Inputs_v2 cells and each agent's fixed cells that this export did not write.
+
+    Includes template zeros and ones. Variable tables (the peer block, the order-book block,
+    the attrition grid) and Data Entry's statement copies are owned as one range and are not
+    listed cell by cell. A statement sheet Data Entry wrote nothing to is one line.
     """
     out = []
     for (sheet, cell), agent in OWNERSHIP.items():
@@ -136,7 +144,16 @@ def pending_inputs(template_wb, written: set[tuple[str, str]]) -> list[dict]:
             "sheet": sheet, "cell": cell, "agent": agent,
             "label": _label(template_wb, sheet, cell), "template_value": value,
         })
-    out.sort(key=lambda r: (r["sheet"], coordinate_to_tuple(r["cell"])))
+    written_sheets = {sheet for sheet, _cell in written}
+    names = set(getattr(template_wb, "sheetnames", ()) or ())
+    for sheet, rng in STATEMENT_RANGES:
+        if sheet in written_sheets or sheet not in names:
+            continue
+        out.append({
+            "sheet": sheet, "cell": rng, "agent": "data_entry",
+            "label": None, "template_value": None,
+        })
+    out.sort(key=_pending_sort)
     return out
 
 
