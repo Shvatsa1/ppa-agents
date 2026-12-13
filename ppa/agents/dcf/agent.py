@@ -478,15 +478,9 @@ def _prepare_workbook(state, ctx, payload):
 
 
 def _open_assembled(state, ctx):
-    """Spec 01's in-memory model. The save-and-reload path goes once `assemble` is on this branch."""
-    from openpyxl import load_workbook
-    from ppa.excel import model as model_mod
-    assemble = getattr(model_mod, "assemble", None)
-    if callable(assemble):
-        book = assemble(state, ctx.upload_dir)
-        return book[0] if isinstance(book, tuple) else book
-    model_mod.write_model(state, ctx)
-    return load_workbook(ctx.outputs.path("model.xlsx"))
+    """Spec 01 builds the model in memory. This agent does not save it."""
+    from ppa.excel.model import assemble
+    return assemble(state, ctx.upload_dir)
 
 
 def _readback(book, solved_rate):
