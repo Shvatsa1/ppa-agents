@@ -5,3 +5,7 @@ EXPORT_EACH_STEP: true
 
 # Detail rows on Order book details, from column D. Headers: Customer, SOW, Period, Amount, Stub amount, Source.
 ORDER_BOOK_WRITE_DETAIL: true
+
+# Adjustment names in DCF column B. Off: those cells keep the template's own labels.
+# The names need approval before this is turned on, and column B is not an owned input yet.
+DCF_WRITE_ADJUSTMENT_LABELS: false

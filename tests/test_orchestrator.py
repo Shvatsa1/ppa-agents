@@ -43,7 +43,7 @@ def test_planned_agents_blocked_and_precheck():
     state = runner.run_all("t-deal")
     assert state.agents["data_entry"].status == "blocked"          # no files yet
     assert "Upload" in state.agents["data_entry"].notes[0]
-    assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets",
+    assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets", "dcf",
                                  "customer_contracts", "comparables", "wacc", "consideration_fv",
                                  "spa_reader"}   # only the active agents run
     assert state.agents["spa_reader"].status == "blocked"                  # no SPA uploaded

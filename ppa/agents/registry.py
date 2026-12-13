@@ -13,6 +13,7 @@ from ppa.agents.contributory_assets.agent import ContributoryAssetsAgent
 from ppa.agents.customer_contracts.agent import CustomerContractsAgent
 from ppa.agents.customer_relationships.agent import CustomerRelationshipsAgent
 from ppa.agents.data_entry.agent import DataEntryAgent
+from ppa.agents.dcf.agent import DcfAgent
 from ppa.agents.spa_reader.agent import SpaReaderAgent
 from ppa.agents.wacc.agent import WaccAgent
 from ppa.agents.specs import SPECS, AgentSpec
@@ -21,6 +22,7 @@ BUILT: dict[str, type[Agent]] = {
     "data_entry": DataEntryAgent,
     "customer_relationships": CustomerRelationshipsAgent,
     "contributory_assets": ContributoryAssetsAgent,
+    "dcf": DcfAgent,
     "customer_contracts": CustomerContractsAgent,
     "comparables": ComparablesAgent,
     "wacc": WaccAgent,
@@ -30,11 +32,11 @@ BUILT: dict[str, type[Agent]] = {
 # What the app runs and shows. The other agents stay in specs.py as the plan (Agent Tracker), not in the app.
 # Journey order (spec 01): data_entry, customer_relationships, contributory_assets, dcf,
 # customer_contracts, comparables, wacc, consideration_fv, spa_reader.
-ACTIVE = ("data_entry", "customer_relationships", "contributory_assets", "customer_contracts",
-          "comparables", "wacc", "consideration_fv", "spa_reader")
+ACTIVE = ("data_entry", "customer_relationships", "contributory_assets", "dcf",
+          "customer_contracts", "comparables", "wacc", "consideration_fv", "spa_reader")
 # Wave 1 placeholders. Packages exist; they are not built and not run. build/integration adds each name
 # to BUILT and ACTIVE when its wave 2 branch is merged.
-PLANNED = ("dcf",)
+PLANNED = ()
 
 
 def _planned(spec: AgentSpec) -> Agent:
