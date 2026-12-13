@@ -90,7 +90,8 @@ def test_demo_deal_end_to_end(recorded_llm):
     _wait(deal_id, timeout=300)   # the full template is copied into the model after the agents; that save can exceed 30s
     state = store.load(deal_id)
     assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets",
-                                 "customer_contracts", "wacc", "consideration_fv", "spa_reader"}
+                                 "customer_contracts", "comparables", "wacc", "consideration_fv",
+                                 "spa_reader"}
     assert state.agents["data_entry"].status == "done"
     page = client.get(f"/deals/{deal_id}").text
     assert "FSA-PL" in page and "SPA Reader" in page

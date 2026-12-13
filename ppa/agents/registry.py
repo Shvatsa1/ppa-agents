@@ -7,6 +7,7 @@ reads/writes (tests/test_specs.py asserts they match the spec); planned agents t
 from __future__ import annotations
 
 from ppa.agents.base import Agent, PlannedAgent
+from ppa.agents.comparables.agent import ComparablesAgent
 from ppa.agents.consideration_fv.agent import ConsiderationFvAgent
 from ppa.agents.contributory_assets.agent import ContributoryAssetsAgent
 from ppa.agents.customer_contracts.agent import CustomerContractsAgent
@@ -21,6 +22,7 @@ BUILT: dict[str, type[Agent]] = {
     "customer_relationships": CustomerRelationshipsAgent,
     "contributory_assets": ContributoryAssetsAgent,
     "customer_contracts": CustomerContractsAgent,
+    "comparables": ComparablesAgent,
     "wacc": WaccAgent,
     "consideration_fv": ConsiderationFvAgent,
     "spa_reader": SpaReaderAgent,
@@ -29,10 +31,10 @@ BUILT: dict[str, type[Agent]] = {
 # Journey order (spec 01): data_entry, customer_relationships, contributory_assets, dcf,
 # customer_contracts, comparables, wacc, consideration_fv, spa_reader.
 ACTIVE = ("data_entry", "customer_relationships", "contributory_assets", "customer_contracts",
-          "wacc", "consideration_fv", "spa_reader")
+          "comparables", "wacc", "consideration_fv", "spa_reader")
 # Wave 1 placeholders. Packages exist; they are not built and not run. build/integration adds each name
 # to BUILT and ACTIVE when its wave 2 branch is merged.
-PLANNED = ("comparables", "dcf")
+PLANNED = ("dcf",)
 
 
 def _planned(spec: AgentSpec) -> Agent:
