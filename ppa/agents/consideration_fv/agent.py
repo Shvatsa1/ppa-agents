@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date
 
 from ppa.agents.base import Agent, AgentResult, RunContext
-from ppa.agents.consideration_fv.model_read import locate_model, read_model
+from ppa.agents.consideration_fv.model_read import read_assembled
 from ppa.agents.consideration_fv.parsing import parse_date
 from ppa.agents.consideration_fv.part_a import (
     AGENT, RATE_FORMAT, _cell, _val, answer, build_part_a, load_settings,
@@ -42,7 +42,7 @@ class ConsiderationFvAgent(Agent):
         settings = load_settings()
         kd_rates = _answered_rates(state)
         part_a = build_part_a(state, kd_rates, _rf_rates(state), settings, ust_hint(state.deal.valuation_date))
-        model = read_model(locate_model(ctx))
+        model = read_assembled(state, ctx)
         # The payment discount uses the consultant's cost of debt once it has been answered.
         kd_for_sim = [row["value"] for row in part_a["acquirer_kd"]]
         part_b = build_part_b(state, ctx, settings, kd_for_sim, model)

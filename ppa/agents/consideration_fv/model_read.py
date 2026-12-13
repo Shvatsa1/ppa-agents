@@ -1,8 +1,10 @@
-"""Read the calculated earn-out inputs back from the assembled model.
+"""Read earn-out inputs from the assembled model.
 
-Earnout!D14:F18 and Operational Leverage!F10:H18 are formulas. A value is used only when
-Excel has cached it, or, for the acquirer cost of debt, when the input those cells link to
-is filled. Nothing here is estimated.
+`assemble` builds the workbook in memory and does not calculate formula results.
+A number already on that workbook is used. A formula cell is taken from the saved
+model when Excel, or the calc cache, has stored a number there. The acquirer cost
+of debt falls back to Inputs_v2 C163:C165, which is what Earnout!D12:F12 links to.
+Nothing here is estimated.
 """
 from __future__ import annotations
 
@@ -38,9 +40,24 @@ def locate_model(ctx) -> Path | None:
     return pick[-1] if pick else None
 
 
+def read_assembled(state, ctx) -> dict:
+    """Numbers from `assemble`, with a saved model filling formula cells that have no result yet."""
+    cached = read_model(locate_model(ctx))
+    upload = Path(getattr(ctx, "upload_dir", None) or ".")
+    try:
+        from ppa.excel.model import assemble
+        wb = assemble(state, upload)
+    except Exception:
+        return cached
+    try:
+        live = _from_book(wb)
+    finally:
+        wb.close()
+    return _prefer(live, cached)
+
+
 def read_model(path: Path | None) -> dict:
-    blank = {k: [None, None, None] for k in _ROWS}
-    blank.update({"pv_fixed": None, "pv_ebitda": None, "h36": None, "source": None})
+    blank = _blank()
     if path is None or not Path(path).is_file():
         return blank
     wb = load_workbook(path, data_only=True)
@@ -54,6 +71,37 @@ def read_model(path: Path | None) -> dict:
         wb.close()
     if all(v is None for v in out["kd"]):
         out["kd"] = _kd_from_inputs(path)
+    return out
+
+
+def _blank() -> dict:
+    out = {k: [None, None, None] for k in _ROWS}
+    out.update({"pv_fixed": None, "pv_ebitda": None, "h36": None, "source": None})
+    return out
+
+
+def _from_book(wb) -> dict:
+    out = {key: [_num(wb, sheet, cell) for cell in cells] for key, (sheet, cells) in _ROWS.items()}
+    out["pv_fixed"] = _num(wb, "Operational Leverage", "H28")
+    out["pv_ebitda"] = _num(wb, "Operational Leverage", "H29")
+    out["h36"] = _num(wb, "Consideration", "H36")
+    out["source"] = "assemble"
+    return out
+
+
+def _prefer(live: dict, cached: dict) -> dict:
+    """A number on the assembled workbook wins. A formula with no result keeps the saved value."""
+    out = _blank()
+    out["source"] = live.get("source") or cached.get("source")
+    for key in list(_ROWS) + ["pv_fixed", "pv_ebitda", "h36"]:
+        a, b = live.get(key), cached.get(key)
+        if isinstance(a, list):
+            b = b if isinstance(b, list) else [None, None, None]
+            out[key] = [a[i] if a[i] is not None else (b[i] if i < len(b) else None) for i in range(3)]
+        else:
+            out[key] = a if a is not None else b
+    if out["source"] == "assemble" and cached.get("source"):
+        out["source"] = f"assemble; calculated cells from {cached['source']}"
     return out
 
 

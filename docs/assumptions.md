@@ -143,6 +143,7 @@ GT has not confirmed the three open points in the spec (holdback discount rate, 
 - Year fractions divide day count by 365, the same divisor as Operational Leverage Q23. The simulation steps once a year. `t_mid` is the midpoint of the earn-out year: halfway from the valuation date to the first period end, then halfway between successive period ends.
 - Revenue and EBITDA shocks are correlated at `revenue_ebitda_correlation` (default 1). EBITDA volatility is revenue volatility times `1 + (Operational Leverage H28 / H29)` when both calculated values are present. Weekly equity volatility, when a pack is available, is annualised with sqrt(52) before it is multiplied by E/(D+E), because the simulation's sigma is annual.
 - A catch-up pays the gap between the sum of the annual caps and what the annual tranches paid on that path, when the cumulative metric meets the cumulative target, and caps the gap at the catch-up maximum. A linear catch-up scales that gap by where the cumulative metric sits between the cumulative threshold and the cumulative target.
+- Management-case and discount-rate cells are formulas. The in-memory model build does not calculate them, so a number already on that workbook is used and a formula cell is taken from the saved model when a calculated value is stored there.
 
 ## GT's blank FSA template in the repo (9 Dec 2026)
 
