@@ -56,8 +56,7 @@ templates.env.filters["num"] = _num
 templates.env.globals["UNIT_LABELS"] = units.LABELS
 
 
-# Agents shown in the UI. The full pipeline stays in code (and in the Agent Tracker); the screen shows
-# only what is built for the current demo. Override with PPA_VISIBLE_AGENTS=all or a comma list.
+# Show the active workflow by default. PPA_VISIBLE_AGENTS can limit it to a comma-separated list.
 PLAIN = {
     "data_entry": ("Reads the client's financial statements, lists every line in a Master Data sheet and links GT's FSA P&L and balance sheet to it.",
                    "Client financials, business plan (Excel, CSV, PDF)"),
@@ -65,7 +64,7 @@ PLAIN = {
 
 
 def visible_agents() -> set[str] | None:
-    raw = (config.setting("PPA_VISIBLE_AGENTS", "data_entry") or "").strip()
+    raw = (config.setting("PPA_VISIBLE_AGENTS", "all") or "").strip()
     return None if raw.lower() == "all" else {x.strip() for x in raw.split(",") if x.strip()}
 
 

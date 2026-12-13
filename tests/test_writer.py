@@ -1,4 +1,6 @@
+import re
 import shutil
+from pathlib import Path
 
 import pytest
 from conftest import FIXTURES, linked_value, load_into_deal
@@ -37,7 +39,31 @@ def test_generated_workbook_has_formulas_values_and_sources(filled_state):
     pl_rows = {pl.cell(row=r, column=2).value: r for r in range(1, pl.max_row + 1)}
     assert pl.cell(row=10, column=3).value.startswith("FY 20")
     assert linked_value(wb, "FSA-PL", f"C{pl_rows['Employee Benefits Expense']}") > 0   # GT adds expenses as positives
-    assert wb.sheetnames == ["FSA-PL", "FSA -BS", "Master Data"]
+    assert wb.sheetnames[:3] == ["FSA-PL", "FSA -BS", "Master Data"]
+    master_cell = md.cell(row, 6)
+    assert master_cell.data_type == "f"
+    sheet, col, source_row = re.search(r"'([^']+)'!\$([A-Z]+)\$(\d+)", master_cell.value).groups()
+    source = wb[sheet][f"{col}{source_row}"]
+    assert sheet.startswith("Src - ")
+    source.value *= 2
+    assert linked_value(wb, "FSA -BS", f"C{r_rec}") == 320.0
+
+
+def test_full_model_keeps_source_links(filled_state, tmp_path):
+    from ppa.excel.attrition_cr import export_model
+
+    output = tmp_path / "model.xlsx"
+    from ppa.intake.uploads import add_local_file
+
+    add_local_file("w", Path("templates/GT_FSA_Template.xlsx"), role="template")
+    state = store.load("w")
+    data_entry_output = tmp_path / "output.xlsx"
+    export(state, store.upload_dir("w"), data_entry_output)
+    export_model(state, store.upload_dir("w"), output, data_entry_output)
+    wb = load_workbook(output)
+    assert any(name.startswith("Src - ") for name in wb.sheetnames)
+    assert linked_value(wb, "FSA -BS", "E31") == 160.0
+    assert load_workbook(output, data_only=True)["FSA -BS"]["E31"].value == 160.0
 
 
 def test_template_mode_never_overwrites_formulas(filled_state, tmp_path):

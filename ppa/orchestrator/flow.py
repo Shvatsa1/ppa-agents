@@ -253,26 +253,21 @@ def export_workbook(state: DealState, ctx: RunContext) -> None:
 
 
 def export_model(state: DealState, ctx: RunContext) -> None:
-    """The full GT model (model.xlsx) once the Customer Attrition & Relationships agent has written its inputs.
-    Fallback route: Data Entry's output.xlsx stays as it is; its Master Data / FSA sheets are copied into the
-    full template (ppa.excel.attrition_cr.export_model). With RECALC_BACKEND=xlwings the file is recalculated
-    in Excel and checked."""
+    """Export a full model with the inputs available for this run."""
     cr = (state.intangibles or {}).get("customer_relationships") or {}
-    if not cr.get("workbook_inputs"):
-        return
-    open_blocking = [q for q in state.questions if q.agent == "customer_relationships" and q.blocking and not q.answer]
-    if open_blocking:          # a blocked agent must not leave a complete-looking model behind
-        state.output_report = {**(state.output_report or {}), "model": {
-            "path": None, "notes": [f"Model file not written: {len(open_blocking)} blocking question(s) open."]}}
-        return
+    awaiting_attrition = any(q.agent == "customer_relationships" and q.blocking and not q.answer
+                             for q in state.questions)
+    state.output_report = {**(state.output_report or {}), "model": {}}
     try:
         from ppa.excel import attrition_cr
         out = ctx.outputs.path("model.xlsx")
         de_out = store.deal_dir(state.deal.id) / state.output_workbook if state.output_workbook else None
-        report = attrition_cr.export_model(state, ctx.upload_dir, out, de_out)
+        report = attrition_cr.export_model(
+            state, ctx.upload_dir, out, de_out, include_attrition=not awaiting_attrition
+        )
         report["path"] = f"{ctx.run_ts}/model.xlsx"
         from ppa.excel import recalc
-        if recalc.backend() == "xlwings":
+        if recalc.backend() == "xlwings" and report.get("attrition"):
             report["verification"] = attrition_cr.verify_model(out, cr)
         state.output_report = {**(state.output_report or {}), "model": report}
         store.log_event(state, RunEvent(kind="info", agent="customer_relationships",

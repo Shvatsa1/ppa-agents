@@ -435,7 +435,8 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
     masters = fin.master_rows or []
 
     # Master Data: one column per period, in GT's order (actuals, then projections)
-    md = _master_sheet(wb, state, masters, periods, keys)
+    from ppa.excel.source_tabs import SourceTabs
+    md = _master_sheet(wb, state, masters, periods, keys, SourceTabs(wb, state, upload_dir))
     col_of_period = {p: 6 + i for i, p in enumerate(periods)}
     have = defaultdict(set)              # fsa id -> periods with a figure in Master Data
     for r in masters:
@@ -502,7 +503,7 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
     return report
 
 
-def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str], keys: dict[str, str]):
+def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str], keys: dict[str, str], source_tabs=None):
     """Every client line item: statement, label, heading, FSA line (dropdown), figures per period, source,
     review note. Column E drives the FSA sheets; change it to move a line to another FSA row."""
     from openpyxl.worksheet.datavalidation import DataValidation
@@ -541,7 +542,9 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
         for i, p in enumerate(periods):
             v = m["values"].get(p)
             if v is not None:
-                c = ws.cell(row=r, column=6 + i, value=round(v, 6))
+                refs = m.get("value_sources", {}).get(p, [])
+                formula = source_tabs.formula(refs, v) if source_tabs else None
+                c = ws.cell(row=r, column=6 + i, value=formula or round(v, 6))
                 c.number_format = NUM_FMT
         ws.cell(row=r, column=src_col, value=m.get("sources") or None)
         ws.cell(row=r, column=rev_col, value=m.get("review") or None)

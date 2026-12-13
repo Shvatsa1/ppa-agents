@@ -23,6 +23,7 @@ def now_iso() -> str:
 
 
 class SourceRef(BaseModel):
+    multiplier: float | None = None
     file: str
     sheet: str | None = None
     cell: str | None = None

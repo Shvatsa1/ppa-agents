@@ -412,6 +412,7 @@ def copy_sheet_whole(src_ws, wb, title: str) -> None:
             if c.value is None and not c.has_style:
                 continue
             d = ws.cell(row=c.row, column=c.column, value=c.value)
+            d.data_type = c.data_type
             _copy_cell_style(c, d)
     for k, dim in src_ws.column_dimensions.items():
         ws.column_dimensions[k].width = dim.width
@@ -495,9 +496,9 @@ def model_template(state, upload_dir: Path) -> Path:
     return MODEL_TEMPLATE
 
 
-def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None) -> dict:
+def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None, *, include_attrition: bool = True) -> dict:
     """Write the full model file. Returns a report dict (written cells, copies, notes)."""
-    cr = (state.intangibles or {}).get("customer_relationships") or {}
+    cr = ((state.intangibles or {}).get("customer_relationships") or {}) if include_attrition else {}
     wbin = cr.get("workbook_inputs") or {}
     rep: dict = {"template": None, "notes": [], "fsa_copied": {}, "attrition": None}
     tpl = model_template(state, upload_dir)
@@ -514,6 +515,11 @@ def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None
         base_wb = load_workbook(base_path) if base_path else None
         if MASTER in de_wb.sheetnames:
             copy_sheet_whole(de_wb[MASTER], wb, MASTER)
+        for sheet in de_wb.worksheets:
+            if sheet.title.startswith("Src - "):
+                if sheet.title in wb.sheetnames:
+                    raise ValueError(f"Source sheet name conflicts with the model template: {sheet.title}")
+                copy_sheet_whole(sheet, wb, sheet.title)
         for name in FSA_COPY:
             if name not in de_wb.sheetnames or name not in wb.sheetnames:
                 rep["notes"].append(f"{name}: not in Data Entry's workbook or the model template.")
@@ -560,7 +566,8 @@ def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None
     wb.save(out_path)
     try:
         from ppa.excel import calc
-        st = calc.cache_values(out_path, wb, sheets=[SHEET])
+        sheets = [name for name in (SHEET, MASTER, *FSA_COPY) if name in wb.sheetnames]
+        st = calc.cache_values(out_path, wb, sheets=sheets)
         rep["notes"].append(f"Stored results for {st['cached'] + st['errors']} formula cell(s); "
                             f"{st['skipped']} left for Excel.")
     except Exception as exc:

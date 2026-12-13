@@ -2,7 +2,7 @@ import io
 import time
 
 from fastapi.testclient import TestClient
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from app.main import app
 from ppa.orchestrator import runner
@@ -43,6 +43,14 @@ def test_full_ui_flow():
     assert r.status_code == 303
     deal_id = r.headers["location"].rsplit("/", 1)[-1]
     assert client.get(f"/deals/{deal_id}").status_code == 200
+    assert "Customer Attrition &amp; Relationships" in client.get(f"/deals/{deal_id}").text
+    initial = client.get(f"/deals/{deal_id}/download")
+    assert initial.status_code == 200
+    with io.BytesIO(initial.content) as content:
+        template = load_workbook(content, read_only=True)
+        assert {"FSA-PL", "FSA -BS", "Attrition", "CR", "DCF"} <= set(template.sheetnames)
+        assert "Master Data" not in template.sheetnames
+        template.close()
 
     r = client.post(f"/deals/{deal_id}/files",
                     files=[("files", ("client fin.xlsx", _xlsx_bytes(),
@@ -55,7 +63,7 @@ def test_full_ui_flow():
 
     r = client.post(f"/deals/{deal_id}/run", data={})
     assert r.status_code == 200
-    _wait(deal_id)
+    _wait(deal_id, timeout=60)
     state = store.load(deal_id)
     assert state.agents["data_entry"].status in ("done", "blocked")   # tiny file: BS can't balance
     r = client.get(f"/deals/{deal_id}/panel/agents?polling=1")
@@ -64,7 +72,13 @@ def test_full_ui_flow():
         assert client.get(f"/deals/{deal_id}/panel/{p}").status_code == 200
     assert client.get(f"/deals/{deal_id}/log").status_code == 200
     assert "Revenue Segment 1" in client.get(f"/deals/{deal_id}/panel/fsa").text
-    assert client.get(f"/deals/{deal_id}/download").status_code == 200
+    download = client.get(f"/deals/{deal_id}/download")
+    assert download.status_code == 200
+    with io.BytesIO(download.content) as content:
+        model = load_workbook(content, read_only=True)
+        assert {"Attrition", "CR", "Master Data"} <= set(model.sheetnames)
+        assert any(name.startswith("Src - ") for name in model.sheetnames)
+        model.close()
 
 
 def test_demo_deal_end_to_end(recorded_llm):

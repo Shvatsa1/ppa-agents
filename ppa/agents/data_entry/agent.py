@@ -184,7 +184,8 @@ class DataEntryAgent(Agent):
                         if li.fallback_input:   # used only if the file has no detail lines for it
                             fval = -val if (fsa.is_expense(li.id) and flip.get("_expenses")) else val
                             ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
-                                            quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
+                                            multiplier=units.convert(1, unit, base_unit) * (-1 if fsa.is_expense(li.id) and flip.get("_expenses") else 1),
+                                    quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
                             fallback[li.id][period].append((fval, ref, dec.confidence, row))
                         continue
                     if flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")):
@@ -198,6 +199,7 @@ class DataEntryAgent(Agent):
                             if sv is None:
                                 continue
                             sref = SourceRef(file=nt.file, sheet=nt.sheet, page=nt.page, cell=sub.cells.get(period),
+                                             multiplier=sign * units.convert(1, plan["unit"], base_unit),
                                              quote=f"{blk.ref} · {sub.label}: {sv:,.2f} "
                                                    f"{units.LABELS.get(plan['unit'], plan['unit'])}"[:200])
                             tagged = dataclasses.replace(sub, label=f"{sub.label} ({blk.ref})")
@@ -206,6 +208,7 @@ class DataEntryAgent(Agent):
                                 (sign * units.convert(sv, plan["unit"], base_unit), sref, sd.confidence, tagged))
                         continue
                     ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
+                                    multiplier=units.convert(1, unit, base_unit) * (-1 if flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")) else 1),
                                     quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
                     raw_inputs[li.id][period].append((val, ref, dec.confidence, row))
 
@@ -456,7 +459,10 @@ class DataEntryAgent(Agent):
                                 label=f"Less: {fsa.by_id()[lease_id].label} shown on its own row",
                                 values={p: -amount}, cells={}, heading=row.heading)
                 adj.group = group(main[0])
-                raw_inputs[main_id][p].append((-amount, lease[0][1], main[0][2], adj))
+                for value, ref, _, _ in lease:
+                    factor = -ref.multiplier if ref.multiplier is not None else None
+                    source = ref.model_copy(update={"multiplier": factor})
+                    raw_inputs[main_id][p].append((-value, source, main[0][2], adj))
                 adjusted.append(f"{fsa.by_id()[main_id].label} {p}")
         if adjusted:
             notes.append("Lease amounts from the lease note are already inside the statement line; taken out of "
@@ -556,6 +562,9 @@ class DataEntryAgent(Agent):
                                      "values": {}, "role": "input"}
                     order.append(key)
                 r["values"][period] = round(r["values"].get(period, 0.0) + sign * val, 6)
+                r.setdefault("value_sources", {}).setdefault(period, []).append(
+                    {**ref.model_dump(), "value": sign * val,
+                     "multiplier": sign * ref.multiplier if ref.multiplier is not None else None})
                 w = where(ref)
                 if w not in r["sources"]:
                     r["sources"].append(w)
@@ -617,7 +626,11 @@ class DataEntryAgent(Agent):
                 if row.key in src_fail:
                     review.append(f"Client total does not equal the lines above it ({', '.join(src_fail[row.key])}).")
                 out.append({"statement": stmt, "fsa_id": None, "label": row.label, "heading": row.heading or "",
-                            "sources": [f"{t.where}"], "review": review, "values": vals, "role": role})
+                            "sources": [f"{t.where}"], "review": review, "values": vals, "role": role,
+                            "value_sources": {p: [{"file": t.file, "sheet": t.sheet,
+                                                   "cell": row.cells.get(p), "value": v,
+                                                   "multiplier": units.convert(1, unit, base_unit)}]
+                                              for p, v in vals.items()}})
         for r in out:
             r["review"] = " ".join(r["review"])
             r["sources"] = "; ".join(r["sources"])

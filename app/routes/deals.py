@@ -116,9 +116,21 @@ def run_log(request: Request, deal_id: str):
 @router.get("/deals/{deal_id}/download")
 def download(deal_id: str):
     state = _load(deal_id)
-    if not state.output_workbook:
-        raise HTTPException(404, "No workbook produced yet")
-    path = (store.deal_dir(deal_id) / state.output_workbook).resolve()
-    if store.deal_dir(deal_id).resolve() not in path.parents or not path.exists():
+    report = state.output_report or {}
+    model = report.get("model") or {}
+    if model.get("path"):
+        folder = store.deal_dir(deal_id).resolve()
+        path = (folder / model["path"]).resolve()
+        if folder in path.parents and path.is_file():
+            return FileResponse(path, filename=f"{state.deal.id}_model.xlsx")
+    if state.output_workbook and "model" not in report:
+        folder = store.deal_dir(deal_id).resolve()
+        path = (folder / state.output_workbook).resolve()
+        if folder in path.parents and path.is_file():
+            return FileResponse(path, filename=f"{state.deal.id}_output.xlsx")
+    from ppa.excel.attrition_cr import model_template
+
+    path = model_template(state, store.upload_dir(deal_id))
+    if not path.is_file():
         raise HTTPException(404)
-    return FileResponse(path, filename=f"{state.deal.id}_output.xlsx")
+    return FileResponse(path, filename=f"{state.deal.id}_model.xlsx")

@@ -330,9 +330,10 @@ def test_full_run_with_data_entry_writes_model_file(customer_files, cr_llm, monk
     add_local_file(d, customer_files["wide"], role="customer_list")
     st = runner.run_all(d)
     assert st.agents["data_entry"].status == "done"
-    # the synthetic customer file does not match this company's revenue: blocked, and no model file yet
+    # the synthetic customer file does not match this company's revenue: blocked. The model file is still
+    # written with Data Entry's figures, but no attrition inputs until the question is answered.
     assert st.agents["customer_relationships"].status == "blocked"
-    assert st.output_report["model"]["path"] is None
+    assert st.output_report["model"]["path"] and not st.output_report["model"]["attrition"]
     for q in st.questions:
         if q.agent == "customer_relationships" and q.blocking and not q.answer:
             runner.answer_question(d, q.id, q.options[0] if q.options else "Checked; continue")

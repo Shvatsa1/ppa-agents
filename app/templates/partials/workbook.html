@@ -1,9 +1,9 @@
 <section class="panel" id="workbook-panel"
   hx-get="/deals/{{ deal.id }}/panel/workbook" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h3>Filled workbook</h3></div>
+  <div class="hd"><h3>Workbook</h3></div>
   <div class="bd">
+    <p style="margin-top:0"><a class="btn primary" href="/deals/{{ deal.id }}/download">Download workbook</a></p>
     {% if state.output_workbook %}
-      <p style="margin-top:0"><a class="btn primary" href="/deals/{{ deal.id }}/download">⬇ Download filled workbook</a></p>
       {% set r = state.output_report %}
       {% if r %}
       <p class="small">{{ r.summary }}</p>
@@ -15,9 +15,6 @@
       {% if r.placeholders %}<p class="small">Placeholders (yellow): <span class="mono">{{ r.placeholders | join(", ") }}</span></p>{% endif %}
       {% if r.skipped_formula %}<p class="small">Formula cells left untouched: <span class="mono">{{ r.skipped_formula[:10] | join(", ") }}</span></p>{% endif %}
       {% endif %}
-    {% else %}
-      <p class="empty">No workbook yet. Run the agents: the filled FSA workbook appears here. GT's template in
-      <code>data/templates/</code> (or an upload tagged “GT template”) is used; nothing in it is restructured.</p>
     {% endif %}
   </div>
 </section>

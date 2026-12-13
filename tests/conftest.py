@@ -120,7 +120,9 @@ def linked_value(wb, sheet: str, coord: str):
     if not m:
         return v
     md, col, r0, r1, key = wb[m.group(1)], ci(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5).lower()
-    return round(sum(md.cell(r, col).value or 0 for r in range(r0, min(r1, md.max_row) + 1)
+    from ppa.excel.calc import Calc
+    calc = Calc(wb)
+    return round(sum(calc.value(md.title, r, col) or 0 for r in range(r0, min(r1, md.max_row) + 1)
                      if str(md.cell(r, 5).value or "").lower() == key), 6)
 
 
