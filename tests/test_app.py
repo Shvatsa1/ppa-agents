@@ -89,7 +89,7 @@ def test_demo_deal_end_to_end(recorded_llm):
     client.post(f"/deals/{deal_id}/run", data={})
     _wait(deal_id, timeout=180)
     state = store.load(deal_id)
-    assert set(state.agents) == {"data_entry", "customer_relationships", "spa_reader"}
+    assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets", "spa_reader"}
     assert state.agents["data_entry"].status == "done"
     page = client.get(f"/deals/{deal_id}").text
     assert "FSA-PL" in page and "SPA Reader" in page
