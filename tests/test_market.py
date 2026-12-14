@@ -13,6 +13,7 @@ from ppa.market.build import build_pack
 from ppa.market.dates import parse_d
 from ppa.market.httpclient import FetchError
 from ppa.market.pack import PackMissing, closes, coverage, masked_dates, rate_series, security, shares_outstanding
+from ppa.market.rates import files_named
 from ppa.market.rawstore import save_raw
 from ppa.market.screener import borrowings_breakdown, company, fetch_raw, parse_number
 from ppa.market.stitch import alias_table, sector_index, stitch_closes, stitching_map
@@ -121,6 +122,16 @@ def test_raw_save_never_overwrites(tmp_path):
     assert first.read_bytes() == b"a"
     assert second.read_bytes() == b"b"
     assert first.with_name(first.name + ".meta.json").is_file()
+
+
+def test_rate_file_list_skips_the_sidecar(tmp_path):
+    folder = tmp_path / "rates"
+    folder.mkdir()
+    data = folder / "damodaran_histimpl_20261214.xls"
+    data.write_bytes(b"xls")
+    (folder / "damodaran_histimpl_20261214.xls.meta.json").write_text("{}", encoding="utf-8")
+    found = files_named(tmp_path, "damodaran_histimpl_")
+    assert found == [data]
 
 
 def test_bhav_adjustment_and_resume(tmp_path):

@@ -633,7 +633,10 @@ def _erp_percent(value, number_format: str) -> float | None:
 
 
 def files_named(root: Path, prefix: str) -> list[Path]:
+    """Rate files whose names start with `prefix`. Sidecars (`*.meta.json`) are not data files."""
     folder = root / "rates"
     if not folder.is_dir():
         return []
-    return [p for p in folder.iterdir() if p.is_file() and p.name.lower().startswith(prefix.lower())]
+    return [p for p in folder.iterdir()
+            if p.is_file() and p.name.lower().startswith(prefix.lower())
+            and not p.name.lower().endswith(".meta.json")]
