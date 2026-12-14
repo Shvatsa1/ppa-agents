@@ -19,7 +19,7 @@ RETRY = "Retry"
 DEFAULTS = {
     "beta_windows_years": [2, 3, 5],
     "beta_frequency": "weekly",
-    "default_window_years": 3,
+    "default_window_years": 2,
     "default_index": "Nifty 500",
     "index_options": ["Nifty 500", "Nifty 50", "sector"],
     "beta_type": "raw",
@@ -35,7 +35,20 @@ DEFAULTS = {
     "max_zero_return_weeks": 0.20,
     "auto_approve": False,
     "write_peer_table": True,
+    "us_index": "SP500",
+    "us_unlever_tax": 0.21,
 }
+
+US_PREFIX = "US:"
+
+
+def is_us(symbol: str | None) -> bool:
+    """A US peer is typed as US:SYMBOL (for example US:AAPL); anything else is an NSE symbol."""
+    return bool(symbol) and str(symbol).upper().startswith(US_PREFIX)
+
+
+def us_ticker(symbol: str) -> str:
+    return str(symbol)[len(US_PREFIX):].upper() if is_us(symbol) else str(symbol).upper()
 
 SHORT_HISTORY = "trading history shorter than the beta window"
 THINLY_TRADED = "thinly traded"
@@ -85,6 +98,10 @@ def parse_settings_answer(text: str) -> dict:
     window = re.search(r"\bwindow\s*[=:]?\s*(\d+)", text, re.I)
     if window:
         out["default_window_years"] = int(window.group(1))
+    us_index = re.search(r"\bus_index\s*[=:]\s*([A-Za-z0-9^]+)", text, re.I)
+    if us_index:
+        out["us_index"] = us_index.group(1).strip().upper()
+        text = text[:us_index.start()] + text[us_index.end():]
     index = re.search(r"\bindex\s*[=:]\s*([^;\n]+)", text, re.I)
     if index:
         out["default_index"] = index.group(1).strip()
@@ -112,7 +129,7 @@ def peer_edits(text: str | None) -> tuple[list[str], list[str]]:
         return [], []
     adds: list[str] = []
     drops: list[str] = []
-    for sign, sym in re.findall(r"([+-])\s*([A-Za-z][A-Za-z0-9&]{0,20})", text):
+    for sign, sym in re.findall(r"([+-])\s*((?:US:)?[A-Za-z][A-Za-z0-9&.]{0,20})", text, re.I):
         (adds if sign == "+" else drops).append(sym.upper())
     adds += [s.upper() for s in re.findall(r"\badd\s+([A-Za-z][A-Za-z0-9&]{0,20})", text, re.I)]
     drops += [s.upper() for s in re.findall(r"\bremove\s+([A-Za-z][A-Za-z0-9&]{0,20})", text, re.I)]

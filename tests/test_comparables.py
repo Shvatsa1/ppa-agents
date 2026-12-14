@@ -47,7 +47,7 @@ def _prices(dates, returns, start=100.0):
 
 def _market():
     dates = _fridays(date(2021, 1, 8), 180)
-    index_ret = [0.01 + 0.005 * ((i % 5) - 2) for i in range(179)]
+    index_ret = [0.0125 + 0.005 * ((i % 5) - 2) for i in range(179)]
     stock_ret = [1.2 * r for r in index_ret]
     index = _prices(dates, index_ret)
     stock = _prices(dates, stock_ret)
