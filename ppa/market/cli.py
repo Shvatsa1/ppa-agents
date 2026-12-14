@@ -33,6 +33,24 @@ def register(subparsers) -> None:
     update = commands.add_parser("update", help="append prices and index closes after the last date on file")
     update.add_argument("--until", type=_date, default=None)
 
+    us_prices = commands.add_parser("fetch-us-prices", help="download US share prices and index levels")
+    us_prices.add_argument("--symbols", required=True)
+    us_prices.add_argument("--index", default="SP500")
+    us_prices.add_argument("--start", type=_date, default=None)
+    us_prices.add_argument("--end", type=_date, required=True)
+
+    us_betas = commands.add_parser("us-betas", help="weekly betas for US symbols")
+    us_betas.add_argument("--symbols", required=True)
+    us_betas.add_argument("--index", default="SP500")
+    us_betas.add_argument("--as-of", type=_date, required=True)
+    us_betas.add_argument("--years", default="2,3,5")
+    us_betas.add_argument("--check-index", action="store_true")
+    us_betas.add_argument("--with-leverage", action="store_true")
+
+    us_leverage = commands.add_parser("us-leverage", help="debt, shares and D/E from EDGAR")
+    us_leverage.add_argument("--symbols", required=True)
+    us_leverage.add_argument("--as-of", type=_date, required=True)
+
     commands.add_parser("status", help="show what the database contains")
 
 
@@ -64,6 +82,12 @@ def run(args) -> int:
         from ppa.market.update import update_pack
         print(json.dumps(update_pack(folder, args.until), indent=2))
         return 0
+    if command == "fetch-us-prices":
+        return _us_prices(args)
+    if command == "us-betas":
+        return _us_betas(args)
+    if command == "us-leverage":
+        return _us_leverage(args)
     if command == "status":
         path = manifest_path()
         if not path.is_file():
@@ -90,6 +114,72 @@ def _print_fetch(report, command: str) -> int:
         print(f"FAILED {line}")
         print(f"Place the file by hand and rerun: python -m ppa.market {command} --from-file PATH")
     return 0 if report.ok else 1
+
+
+def _us_prices(args) -> int:
+    from ppa.market.us_prices import MarketDataError, history_start, load_index, share_series
+    end = args.end
+    start = args.start or history_start(end, 5)
+    try:
+        index = load_index(args.index, start, end)
+        shares = [share_series(symbol, start, end) for symbol in _symbols(args.symbols)]
+    except MarketDataError as exc:
+        print(str(exc))
+        return 1
+    print(json.dumps([_price_row(index), *[_price_row(series) for series in shares]], indent=2))
+    return 0
+
+
+def _us_betas(args) -> int:
+    from ppa.market.us_filings import SecUserAgentMissing
+    from ppa.market.us_prices import MarketDataError, index_overlap, weekly_betas
+    years = [int(part) for part in args.years.split(",") if part.strip()]
+    try:
+        report = weekly_betas(_symbols(args.symbols), args.index, args.as_of, years, include_returns=False)
+        if args.check_index:
+            report["index_check"] = index_overlap(args.index, days=10, end=args.as_of)
+        if args.with_leverage:
+            report["leverage"] = _leverage_rows(_symbols(args.symbols), args.as_of)
+    except (MarketDataError, SecUserAgentMissing) as exc:
+        print(str(exc))
+        return 1
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def _us_leverage(args) -> int:
+    from ppa.market.us_filings import SecUserAgentMissing
+    from ppa.market.us_prices import MarketDataError
+    try:
+        rows = _leverage_rows(_symbols(args.symbols), args.as_of)
+    except (MarketDataError, SecUserAgentMissing) as exc:
+        print(str(exc))
+        return 1
+    print(json.dumps(rows, indent=2))
+    return 0
+
+
+def _leverage_rows(symbols: list[str], as_of: date) -> list[dict]:
+    from ppa.market.us_filings import EdgarClient, company_leverage
+    with EdgarClient() as client:
+        return [company_leverage(symbol, as_of, client=client) for symbol in symbols]
+
+
+def _price_row(series) -> dict:
+    closes = series.as_series("close")
+    return {
+        "symbol": series.symbol,
+        "source": series.source_id,
+        "path": series.path,
+        "cached": series.cached,
+        "rows": int(len(closes)),
+        "first": None if closes.empty else str(closes.index[0]),
+        "last": None if closes.empty else str(closes.index[-1]),
+    }
+
+
+def _symbols(text: str) -> list[str]:
+    return [part.strip().upper() for part in text.split(",") if part.strip()]
 
 
 def _date(text: str) -> date:

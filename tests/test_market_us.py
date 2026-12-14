@@ -319,3 +319,25 @@ def _chart(levels: dict[date, float]) -> bytes:
     }}], "error": None}}
     return json.dumps(body).encode()
 
+
+def test_us_commands_read_the_cache(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MARKET_PACK_DIR", str(tmp_path))
+    cfg = load_us_config()
+    cik = "0000000001"
+    save_raw(tmp_path / "us" / "filings" / "tickers", "company_tickers",
+             (FIXTURE / "company_tickers.json").read_bytes(), cfg["sec"]["tickers_url"], "json")
+    save_raw(tmp_path / "us" / "filings" / f"CIK{cik}", "companyfacts",
+             (FIXTURE / "companyfacts.json").read_bytes(), cfg["sec"]["facts_url"].format(cik=cik), "json")
+    start = AS_OF - timedelta(days=14)
+    save_raw(tmp_path / "us" / "prices" / "SYN", "yahoo_1d", _chart({AS_OF: 20.0}),
+             yahoo_chart_url("SYN", start, AS_OF, "1d"), "json")
+    monkeypatch.setattr("ppa.market.us_filings.sec_user_agent", lambda: "ppa-test")
+    monkeypatch.setattr("ppa.market.us_filings.EdgarClient.get", lambda self, url: (_ for _ in ()).throw(AssertionError(url)))
+    monkeypatch.setattr("ppa.market.us_prices.YahooChartSource.fetch_raw", lambda self, *args: (_ for _ in ()).throw(AssertionError("yahoo")))
+    from ppa.market.cli import main
+    assert main(["market", "us-leverage", "--symbols", "syn", "--as-of", "2025-12-31"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report[0]["symbol"] == "SYN"
+    assert report[0]["de"] == pytest.approx(1230 / (520 * 20))
+    assert report[0]["tags_summed"]
+
