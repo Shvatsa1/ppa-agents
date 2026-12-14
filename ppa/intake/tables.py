@@ -64,6 +64,8 @@ class SourceTable:
     footnotes: list[str] = field(default_factory=list)   # text printed under the table ("figures include ...")
     kinds_stated: bool = True             # False: no column says actual/estimate; the sheet's default was used
     part: str = ""                        # PDF: "left" / "right" half of a two-page spread, or "–2" (runs on to p.2)
+    scope: str | None = None              # "consolidated" | "standalone" when the title or section says so
+    in_statements: bool = False           # PDF: on a primary statement page or in the notes to the statements
 
     @property
     def where(self) -> str:
@@ -280,6 +282,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                              default_kind=_default_kind(ws.title, sheet_overrides.get(ws.title)))
             if t:
                 _unit_from_sheet_name(t)
+                t.scope = scope_of(ws.title) or scope_of(t.title)
                 tables.append(_classify(t, sheet_overrides.get(ws.title)))
         _kinds_from_sibling_sheets(tables)
     elif ext == ".xls":
@@ -295,6 +298,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                              default_kind=_default_kind(sh.name, sheet_overrides.get(sh.name)))
             if t:
                 _unit_from_sheet_name(t)
+                t.scope = scope_of(sh.name) or scope_of(t.title)
                 tables.append(_classify(t, sheet_overrides.get(sh.name)))
         _kinds_from_sibling_sheets(tables)
     elif ext == ".csv":
@@ -305,9 +309,26 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
         if t:
             tables.append(_classify(t, None))
     elif ext == ".pdf":
-        tables.extend(_tables_from_pdf(path, display_name))
+        tables.extend(_statements_only(_tables_from_pdf(path, display_name), display_name, notes))
     _unit_from_document(tables)
     return tables, notes
+
+
+def _statements_only(tables: list[SourceTable], display_name: str, notes: list[str]) -> list[SourceTable]:
+    """A document that contains primary financial statements (a titled balance sheet or P&L page) feeds the
+    FSA from those statements and what follows them (their notes and schedules). The front of the
+    document, before the first statement (a directors' report summary, sustainability data, a ten-year
+    highlights page), is left out: those tables carry statement-like words and totals but are not the
+    accounts. A document without a titled statement (a management pack, a plan) is read as before."""
+    starts = [t.page for t in tables if t.in_statements and t.classification in ("pnl", "bs")]
+    if not starts:
+        return tables
+    first = min(starts)
+    kept = [t for t in tables if t.in_statements or (t.page or 0) >= first]
+    if len(kept) < len(tables):
+        notes.append(f"{display_name}: read from the financial statements onwards; "
+                     f"{len(tables) - len(kept)} table(s) before them in the document left out.")
+    return kept
 
 
 def _spread_merged_labels(ws, grid: list[list[Any]]) -> tuple[list[list[Any]], int]:
@@ -434,9 +455,9 @@ def _classify(t: SourceTable, override: str | None) -> SourceTable:
 
 
 _MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
-_PDF_PERIOD = re.compile(r"(\b" + _MON + r"\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b|"          # March 31, 2025
+_PDF_PERIOD = re.compile(r"(\b" + _MON + r"\s+\d{1,2}(?:st|nd|rd|th)?\s*,?\s*\d{4}\b|"          # March 31, 2025
                          r"\b\d{1,2}(?:st|nd|rd|th)?\s+" + _MON + r",?\s+\d{4}\b|"          # 31 March 2025
-                         r"(?:FY\s?)?\b\d{4}\s?[-–]\s?\d{2,4}\b|FY\s?'?\d{2,4}\s?[AEP]?|\b(?:Mar|March)[\s-]'?\d{2,4}\b|"
+                         r"(?:FY\s?)?\b\d{4}\s?[-–]\s?\d{2,4}\b|FY\s?'?\d{2,4}\s?[AEP]?|\b(?:Mar|March)[\s-]'?\d{2,4}\b(?!\s*,?\s*(?:19|20)\d{2})|"
                          r"\b31[./-]0?3[./-]\d{4}\b|\b(?:19|20)\d{2}\b)", re.I)
 _PDF_NUM = re.compile(r"\(?-?\d[\d,]*(?:\.\d+)?\)?|(?<=\s)[-–—](?=\s|$)")
 
@@ -589,6 +610,28 @@ def _repeats(before: list[SourceRow], after: list[SourceRow]) -> bool:
     return len(again) * 2 >= len(after)
 
 
+_SCOPE = re.compile(r"\b(consolidated|consol|standalone|stand-alone|separate)\b", re.I)
+
+
+def scope_of(text: str | None) -> str | None:
+    """'consolidated' or 'standalone' when a title, sheet name or page header names the entity scope."""
+    found = {("standalone" if m.group(1).lower() in ("standalone", "stand-alone", "separate") else "consolidated")
+             for m in _SCOPE.finditer(text or "")}
+    return found.pop() if len(found) == 1 else None
+
+
+def _page_scope(lines: list[str]) -> str | None:
+    """The scope a page's running header or title names ("Standalone Financial Statements", "Notes to the
+    consolidated financial statements"). Only short lines near the top count: a sentence in a report that
+    mentions both is not a header."""
+    for line in lines[:8]:
+        if len(line) <= 90 and re.search(r"financial statements|balance sheet|statement of|notes", line, re.I):
+            sc = scope_of(line)
+            if sc:
+                return sc
+    return None
+
+
 def _same_entity_scope(a: str, b: str) -> bool:
     """A standalone statement never runs on into a consolidated one (or the other way round)."""
     sa = {w for w in ("standalone", "consolidated") if w in a.lower()}
@@ -602,6 +645,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     note_heading, note_closed = "", False          # notes run across pages ("(Contd.)")
     note_seq: tuple[int, ...] | None = None        # number of the last note opened
     in_notes = False
+    doc_scope: str | None = None                   # standalone / consolidated section the pages are in
     # the statement table read from the part (page, or half of a spread) before this one, and whether it ended
     # there (signatures / "see accompanying notes" / its closing total): a statement that did not end runs on
     prev: dict[str, Any] | None = None
@@ -611,6 +655,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             pk = f"p{pno}{side}"                         # row keys: unique per half of a spread
             pc = f"p{pno}" + (f" {_SIDE[side]}" if side else "")    # what a reviewer reads: "p1 right line 9"
             lines = _page_text(page).splitlines()
+            doc_scope = _page_scope(lines) or doc_scope
             header_idx, periods = None, []
             for i, line in enumerate(lines[:40]):
                 if len(_PDF_PERIOD.sub("", line).strip()) > 60:
@@ -627,7 +672,10 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             top = lines[:(header_idx + 1) if header_idx is not None else 5][:12]
             statement_page = any(_PDF_TITLE.match(_PDF_CONT.sub("", l)) for l in top)
             # "Notes to the financial statements" as a heading; a contents line ends with its page number
-            notes_head = any(_PDF_NOTES_PAGE.search(l) and not re.search(r"\s\d{1,3}\s*$", l) for l in lines[:8])
+            # the heading may wrap: "Notes forming part of the Standalone" / "Financial Statements"
+            notes_head = any(_PDF_NOTES_PAGE.search(pair) and not re.search(r"\s\d{1,3}\s*$", pair)
+                             for pair in (l + " " + (lines[k + 1] if k + 1 < len(lines) else "")
+                                          for k, l in enumerate(lines[:8])))
             if notes_head and not statement_page:
                 in_notes = True                # every later page of the file is notes, until a statement
             elif statement_page and header_idx is not None:
@@ -763,7 +811,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 _link_neighbours(seg_rows)
                 out.append(_classify(SourceTable(file=display_name, sheet=None, page=pno, orientation="columns",
                                                  unit=unit, unit_evidence=None, periods=labels, rows=seg_rows,
-                                                 title=seg_rows[0].heading, part=_SIDE[side]), "segments"))
+                                                 title=seg_rows[0].heading, part=_SIDE[side], scope=doc_scope,
+                                                 in_statements=is_notes or statement_page), "segments"))
             if runs_on and rows and _repeats(prev["table"].rows, rows):
                 runs_on = False                # the same lines again: a second statement (another entity, a restatement)
             if runs_on and rows:
@@ -778,7 +827,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             if len(rows) >= 2:
                 _link_neighbours(rows)
                 t = SourceTable(file=display_name, sheet=None, page=pno, orientation="columns", unit=unit,
-                                unit_evidence=unit_line, periods=labels, rows=rows, title=title, part=_SIDE[side])
+                                unit_evidence=unit_line, periods=labels, rows=rows, title=title, part=_SIDE[side],
+                                scope=scope_of(title) or doc_scope, in_statements=is_notes or statement_page)
                 out.append(_classify(t, "notes" if is_notes else _statement_kind(_PDF_CONT.sub("", title))))
                 if not is_notes and statement_page and t.classification in ("pnl", "bs", "cashflow"):
                     prev = {"table": t, "part": part_i, "closed": closed or seg_at is not None,

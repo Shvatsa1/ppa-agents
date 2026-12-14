@@ -34,10 +34,18 @@ _PDF_PAGE_CAP = 400      # an annual report's statements sit past page 100; stop
 
 
 def year_end_from_uploads(state: DealState) -> str | None:
-    """MM-DD when every dated heading in the uploaded financials agrees. None when none do, or they differ."""
+    """MM-DD from the uploaded financials' own period headings. None when none show one, or they differ.
+
+    Two kinds of evidence, the stronger one deciding:
+    1. a statement heading that names the year-end ("for the year ended March 31, 2025"), in a document
+       or a workbook;
+    2. a row of period dates heading a table's columns (31-Mar-2024, 31-Mar-2025).
+    A lone date elsewhere (a draft date on a cover sheet, a board meeting date) is neither, and never counts.
+    """
     from ppa.state import store
     folder = store.upload_dir(state.deal.id)
-    found: list[str] = []
+    ended: list[str] = []
+    headers: list[str] = []
     for record in state.files:
         if record.role not in _ROLES:
             continue
@@ -45,23 +53,32 @@ def year_end_from_uploads(state: DealState) -> str | None:
         if not path.exists():
             continue
         if record.kind == "excel" and path.suffix.lower() in (".xlsx", ".xlsm"):
-            found.extend(year_ends_in_workbook(path))
+            e, h = _workbook_evidence(path)
+            ended.extend(e)
+            headers.extend(h)
         elif record.kind in ("pdf", "word"):
-            found.extend(year_ends_in_document(path))
-    unique = set(found)
-    if len(unique) == 1:
-        return unique.pop()
+            ended.extend(year_ends_in_document(path))
+    for found in (ended, headers):
+        if found:
+            unique = set(found)
+            return unique.pop() if len(unique) == 1 else None
     return None
 
 
 def year_ends_in_workbook(path: Path) -> list[str]:
+    """Year-ends a workbook's headings show: "year ended" text first, else rows of period dates."""
+    ended, headers = _workbook_evidence(path)
+    return ended or headers
+
+
+def _workbook_evidence(path: Path) -> tuple[list[str], list[str]]:
     from openpyxl import load_workbook
     wb = load_workbook(path, read_only=True, data_only=False)
     try:
         visible = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
-        found = _from_sheets(visible)
-        if found:
-            return found
+        ended, headers = _from_sheets(visible)
+        if ended or headers:
+            return ended, headers
         return _from_sheets([ws for ws in wb.worksheets if ws not in visible])
     finally:
         wb.close()
@@ -100,16 +117,42 @@ def year_ends_in_text(text: str) -> list[str]:
     return [max(counts, key=counts.get)]
 
 
-def _from_sheets(sheets) -> list[str]:
-    found: list[str] = []
+def _from_sheets(sheets) -> tuple[list[str], list[str]]:
+    """(from "year ended" text, from period headers). A period header is two or more period dates along one
+    row (periods across columns) or down one column (periods down rows), each a date cell or a cell that is
+    only a date. Prose that happens to contain a date, or a single date on its own, is not one."""
+    ended: list[str] = []
+    headers: list[str] = []
     for ws in sheets:
-        for r, row in enumerate(ws.iter_rows(max_row=40, max_col=15, values_only=True)):
-            width = 15 if r < 20 else 1
-            for value in row[:width]:
-                mmdd = _mmdd(value)
-                if mmdd and mmdd not in found:
-                    found.append(mmdd)
-    return found
+        by_col: dict[int, list[str]] = {}
+        lines: list[list[str]] = []
+        for row in ws.iter_rows(max_row=40, max_col=30, values_only=True):
+            row_dates = []
+            for c, value in enumerate(row):
+                if isinstance(value, str):
+                    ended.extend(m for m in year_ends_in_text(value) if m not in ended)
+                if _is_period_cell(value):
+                    mmdd = _mmdd(value)
+                    if mmdd:
+                        row_dates.append(mmdd)
+                        by_col.setdefault(c, []).append(mmdd)
+            lines.append(row_dates)
+        for dates in lines + list(by_col.values()):
+            if len(dates) >= 2 and len(set(dates)) == 1 and dates[0] not in headers:
+                headers.append(dates[0])
+    return ended, headers
+
+
+def _is_period_cell(value) -> bool:
+    """A date cell, or a short cell that is only a date ("31-Mar-2025", "March 31, 2025")."""
+    if isinstance(value, (date, datetime)):
+        return True
+    if not isinstance(value, str) or len(value.strip()) > 25:
+        return False
+    rest = _DAY_MONTH.sub("", value)
+    rest = _MONTH_DAY.sub("", rest)
+    rest = _DMY.sub("", _YMD.sub("", rest))
+    return rest.strip(" ,.-/()") in ("", "as at", "as on", "as of")
 
 
 def _mmdd(value) -> str | None:

@@ -16,8 +16,10 @@ import hashlib
 import re
 import uuid
 from collections import defaultdict
+from datetime import date
 from pathlib import Path
 
+from ppa import config
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.data_entry.schema import MappingBatch
 from ppa.intake.classifier import SUPPORTING_TYPES
@@ -112,6 +114,7 @@ class DataEntryAgent(Agent):
                 continue
             notes.extend(file_notes)
             tables.extend(found)
+        tables = self._one_scope(tables, notes)
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
@@ -222,6 +225,7 @@ class DataEntryAgent(Agent):
                     raw_inputs[li.fallback_input][period].extend(entries)
                     pushed.add((li.fallback_input, period))
 
+        self._no_actuals_after_valuation(raw_inputs, state.deal.valuation_date, notes)
         self._reported_beats_plan(fin_tables, raw_inputs, notes, row_map)
         self._lease_lines_counted_once(raw_inputs, notes)
 
@@ -245,6 +249,9 @@ class DataEntryAgent(Agent):
         statement_groups = {f"{t.file}|{t.sheet or t.page}" for t in fin_tables if any(
             (d := row_map.get(r.key)) and d.fsa_id in fsa.by_id() and fsa.by_id()[d.fsa_id].is_subtotal
             for r in t.rows)}
+        # reported statements (a titled P&L / balance sheet in a PDF): the latest report's figure for a year wins
+        latest_report = self._latest_report_year(fin_tables)
+        restated: list[str] = []
         same_doc_picks: list[str] = []
         # tables that hold a plan (estimate columns): for an actual year they never outrank a reported statement
         plan_groups = {f"{t.file}|{t.sheet or t.page}" for t in fin_tables
@@ -261,11 +268,15 @@ class DataEntryAgent(Agent):
                 groups = self._one_figure_per_document(by_table, statement_groups, fid, period, same_doc_picks)
                 if period.endswith("A"):
                     groups = self._reported_first(groups, plan_groups)
+                    groups = self._later_report_first(groups, latest_report)
                 chosen = groups[0]
                 if len(groups) > 1:
                     totals = [sum(e[0] for e in g) for g in groups]
                     if not all(reconcile.close(totals[0], x) for x in totals[1:]):
-                        conflicts.append((fid, period, groups, totals))
+                        if self._is_restatement(groups, latest_report):
+                            restated.append(f"{fsa.by_id()[fid].label} {period}")
+                        else:
+                            conflicts.append((fid, period, groups, totals))
                 if fid == segments.AUTO_ID:
                     rev_chosen[period] = chosen      # split into revenue streams below
                     continue
@@ -312,16 +323,10 @@ class DataEntryAgent(Agent):
             notes.append(f"{len(same_doc_picks)} figure(s) appear on more than one page of the same document with "
                          "different amounts (a statement line and a line of its note): the statement page is used, "
                          "e.g. " + ", ".join(same_doc_picks[:3]) + ".")
-        for fid, period, groups, totals in conflicts:
-            if period in dropped:
-                continue
-            where = [g[0][1].file + (f" › {g[0][1].sheet}" if g[0][1].sheet else "") for g in groups]
-            questions.append(Question(
-                id=_qid("conflict", fid, period), agent=self.name, field_path=f"financials.{fid}.{period}",
-                text=(f"{fsa.by_id()[fid].label} {period} differs between files: "
-                      + "; ".join(f"{w} = {t:,.2f}" for w, t in zip(where, totals))
-                      + f". Using {where[0]}. Which is correct?"),
-                options=[f"{w}" for w in where]))
+        if restated:
+            notes.append(f"{len(restated)} figure(s) for earlier years differ between annual reports; the later "
+                         "report's figure (as restated) is used, e.g. " + ", ".join(restated[:3]) + ".")
+        questions += self._conflict_questions([c for c in conflicts if c[1] not in dropped])
 
         # 6. reconcile
         flat = {fid: {p: v.value for p, v in per.items()} for fid, per in hist.items()}
@@ -467,6 +472,95 @@ class DataEntryAgent(Agent):
         if adjusted:
             notes.append("Lease amounts from the lease note are already inside the statement line; taken out of "
                          + ", ".join(adjusted) + " so they are deducted once.")
+
+    # ------------------------------------------------------------------ entity scope
+    @staticmethod
+    def _one_scope(tables, notes) -> list:
+        """Statements of one entity scope only. When the files hold both consolidated and standalone
+        statements (an annual report prints both), the preferred scope is read and every table of the other
+        scope, notes included, is left out: the two are different entities, not rival figures for one line.
+        Consolidated by default; PPA_STATEMENT_SCOPE=standalone reads the standalone set. When only one scope
+        is present it is used, whichever it is."""
+        preferred = (config.setting("PPA_STATEMENT_SCOPE", "consolidated") or "consolidated").strip().lower()
+        scopes = {t.scope for t in tables if t.scope and t.classification in ("pnl", "bs")}
+        if len(scopes) < 2:
+            return tables
+        use = preferred if preferred in scopes else sorted(scopes)[0]
+        other = next(s for s in scopes if s != use)
+        kept = [t for t in tables if t.scope != other]
+        notes.append(f"Both {use} and {other} statements were uploaded: the {use} statements are used and the "
+                     f"{other} ones ({len(tables) - len(kept)} table(s)) are left out.")
+        return kept
+
+    # ------------------------------------------------------------------ periods
+    @staticmethod
+    def _no_actuals_after_valuation(raw_inputs, valuation_date, notes) -> None:
+        """A reported (actual) year cannot end more than a year after the valuation date. Such a column is
+        a misread header (a day of the month taken for a year), so its figures are dropped."""
+        try:
+            limit = date.fromisoformat(str(valuation_date)[:10]).year + 1
+        except ValueError:
+            return
+        bad: set[str] = set()
+        for per in raw_inputs.values():
+            for p in [p for p in per if p.endswith("A") and _fy_of(p) and _fy_of(p) > limit]:
+                per.pop(p)
+                bad.add(p)
+        if bad:
+            notes.append(f"Columns read as {', '.join(sorted(bad))} were left out: an actual year cannot be "
+                         "after the valuation date.")
+
+    # ------------------------------------------------------------------ reports of different years
+    @staticmethod
+    def _latest_report_year(fin_tables) -> dict[str, int]:
+        """For each file that holds reported statements (a titled P&L or balance sheet page): the latest
+        actual year it reports. Used to prefer a later annual report's restated comparatives."""
+        out: dict[str, int] = {}
+        for t in fin_tables:
+            if not (t.in_statements and t.classification in ("pnl", "bs")):
+                continue
+            years = [_fy_of(p) for p in t.periods if p.endswith("A") and _fy_of(p)]
+            if years:
+                out[t.file] = max(out.get(t.file, 0), max(years))
+        return out
+
+    @staticmethod
+    def _later_report_first(groups, latest_report) -> list:
+        if len({g[0][1].file for g in groups}) < 2 or not latest_report:
+            return groups
+        return sorted(groups, key=lambda g: -latest_report.get(g[0][1].file, 0))
+
+    @staticmethod
+    def _is_restatement(groups, latest_report) -> bool:
+        """Every disagreeing figure comes from a reported statement, and they are in different reports: the
+        later report's comparative is the restated figure, which standard practice uses."""
+        files = [g[0][1].file for g in groups]
+        if not (all(f in latest_report for f in files) and len(set(files)) == len(files)):
+            return False
+        first, rest = latest_report[files[0]], [latest_report[f] for f in files[1:]]
+        return all(first > y for y in rest)      # two reports of the same year are not a restatement
+
+    # ------------------------------------------------------------------ conflicts
+    def _conflict_questions(self, conflicts) -> list[Question]:
+        """One question per set of files that disagree, listing the lines, not one per line and year."""
+        by_files: dict[tuple, list] = defaultdict(list)
+        for fid, period, groups, totals in conflicts:
+            where = tuple(g[0][1].file + (f" › {g[0][1].sheet}" if g[0][1].sheet else
+                                          f" p.{g[0][1].page}" if g[0][1].page else "") for g in groups)
+            by_files[tuple(sorted(set(where)))].append((fid, period, where, totals))
+        out = []
+        for files, items in by_files.items():
+            shown = "; ".join(f"{fsa.by_id()[fid].label} {period}: "
+                              + ", ".join(f"{w} = {t:,.2f}" for w, t in zip(where, totals))
+                              for fid, period, where, totals in items[:6])
+            more = f" and {len(items) - 6} more" if len(items) > 6 else ""
+            using = items[0][2][0]
+            out.append(Question(
+                id=_qid("conflict", *files), agent=self.name, field_path="financials.conflicts",
+                text=(f"{len(items)} figure(s) differ between {' and '.join(files)}: {shown}{more}. "
+                      f"Using {using}. Which file is correct?"),
+                options=list(files)))
+        return out
 
     # ------------------------------------------------------------------ what counts as a statement
     @staticmethod
@@ -1507,3 +1601,12 @@ class DataEntryAgent(Agent):
 def _is_plan_period(period: str | None) -> bool:
     """FY26E, FY27B, FY28P, FY29F: a projected year. FY25A and dates are not."""
     return bool(period) and bool(re.fullmatch(r"(?:FY)?\d{2,4}[EPBF]", str(period).strip(), re.I))
+
+
+def _fy_of(period: str) -> int | None:
+    """2025 for 'FY25A' / 'FY2025E'; None for a label that is not a fiscal year."""
+    m = re.fullmatch(r"FY(\d{2}|\d{4})[A-Z]?", str(period or "").strip(), re.I)
+    if not m:
+        return None
+    y = int(m.group(1))
+    return y + 2000 if y < 100 else y

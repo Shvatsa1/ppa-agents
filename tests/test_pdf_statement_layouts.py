@@ -269,7 +269,7 @@ def test_for_an_actual_year_the_reported_statement_wins_over_the_plan(tmp_path, 
     s = runner.run_agent("rp", "data_entry")
     oi = s.financials.historicals["other_income"]["FY26A"]
     assert oi.value == 100 and oi.sources[0].file == "Example_Accounts.pdf"
-    assert any("Other Income FY26A differs" in q.text for q in s.questions)
+    assert any(":conflict:" in q.id and "Other Income FY26A" in q.text for q in s.questions)
 
 
 def test_a_plan_line_with_no_side_takes_the_side_the_accounts_give_it(tmp_path, monkeypatch):
