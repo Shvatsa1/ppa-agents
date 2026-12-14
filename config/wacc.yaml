@@ -7,7 +7,7 @@ tenor_series: [DGS1, DGS2, DGS3]
 crp_column: "Country Risk Premium"
 irp_year_rule: null   # valuation_year | valuation_year_plus_5 | average_next_5
 size_premium_options: [0.0, 0.0025, 0.005, 0.0075, 0.01]
-csrp_options: [0.0, 0.005, 0.01, 0.015, 0.02, 0.025, 0.03]
+csrp_options: [0.0, 0.0025, 0.005, 0.0075, 0.01]
 # Candidates shown on the cost-of-debt add-on question. Not a default.
 kd_addon_options: [0.0, 0.01, 0.02, 0.03, 0.04, 0.05]
 stale_days: 7

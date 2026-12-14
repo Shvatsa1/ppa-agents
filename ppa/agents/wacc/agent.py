@@ -85,6 +85,15 @@ def _match_option(answer: str, options: list[float]) -> float | None:
     return parsed
 
 
+def _default_csrp(options: list[float], notes: list[str], note: str):
+    """0% when nothing in the measured facts or the model reply supports another option."""
+    notes.append(note)
+    for opt in options:
+        if abs(float(opt)) <= 1e-12:
+            return float(opt), "low", "No basis for a premium above zero."
+    return None, "low", ""
+
+
 class WaccAgent(Agent):
     name = "wacc"
     title = "WACC"
@@ -572,9 +581,12 @@ class WaccAgent(Agent):
                     confidence=confidence)
 
     def _suggest_csrp(self, state, ctx, facts, options, notes):
-        if ctx.llm is None or not options:
-            notes.append("No model is configured, so no company-specific risk premium was suggested.")
+        if not options:
+            notes.append("No company-specific risk premium options are configured.")
             return None, "low", ""
+        if ctx.llm is None:
+            return _default_csrp(options, notes,
+                                 "No model is configured, so the company-specific risk premium suggestion is 0%.")
         from ppa.llm.provider import LLMError, LLMRequest
         profile, pages = _profile(state, ctx)
         body = "Facts measured in Python:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items())
@@ -586,15 +598,16 @@ class WaccAgent(Agent):
                 agent=self.name, purpose="csrp suggestion", role="judgement", system_prompt_file=PROMPT,
                 user_content=body, schema=CsrpSuggestion, cwd=ctx.llm_dir(self.name, "csrp")))
         except LLMError as exc:
-            notes.append(f"Model call for the company-specific risk premium failed: {exc}")
-            return None, "low", ""
+            return _default_csrp(options, notes,
+                                 f"Model call for the company-specific risk premium failed: {exc}")
         data = result.data
         parsed = _match_option(str(data.suggested), options)
         chosen = parsed if parsed is not None and any(
             abs(parsed - float(opt)) <= 1e-9 for opt in options) else None
         if chosen is None:
-            notes.append("The suggested premium was not one of the allowed options and was dropped.")
-            return None, "low", ""
+            return _default_csrp(
+                options, notes,
+                "The suggested premium was not one of the allowed options, so the suggestion is 0%.")
         verified = True
         for quote in data.quotes:
             if not any(locate(quote, doc) for _, doc in pages):

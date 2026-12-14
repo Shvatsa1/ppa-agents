@@ -21,7 +21,7 @@ revenue against the peer median when that median exists) and, when there is one,
 profile of the business. Suggest one premium from the decimal list in the message.
 
 Rules:
-1. `suggested` is one of those decimals, copied as text. Do not invent a rate outside the list.
+1. `suggested` is one of those decimals, copied as text. Do not invent a rate outside the list. If the facts give no basis for a premium above zero, return 0.0.
 2. `factors` name only the facts you were given.
 3. `quotes` are copied verbatim from the profile. If the profile has no sentence you can copy, leave quotes empty.
 4. Do not treat a missing fact as zero, and do not fill a gap with a market rate of your own.

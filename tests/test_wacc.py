@@ -156,6 +156,10 @@ def test_agent_reads_synthetic_yields_and_asks_for_the_open_inputs(tmp_path, mon
     assert "wacc:irp_year" in ids
     assert "wacc:size_premium" in ids
     assert "wacc:csrp" in ids
+    csrp_q = next(q for q in result.questions if q.id == "wacc:csrp")
+    assert csrp_q.options == ["0%", "0.25%", "0.5%", "0.75%", "1%"]
+    csrp = result.updates["wacc"]["csrp"]
+    assert csrp["value"] == 0.0 and csrp["status"] == "suggested"
     assert "wacc:kd_addon" in ids
     assert "wacc:policy" in ids
     assert all(not q.blocking for q in result.questions)
@@ -164,6 +168,46 @@ def test_agent_reads_synthetic_yields_and_asks_for_the_open_inputs(tmp_path, mon
     cells = {(w.sheet, w.cell) for w in model_writes(state)}
     assert ("Rf_US", "K16680") in cells and ("ERP", "D9") in cells
     assert ("IRP", "DL189") not in cells and ("Inputs_v2", "C113") not in cells
+
+
+def test_csrp_suggestion_stays_on_the_grid_and_free_entry_is_kept(tmp_path, monkeypatch):
+    from ppa.agents.wacc.schema import CsrpSuggestion
+    from ppa.llm.provider import LLMResult, RawResult
+    from ppa.market.pack import PackMissing
+
+    monkeypatch.setattr("ppa.agents.wacc.agent.evaluate", lambda state, upload_dir=None: {})
+
+    def _missing():
+        raise PackMissing(tmp_path)
+
+    monkeypatch.setattr("ppa.market.rates.open_pack", _missing)
+
+    class _LLM:
+        def __init__(self, suggested):
+            self._data = CsrpSuggestion(suggested=suggested, factors=["history is short"], quotes=[])
+
+        def complete(self, req):
+            return LLMResult(data=self._data, raw=RawResult(text="{}"), attempts=1, total_cost_usd=0.0)
+
+    ctx = RunContext(deal_id="t", run_ts="t", run_dir=tmp_path, upload_dir=tmp_path, llm=_LLM("0.02"))
+    off = WaccAgent().run(_deal(), ctx)
+    assert off.updates["wacc"]["csrp"]["value"] == 0.0
+    assert off.updates["wacc"]["csrp"]["status"] == "suggested"
+    assert any("not one of the allowed options" in note for note in off.notes)
+
+    ctx.llm = _LLM("0.005")
+    on = WaccAgent().run(_deal(), ctx)
+    assert on.updates["wacc"]["csrp"]["value"] == pytest.approx(0.005)
+    assert on.updates["wacc"]["csrp"]["status"] == "suggested"
+
+    state = _deal()
+    state.questions = [Question(
+        id="wacc:csrp", agent="wacc", field_path="wacc.csrp",
+        text="csrp", answer="1.5%", answered_by="user:analyst")]
+    typed = WaccAgent().run(state, ctx)
+    premium = typed.updates["wacc"]["csrp"]
+    assert premium["value"] == pytest.approx(0.015)
+    assert premium["status"] == "overridden"
 
 
 def test_a_size_premium_answer_is_written_as_an_override(tmp_path, monkeypatch):
