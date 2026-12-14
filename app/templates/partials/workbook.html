@@ -1,20 +1,27 @@
 <section class="panel" id="workbook-panel"
   hx-get="/deals/{{ deal.id }}/panel/workbook" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h3>Workbook</h3></div>
   <div class="bd">
-    <p style="margin-top:0"><a class="btn primary" href="/deals/{{ deal.id }}/download">Download workbook</a></p>
     {% if state.output_workbook %}
-      {% set r = state.output_report %}
-      {% if r %}
-      <p class="small">{{ r.summary }}</p>
-      <p class="small muted">GT's FSA-PL and FSA -BS are unchanged except their input cells, which now link to the
-        <b>Master Data</b> sheet (every client line item, its FSA line, figures, source and a review note).
-        Change a line's FSA line there and the FSA sheets update. GT's own formulas do the rest.</p>
-      {% if r.year_cell %}<p class="small">First year set: <span class="mono">{{ r.year_cell }}</span></p>{% endif %}
-      {% for n in r.notes or [] %}<p class="small">{{ n }}</p>{% endfor %}
-      {% if r.placeholders %}<p class="small">Placeholders (yellow): <span class="mono">{{ r.placeholders | join(", ") }}</span></p>{% endif %}
-      {% if r.skipped_formula %}<p class="small">Formula cells left untouched: <span class="mono">{{ r.skipped_formula[:10] | join(", ") }}</span></p>{% endif %}
-      {% endif %}
+    {% set r = state.output_report %}
+    <div class="out">
+      <div class="xlsx-ic">XLSX</div>
+      <div>
+        <h3>{{ r.template if r and r.template else "GT FSA workbook" }}, filled</h3>
+        {% if r %}<p class="small" style="margin:4px 0 10px">{{ r.summary }}</p>{% endif %}
+        <a class="btn primary" href="/deals/{{ deal.id }}/download">⬇&nbsp; Download filled workbook</a>
+        <dl class="facts-grid" style="margin-top:16px">
+          <dt>How it is built</dt><dd>GT's FSA-PL and FSA -BS are unchanged except their input cells, which add up the rows of a
+            <b>Master Data</b> sheet (SUMIFS). Master Data lists every client line, its FSA line, figures, source and a review note.</dd>
+          {% if r and r.year_cell %}<dt>First year</dt><dd class="mono">{{ r.year_cell }}</dd>{% endif %}
+          {% if r and r.completed %}<dt>Subtotals completed</dt><dd>{{ r.completed | length }} blank GT subtotal cells given GT's formula</dd>{% endif %}
+          {% if r and r.placeholders %}<dt>Placeholders</dt><dd class="mono">{{ r.placeholders | join(", ") }}</dd>{% endif %}
+          {% if r and r.skipped_formula %}<dt>Left untouched</dt><dd class="mono">{{ r.skipped_formula[:10] | join(", ") }}</dd>{% endif %}
+          {% for n in (r.notes if r else []) or [] %}<dt>Note</dt><dd>{{ n }}</dd>{% endfor %}
+        </dl>
+      </div>
+    </div>
+    {% else %}
+    <p class="empty">No workbook yet. Run the Data Entry agent: GT's FSA template is filled and appears here.</p>
     {% endif %}
   </div>
 </section>

@@ -1,77 +1,75 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="hero">
-  <div class="row">
-    <div style="flex:1;min-width:280px">
-      <div class="eyebrow">Valuations · PPA automation</div>
-      <h1>Purchase price allocation, from client files to GT's workbook</h1>
-      <p>Upload whatever the client sent. Specialist agents read it, map it to GT's FSA, extract the deal terms
-         and fill the template, citing a source for every number and asking you when they are unsure.</p>
-    </div>
-    <div class="actions">
-      <a class="btn on-dark" href="#new-deal">+ New deal</a>
-    </div>
-  </div>
-  <div class="steps">
-    <div><b>1 · Upload</b>Client financials (P&amp;L, balance sheet, notes, projections), any format</div>
-    <div><b>2 · Agents run</b>The Data Entry agent reads every line item</div>
-    <div><b>3 · Review</b>Answer questions, fix mappings, check reconciliations</div>
-    <div><b>4 · Download</b>GT workbook with sources on every input</div>
-  </div>
+  <div class="eyebrow">Valuations · PPA automation</div>
+  <h1>From the client's files to GT's FSA workbook, with evidence for every figure</h1>
+  <p>Upload what the client sent. The Data Entry agent reads every line, maps it to GT's FSA and fills the
+     template. Click any number to see the exact cell or PDF line it came from.</p>
 </section>
-
-<div class="section-title"><h2>Deals</h2>{% if deals %}<span class="pill">{{ deals | length }}</span>{% endif %}</div>
-{% if deals %}
-<div class="cards">
-  {% for d in deals %}
-  <a class="card" href="/deals/{{ d.id }}">
-    <strong>{{ d.name }}</strong>
-    <div class="kv" style="margin-top:8px">
-      {% if d.target %}<span>Target: {{ d.target }}</span>{% endif %}
-      {% if d.acquirer %}<span>Acquirer: {{ d.acquirer }}</span>{% endif %}
-    </div>
-    <div class="kv" style="margin-top:8px">
-      <span class="pill brand">{{ d.standard }}</span><span class="pill">{{ d.base_unit | replace("_", " ") }}</span>
-      <span>Created {{ d.created_at[:10] }}</span>
-    </div>
-  </a>
-  {% endfor %}
+<div class="flow">
+  <div><b>1 · Documents</b><span>Financial statements, notes, business plan: Excel, CSV or PDF</span></div>
+  <div><b>2 · Agent run</b><span>Every line read and mapped to GT's FSA line items</span></div>
+  <div><b>3 · Verify</b><span>Each figure linked to its source, highlighted on the page</span></div>
+  <div><b>4 · Workbook</b><span>GT's template with a Master Data sheet behind every input</span></div>
 </div>
-{% else %}
-<p class="empty">No deals yet. Create one below, then upload the case files inside it.</p>
-{% endif %}
 
-<section class="panel" id="new-deal" style="margin-top:22px">
-  <div class="hd"><h2>New deal</h2><span class="muted small">Only the name is required; everything else can be set later.</span></div>
-  <div class="bd">
-    <form method="post" action="/deals">
-      <div class="form-grid">
-        <label class="field">Deal name *<input type="text" name="name" required placeholder="e.g. Case B">
-          <span class="hint">Any label you'll recognise. Shown on the deals list.</span></label>
-        <label class="field">Client (for mapping memory)<input type="text" name="client" placeholder="e.g. case-b">
-          <span class="hint">Short code. Mapping fixes you make are remembered for later deals with the same code.</span></label>
-        <label class="field">Target<input type="text" name="target" placeholder="Company being acquired">
+<div class="two-col" style="margin-top:28px">
+  <section>
+    <div class="page-hd" style="margin-top:0"><div><h2>Deals</h2><p class="sub">{{ deals | length }} on this machine</p></div></div>
+    <div class="panel">
+      {% if deals %}
+      <table class="deals">
+        <thead><tr><th>Deal</th><th>Standard</th><th>Unit</th><th>Documents</th><th>Status</th><th>Questions</th><th>Created</th><th></th></tr></thead>
+        <tbody>
+        {% for d in deals %}
+          <tr class="rowlink" onclick="if (!event.target.closest('a')) location.href='/deals/{{ d.id }}'">
+            <td class="name"><a href="/deals/{{ d.id }}">{{ d.name }}</a>
+              {% if d.target %}<div class="muted small">Target: {{ d.target }}</div>{% endif %}</td>
+            <td><span class="pill brand">{{ {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}.get(d.standard, d.standard) }}</span></td>
+            <td class="small">{{ UNIT_LABELS.get(d.base_unit, d.base_unit) }}</td>
+            <td>{{ d.files }}</td>
+            <td><span class="pill {{ d.status }}"><span class="dot {{ d.status }}"></span>{{ STATUS_LABEL.get(d.status, d.status) }}</span></td>
+            <td>{% if d.open_q %}<span class="pill low">{{ d.open_q }} open</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="small muted nowrap">{{ d.created[:10] }}</td>
+            <td><a class="btn small primary" href="/deals/{{ d.id }}">Open →</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="bd"><p class="empty">No deals yet. Create one on the right, then upload the case files inside it.</p></div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel" id="new-deal">
+    <div class="hd"><h3>New deal</h3><span class="muted small">Only the name is required</span></div>
+    <div class="bd">
+      <form method="post" action="/deals" class="form-grid">
+        <label class="field">Deal name *<input type="text" name="name" required placeholder="e.g. Project Falcon">
+          <span class="hint">Shown on the deals list.</span></label>
+        <label class="field">Target company<input type="text" name="target" placeholder="Company being acquired">
           <span class="hint">Printed at the top of the FSA sheets.</span></label>
-        <label class="field">Acquirer<input type="text" name="acquirer" placeholder="Buyer">
-          <span class="hint">For reference; the SPA Reader also reads the parties.</span></label>
-        <label class="field">Accounting standard
-          <select name="standard">
-            <option value="INDAS103">Ind AS 103</option><option value="IFRS3">IFRS 3</option><option value="ASC805">ASC 805</option>
-          </select>
-          <span class="hint">Ind AS 103 for Indian targets.</span></label>
-        <label class="field">Currency<input type="text" name="currency" value="INR">
-          <span class="hint">Currency of the client's accounts.</span></label>
-        <label class="field">Base unit
-          <select name="base_unit">
-            <option value="INR_mn">₹ million</option><option value="INR_crore">₹ crore</option>
-            <option value="INR_lakh">₹ lakh</option><option value="USD_mn">USD million</option>
-          </select>
-          <span class="hint">Unit the FSA workbook is filled in. Pick the unit GT's FSA uses; client files in other units are converted.</span></label>
-        <label class="field">Valuation date<input type="date" name="valuation_date">
-          <span class="hint">Acquisition/closing date if known. Leave blank: the SPA Reader suggests it.</span></label>
-      </div>
-      <p style="margin:16px 0 0"><button class="btn primary" type="submit">Create deal</button></p>
-    </form>
-  </div>
-</section>
+        <label class="field">Acquirer<input type="text" name="acquirer" placeholder="Buyer"></label>
+        <label class="field">Client code<input type="text" name="client" placeholder="e.g. falcon">
+          <span class="hint">Mapping fixes are remembered for later deals with the same code.</span></label>
+        <div class="field row2">
+          <label class="field">Standard
+            <select name="standard"><option value="INDAS103">Ind AS 103</option><option value="IFRS3">IFRS 3</option><option value="ASC805">ASC 805</option></select></label>
+          <label class="field">Currency<input type="text" name="currency" value="INR"></label>
+        </div>
+        <div class="field row2">
+          <label class="field">FSA unit
+            <select name="base_unit">
+              <option value="INR_mn">₹ million</option><option value="INR_crore">₹ crore</option>
+              <option value="INR_lakh">₹ lakh</option><option value="USD_mn">USD million</option>
+            </select></label>
+          <label class="field">Valuation date<input type="date" name="valuation_date"></label>
+        </div>
+        <span class="hint muted small">Client files in other units are converted to the FSA unit.</span>
+        <div><button class="btn primary" type="submit">Create deal</button></div>
+      </form>
+    </div>
+  </section>
+</div>
 {% endblock %}

@@ -1,27 +1,22 @@
 {% set s = summary %}
-<div id="summary-panel"
+<aside class="stepnav" id="summary-panel"
   hx-get="/deals/{{ deal.id }}/panel/summary{% if running %}?polling=1{% endif %}"
   hx-trigger="{% if running %}every 2000ms, {% endif %}agents-done from:body, agents-changed from:body, run-started from:body, files-changed from:body"
   hx-swap="outerHTML">
-  <div class="kpis">
-    <a class="kpi" href="#tab:files">
-      <div class="label">Files uploaded</div>
-      <div class="value">{{ s.files }}</div>
-      <div class="note">{{ "Click to see how each was read" if s.files else "Upload the client's files to start" }}</div>
-    </a>
-    <a class="kpi {% if s.checks_pass or s.checks_fail %}{{ 'bad' if s.checks_fail else 'ok' }}{% endif %}" href="#tab:fsa">
-      <div class="label">Financial statements</div>
-      {% if s.mapped_n %}
-      <div class="value">{{ s.mapped_pct }}<small>% mapped</small></div>
-      <div class="note">{% if s.checks_fail %}{{ s.checks_fail }} of {{ s.checks_pass + s.checks_fail }} checks need a look{% else %}All {{ s.checks_pass }} checks pass{% endif %}</div>
-      {% else %}
-      <div class="value">—</div><div class="note">Filled by the Data Entry agent</div>
-      {% endif %}
-    </a>
-    <a class="kpi {% if s.blocking_q %}bad{% elif s.open_q %}warn{% elif s.agents_done %}ok{% endif %}" href="#questions-panel">
-      <div class="label">Questions for you</div>
-      <div class="value">{{ s.open_q }}</div>
-      <div class="note">{% if s.blocking_q %}{{ s.blocking_q }} must be answered before continuing{% elif s.open_q %}None are blocking{% else %}Nothing waiting on you{% endif %}</div>
-    </a>
+  <ol>
+    <li class="{{ 'done' if s.files else 'cur' }}"><a href="#documents"><span class="n">1</span>Documents<span class="badge">{{ s.files or "" }}</span></a></li>
+    <li class="{{ 'cur' if running else ('done' if s.agents_done else ('attn' if s.agent_error else '')) }}"><a href="#run"><span class="n">2</span>Agent run
+      <span class="badge">{% if running %}<span class="spin on"></span>{% elif s.agent_error %}{{ s.agent_error }}{% elif s.agents_done %}Done{% endif %}</span></a></li>
+    <li class="{{ 'attn' if s.blocking_q else ('done' if s.agents_done and not s.open_q else '') }}"><a href="#questions"><span class="n">3</span>Questions<span class="badge">{{ s.open_q or "" }}</span></a></li>
+    <li class="{{ 'done' if s.mapped_n else '' }}"><a href="#statements"><span class="n">4</span>Financial statements</a></li>
+    <li class="{{ 'attn' if s.low_n else ('done' if s.mapped_n else '') }}"><a href="#mapping"><span class="n">5</span>Line mapping<span class="badge">{% if s.low_n %}{{ s.low_n }} to review{% elif s.mapped_n %}{{ s.mapped_n }}{% endif %}</span></a></li>
+    <li class="{{ 'attn' if s.checks_fail else ('done' if s.checks_pass else '') }}"><a href="#checks"><span class="n">6</span>Checks<span class="badge">{% if s.checks_fail %}{{ s.checks_fail }} failed{% elif s.checks_pass %}{{ s.checks_pass }} pass{% endif %}</span></a></li>
+    <li class="{{ 'done' if state.output_workbook else '' }}"><a href="#output"><span class="n">7</span>Output workbook</a></li>
+  </ol>
+  {% if s.mapped_n %}
+  <div class="meta">
+    <div><b>{{ s.mapped_pct }}%</b> of lines mapped with high or medium confidence</div>
+    <div style="margin-top:6px"><b>{{ s.sourced }}</b> figures, each linked to a source cell or PDF line</div>
   </div>
-</div>
+  {% endif %}
+</aside>

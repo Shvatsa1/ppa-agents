@@ -1,15 +1,13 @@
 <section class="panel" id="files-panel">
-  <div class="hd"><h3>Files</h3><span class="muted small">{{ state.files | length }} uploaded · check each file's tag</span></div>
   <div class="bd">
     <form id="upload-form" hx-post="/deals/{{ deal.id }}/files" hx-encoding="multipart/form-data"
           hx-target="#files-panel" hx-swap="outerHTML">
       <label class="drop" id="drop">
-        <input type="file" name="files" multiple hidden
-               accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.htm,.html"
+        <input type="file" name="files" multiple hidden accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.htm,.html"
                onchange="this.form.requestSubmit()">
         <span class="big">Drop files here, or click to browse <span class="spin"></span></span>
         Excel, CSV, PDF, Word or HTML · financial statements, notes to accounts, business plan.
-        Each file is tagged automatically; change the tag if it is wrong.
+        GT's FSA template is built in; upload one tagged “GT template” only to use a different version.
       </label>
     </form>
     <script>
@@ -22,33 +20,41 @@
       })();
     </script>
 
+    <div class="files">
     {% for f in state.files %}
     <div class="file">
       <div class="row">
         <span class="ext {{ f.kind }}">{{ f.original_name.rsplit('.', 1)[-1] if '.' in f.original_name else f.kind }}</span>
-        <span class="name">{{ f.original_name }}</span>
-        <span class="muted small">{{ (f.size_bytes / 1024) | round(0) | int }} KB</span>
-        {% if f.pages %}<span class="muted small">{{ f.pages }} pages</span>{% endif %}
-        <span class="spacer" style="flex:1"></span>
+        <div style="min-width:0">
+          <div class="name">{{ f.original_name }}</div>
+          <div class="kv">
+            <span>{{ (f.size_bytes / 1024) | round(0) | int }} KB</span>
+            {% if f.pages %}<span>{{ f.pages }} pages</span>{% endif %}
+            {% if f.sheets %}<span>{{ f.sheets | length }} sheet{{ 's' if f.sheets | length != 1 }}</span>{% endif %}
+            {% if doc_counts.get(f.original_name) %}<span class="pill used">{{ doc_counts[f.original_name] }} figures used</span>{% endif %}
+          </div>
+        </div>
+        <span class="sp"></span>
+        {% if f.kind in ("excel", "csv", "pdf") %}<a class="btn small" href="/deals/{{ deal.id }}/docs/{{ f.name | q }}">View extracted values</a>{% endif %}
         <select name="role" hx-post="/deals/{{ deal.id }}/files/{{ f.name | q }}/role"
                 hx-target="#files-panel" hx-swap="outerHTML" title="What this file is">
-          {% for r, label in [("client_data","Client data"),("customer_list","Customer list (revenue by customer)"),("spa","SPA"),("deal_doc","Deal document (funds flow / closing statement)"),("market_data","Market data (peers, Rf, ERP)"),("template","GT template"),("other","Other")] %}
+          {% for r, label in [("client_data","Client data"),("customer_list","Customer list (revenue by customer)"),("spa","SPA"),("deal_doc","Deal document"),("market_data","Market data"),("template","GT template"),("other","Other (not read)")] %}
           <option value="{{ r }}" {% if f.role == r %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
-        <button class="btn small" hx-delete="/deals/{{ deal.id }}/files/{{ f.name | q }}"
+        <button class="btn small ghost" hx-delete="/deals/{{ deal.id }}/files/{{ f.name | q }}"
                 hx-target="#files-panel" hx-swap="outerHTML" hx-confirm="Remove {{ f.original_name }}?">Remove</button>
       </div>
       {% if f.profile_error %}<div class="row err small">Could not profile: {{ f.profile_error }}</div>{% endif %}
       {% if f.sheets %}
-      <details {% if state.files | length <= 3 %}open{% endif %}>
-      <summary class="small" style="padding:6px 12px;cursor:pointer;color:var(--gt-purple)">{{ f.sheets | length }} sheet{{ 's' if f.sheets | length != 1 }} · how each was read</summary>
+      <details>
+      <summary>How each sheet was read</summary>
       <table>
-        <thead><tr><th>Sheet</th><th>Detected as</th><th>Unit hint</th><th>Periods seen</th></tr></thead>
+        <thead><tr><th>Sheet</th><th>Read as</th><th>Unit found</th><th>Years found</th></tr></thead>
         <tbody>
         {% for s in f.sheets %}
           <tr>
-            <td>{{ s.name }}{% if s.hidden %} <span class="pill">hidden</span>{% endif %}</td>
+            <td>{{ s.name }}{% if s.hidden %} <span class="pill">hidden: skipped</span>{% endif %}</td>
             <td>
               <select name="classification"
                       hx-post="/deals/{{ deal.id }}/files/{{ f.name | q }}/sheets/{{ s.name | q }}/class"
@@ -57,11 +63,11 @@
                 <option value="{{ k }}" {% if s.classification == k %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
               </select>
-              {% if s.classification_overridden %}<span class="pill high">set by you</span>
+              {% if s.classification_overridden %}<span class="pill user">set by you</span>
               {% elif s.classification_confidence %}<span class="pill {{ s.classification_confidence }}">{{ s.classification_confidence }}</span>{% endif %}
             </td>
             <td class="mono">{{ s.unit_hint or "—" }}</td>
-            <td class="small muted">{{ s.periods[:6] | join(", ") or "—" }}</td>
+            <td class="small muted">{{ s.periods[:8] | join(", ") or "—" }}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -70,7 +76,8 @@
       {% endif %}
     </div>
     {% else %}
-    <p class="empty">No files yet. Upload the client's historical financials and projections.</p>
+    <p class="empty">No documents yet. Upload the client's historical financials and any business plan.</p>
     {% endfor %}
+    </div>
   </div>
 </section>

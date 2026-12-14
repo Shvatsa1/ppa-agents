@@ -1,0 +1,36 @@
+<div class="drawer-veil" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer" aria-label="Evidence" aria-hidden="true">
+  <div class="drawer-top"><b>Evidence</b><span class="small" style="opacity:.8">where this figure comes from</span>
+    <button class="x" onclick="closeDrawer()" aria-label="Close">×</button></div>
+  <div id="drawer-body"></div>
+</aside>
+<script>
+  function closeDrawer() {
+    document.body.classList.remove("drawer-open");
+    document.getElementById("drawer").setAttribute("aria-hidden", "true");
+    document.querySelectorAll(".cellbtn.active").forEach(b => b.classList.remove("active"));
+  }
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+  document.body.addEventListener("htmx:beforeRequest", e => {
+    const el = e.detail.elt;
+    if (el.getAttribute && el.getAttribute("hx-target") === "#drawer-body") {
+      document.querySelectorAll(".cellbtn.active").forEach(b => b.classList.remove("active"));
+      if (el.classList.contains("cellbtn")) el.classList.add("active");
+    }
+  });
+  document.body.addEventListener("htmx:afterSwap", e => {
+    if (e.detail.target.id === "drawer-body") {
+      document.body.classList.add("drawer-open");
+      document.getElementById("drawer").setAttribute("aria-hidden", "false");
+      e.detail.target.scrollTop = 0;
+      // centre each preview on the figure being checked
+      e.detail.target.querySelectorAll(".xl, .pdfwin").forEach(box => {
+        const el = box.querySelector(".x-focus, .fig.focus, .hl.focus");
+        if (!el) return;
+        const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+        box.scrollTop += (r.top - b.top) - box.clientHeight / 2 + r.height / 2;
+        box.scrollLeft += (r.left - b.left) - box.clientWidth / 2 + r.width / 2;
+      });
+    }
+  });
+</script>

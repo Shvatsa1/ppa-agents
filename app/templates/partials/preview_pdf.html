@@ -1,0 +1,12 @@
+{# expects: pv (page_boxes result + page), img (url) #}
+<div class="pdfpage" style="aspect-ratio:{{ pv.aspect }}">
+  <img src="{{ img }}" alt="Page {{ pv.page }}" loading="lazy">
+  {% for b in pv.boxes %}
+    <div class="hl {{ b.kind }} {{ b.status }} {% if b.focus %}focus{% endif %}" id="line-{{ pv.page }}-{{ b.line }}"
+         style="top:{{ b.top }}%;left:{{ b.left }}%;width:{{ b.width }}%;height:{{ b.height }}%" title="Line {{ b.line }} · {{ b.tip }}"></div>
+    {% for f in b.figs %}
+    <div class="fig {% if f.focus %}focus{% endif %}" style="top:{{ f.top }}%;left:{{ f.left }}%;width:{{ f.width }}%;height:{{ f.height }}%"></div>
+    {% endfor %}
+  {% endfor %}
+</div>
+{% if not pv.text_layer %}<p class="muted small" style="margin:6px 0 0">This page has no text layer (scanned): it was read by OCR, so lines can't be highlighted. The figure as read is shown above.</p>{% endif %}

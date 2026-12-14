@@ -1,34 +1,35 @@
 <section class="panel" id="questions-panel"
   hx-get="/deals/{{ deal.id }}/panel/questions" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h3>Questions</h3>{% if open_questions | selectattr("blocking") | list %}<span class="pill blocking">{{ open_questions | selectattr("blocking") | list | length }} blocking</span>{% endif %}
-    <span class="muted small">{{ open_questions | length }} open · {{ answered_questions | length }} answered</span></div>
-  <div class="bd">
+  <div class="hd">
+    {% set nblock = open_questions | selectattr("blocking") | list | length %}
+    {% if nblock %}<span class="pill blocking">{{ nblock }} must be answered</span>{% endif %}
+    <span class="muted small">{{ open_questions | length }} open · {{ answered_questions | length }} answered</span>
+  </div>
+  <div class="bd flush">
     {% for agent, qs in open_questions | groupby("agent") %}
     <div class="q-group">From {{ agent_titles.get(agent, agent) }}</div>
     {% for q in qs | sort(attribute="blocking", reverse=True) %}
     <div class="q {% if q.blocking %}blocking{% endif %}">
-      {% if q.blocking %}<div class="meta"><span class="pill blocking">Must answer</span></div>{% endif %}
-      <div class="text">{{ q.text }}</div>
-      <form hx-post="/deals/{{ deal.id }}/questions/{{ q.id | q }}/answer"
-            hx-target="#questions-panel" hx-swap="outerHTML">
+      <div class="text">{% if q.blocking %}<span class="pill blocking">Must answer</span> {% endif %}{{ q.text }}</div>
+      {% set ev = question_links.get(q.id) %}
+      {% if ev %}<div><button class="btn link small" hx-get="{{ ev }}" hx-target="#drawer-body">See the evidence →</button></div>{% endif %}
+      <form hx-post="/deals/{{ deal.id }}/questions/{{ q.id | q }}/answer" hx-target="#questions-panel" hx-swap="outerHTML">
         {% if q.options %}
           <select name="answer">{% for o in q.options %}<option>{{ o }}</option>{% endfor %}</select>
         {% else %}
           <input type="text" name="answer" placeholder="Type your answer" required>
         {% endif %}
-        <button class="btn small primary" type="submit">Answer</button>
+        <button class="btn small primary" type="submit">Save answer</button>
       </form>
     </div>
     {% endfor %}
     {% else %}
-    <p class="empty">Nothing waiting on you. Questions appear here when an agent is unsure.</p>
+    <div style="padding:16px 18px"><p class="empty">Nothing waiting on you. Questions appear here when the agent is unsure.</p></div>
     {% endfor %}
     {% if answered_questions %}
-    <details><summary class="muted small">Answered ({{ answered_questions | length }})</summary>
-      <table class="small">
-        {% for q in answered_questions %}
-        <tr><td>{{ q.text }}</td><td><strong>{{ q.answer }}</strong></td></tr>
-        {% endfor %}
+    <details style="padding:10px 18px"><summary class="muted small">Answered ({{ answered_questions | length }})</summary>
+      <table class="small" style="margin-top:8px">
+        {% for q in answered_questions %}<tr><td>{{ q.text }}</td><td><strong>{{ q.answer }}</strong></td></tr>{% endfor %}
       </table>
     </details>
     {% endif %}

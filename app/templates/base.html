@@ -3,20 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}PPA Workbench · Valuations{% endblock %}</title>
+  <title>{% block title %}PPA Workbench · GT Valuations{% endblock %}</title>
   <link rel="stylesheet" href="{{ asset('app.css') }}">
   <script src="{{ asset('htmx.min.js') }}"></script>
 </head>
 <body>
-  <header class="top">
-    <a class="brand" href="/"><span class="mark" aria-hidden="true">P</span>
-      <span>PPA Workbench<small>Valuations · Purchase Price Allocation</small></span></a>
+  <div class="util"><div class="wrap">
+    <span>Valuations · Purchase Price Allocation</span>
+    <span class="sp"></span>
+    <span class="lock" title="Client files and results are kept in the data folder on this machine">Local workspace: client files stay on this machine</span>
+  </div></div>
+  <header class="hdr"><div class="wrap">
+    {% set logo = brand_logo() %}<a class="logo" href="/" aria-label="GT · all deals">{% if logo %}<img src="{{ logo }}" alt="GT">{% else %}<span class="wordmark">GT</span>{% endif %}</a>
+    <div class="app"><b>PPA Workbench</b><span>Purchase price allocation</span></div>
     {% block crumb %}{% endblock %}
-    <span class="spacer"></span>
-    <a class="navlink" href="/">All deals</a>
-    <span class="secure" title="Files and results stay in the data folder on this machine">Local · data stays on this machine</span>
-  </header>
-  <main>{% block content %}{% endblock %}</main>
-  <footer class="foot">Every number traces to a formula or a cited source. Agents suggest; analysts decide.</footer>
+    <span class="sp"></span>
+    <nav>{% block nav %}<a href="/" class="on">Deals</a>{% endblock %}</nav>
+  </div></header>
+  {% block bar %}{% endblock %}
+  <main class="{% block mainclass %}wrap{% endblock %}">{% block content %}{% endblock %}</main>
+  <footer class="foot"><div class="wrap">
+    <span>Every figure traces to a GT formula or a cited source document. Agents suggest; analysts decide.</span>
+    <span class="sp"></span><span>GT Valuations</span>
+  </div></footer>
+  {% block drawer %}{% endblock %}
 </body>
 </html>

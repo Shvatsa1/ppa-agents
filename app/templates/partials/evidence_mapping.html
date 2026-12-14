@@ -1,0 +1,35 @@
+{# expects: me (evidence.mapping_evidence result), deal, file_names #}
+{% set m = me.m %}
+<div class="ev-hd">
+  <div class="kicker">Client line → GT FSA line</div>
+  <h2>{{ m.source_label }}</h2>
+  <div class="ev-val">
+    <span style="font-size:16px;font-weight:600;color:var(--gt-purple-dark)">→ {{ me.fsa_label or ("Ignored" if m.fsa_id == "ignore" else "Not mapped") }}</span>
+    <span class="sp"></span>
+    <span class="pill {{ m.confidence }}">{{ m.confidence }} confidence</span>
+    <span class="pill">{{ METHOD_LABEL.get(m.method, m.method) }}</span>
+  </div>
+</div>
+<div class="ev-sec">
+  <h3>Why</h3>
+  <p style="margin:0">{{ m.reasoning or "No reasoning recorded." }}</p>
+  {% if me.is_subtotal %}<p class="small muted" style="margin:8px 0 0">A total: used to check GT's computed subtotal, not added as an input.</p>{% endif %}
+</div>
+<div class="ev-sec">
+  <h3>Figures from this line in the FSA</h3>
+  {% if me.used %}
+  <table class="grid-num"><thead><tr><th>FSA line</th><th>Year</th><th class="r">Value</th><th></th></tr></thead><tbody>
+  {% for u in me.used %}
+    <tr><td>{{ u.label }}</td><td>{{ u.period }}</td><td class="r">{{ u.value | num(2) }}</td>
+      <td><button class="btn link small" hx-get="/deals/{{ deal.id }}/evidence/cell?fid={{ u.fid }}&period={{ u.period }}" hx-target="#drawer-body">Evidence →</button></td></tr>
+  {% endfor %}
+  </tbody></table>
+  {% else %}
+  <p class="small muted" style="margin:0">This line feeds no FSA cell: it is a total (check only), shown through its note breakdown,
+    replaced by audited figures for the same year, or not mapped. The Master Data sheet in the workbook lists it with the reason.</p>
+  {% endif %}
+</div>
+<div class="ev-sec">
+  <h3>Where it is in the document</h3>
+  {% with sv = me.source %}{% include "partials/source_card.html" %}{% endwith %}
+</div>

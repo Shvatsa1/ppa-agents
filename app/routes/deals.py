@@ -11,7 +11,7 @@ from ppa.state.models import DealMeta, RunEvent
 
 router = APIRouter()
 
-PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration", "summary"}
+PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration", "summary", "checks"}
 
 
 def _load(deal_id: str):
@@ -23,7 +23,18 @@ def _load(deal_id: str):
 
 @router.get("/", response_class=HTMLResponse)
 def deals_page(request: Request):
-    return templates.TemplateResponse(request, "deals.html", {"deals": store.list_deals()})
+    rows = []
+    for meta in store.list_deals():
+        try:
+            st = store.load(meta.id)
+        except Exception:      # a corrupt deal must not break the deals page
+            continue
+        de = st.agents.get("data_entry")
+        rows.append({"id": meta.id, "name": meta.name, "target": meta.target, "standard": meta.standard,
+                     "base_unit": meta.base_unit, "created": meta.created_at, "files": len(st.files),
+                     "status": de.status if de else "not_run",
+                     "open_q": sum(1 for q in st.questions if not q.answer)})
+    return templates.TemplateResponse(request, "deals.html", {"deals": rows})
 
 
 @router.post("/deals")
@@ -72,8 +83,15 @@ def create_demo(kind: str = Form("full")):
 
 
 @router.get("/deals/{deal_id}", response_class=HTMLResponse)
-def workspace(request: Request, deal_id: str):
-    return templates.TemplateResponse(request, "workspace.html", workspace_context(_load(deal_id)))
+def workspace(request: Request, deal_id: str, fid: str = "", period: str = "", mid: str = ""):
+    """?fid=&period= (or ?mid=) opens the evidence panel on load: a link to one figure's evidence."""
+    from urllib.parse import urlencode
+    ctx = workspace_context(_load(deal_id))
+    if fid and period:
+        ctx["open_ev"] = f"/deals/{deal_id}/evidence/cell?" + urlencode({"fid": fid, "period": period})
+    elif mid:
+        ctx["open_ev"] = f"/deals/{deal_id}/evidence/mapping?" + urlencode({"mid": mid})
+    return templates.TemplateResponse(request, "workspace.html", ctx)
 
 
 @router.get("/deals/{deal_id}/panel/{panel}", response_class=HTMLResponse)

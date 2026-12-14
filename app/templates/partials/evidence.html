@@ -1,0 +1,79 @@
+{# expects: ev (evidence.Evidence), deal, file_names #}
+<div class="ev-hd">
+  <div class="kicker">{{ "FSA P&L" if ev.statement == "pnl" else "FSA Balance sheet" }} · {{ ev.period }}{% if ev.period.endswith("E") %} (projection){% endif %}
+    <a class="small" style="float:right;text-transform:none;letter-spacing:0" href="/deals/{{ deal.id }}?fid={{ ev.fid }}&period={{ ev.period }}#statements"
+       onclick="navigator.clipboard && navigator.clipboard.writeText(this.href); this.textContent='Link copied'; return false;">Copy link</a></div>
+  <h2>{{ ev.label }}</h2>
+  <div class="ev-val">
+    <span class="big">{{ ev.value | num(2) if ev.value is not none else "—" }}</span><span class="muted">{{ ev.unit_label }}</span>
+    <span class="sp"></span>
+    {% if ev.is_subtotal %}<span class="pill brand">GT formula</span>
+    {% else %}
+      {% if ev.confidence %}<span class="pill {{ ev.confidence }}">{{ ev.confidence }} confidence</span>{% endif %}
+      {% if ev.status %}<span class="pill {{ ev.status }}">{{ ev.status }}</span>{% endif %}
+      <span class="pill">{{ ev.sources | length }} source{{ 's' if ev.sources | length != 1 }}</span>
+    {% endif %}
+  </div>
+</div>
+
+{% if ev.is_subtotal %}
+<div class="ev-sec">
+  <h3>Computed by GT's template</h3>
+  <p class="small" style="margin-top:0">This is a total row: the workbook calculates it with GT's own formula from the lines below.
+    Click a line to see its sources.</p>
+  <table class="grid-num">
+    <tbody>
+    {% for t in ev.formula %}
+      <tr><td style="width:24px" class="muted">{{ "+" if t.sign > 0 else "−" }}</td>
+        <td><button class="btn link" hx-get="/deals/{{ deal.id }}/evidence/cell?fid={{ t.fid }}&period={{ ev.period }}" hx-target="#drawer-body">{{ t.label }}</button>
+          {% if t.is_subtotal %}<span class="pill brand">total</span>{% endif %}</td>
+        <td class="r">{{ t.value | num(2) if t.value is not none else "—" }}</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><td></td><td>= {{ ev.label }}</td><td class="r">{{ ev.value | num(2) }}</td></tr></tfoot>
+  </table>
+</div>
+{% else %}
+  {% if ev.shown_on %}<div class="ev-sec"><div class="callout">GT's sheet has no row of its own for this line: it is shown on <b>{{ ev.shown_on }}</b>.</div></div>{% endif %}
+
+  <div class="ev-sec">
+    <h3>How the workbook gets this number</h3>
+    {% if ev.master %}
+    <p class="small" style="margin-top:0">The FSA cell adds up the rows of the <b>Master Data</b> sheet tagged with this line (SUMIFS):</p>
+    <table class="grid-num">
+      <thead><tr><th>Master Data row (client line)</th><th>Source</th><th class="r">{{ ev.period }}</th></tr></thead>
+      <tbody>
+      {% for r in ev.master %}
+        <tr><td>{{ r.label }}{% if r.heading %}<div class="why">under “{{ r.heading }}”</div>{% endif %}
+              {% if r.review %}<div class="why" style="color:var(--gt-yellow-ink)">{{ r.review }}</div>{% endif %}</td>
+            <td class="small wrapcell">{{ r.sources | replace("; ", "\n") }}</td><td class="r">{{ r.value | num(2) }}</td></tr>
+      {% endfor %}
+      </tbody>
+      <tfoot><tr><td colspan="2">Total = FSA cell
+        {% if ev.value is not none and ev.master_total is not none %}
+          {% if (ev.master_total - ev.value) | abs < 0.005 %}<span class="pill pass">✓ matches</span>{% else %}<span class="pill fail">differs by {{ (ev.master_total - ev.value) | num(2) }}</span>{% endif %}
+        {% endif %}</td><td class="r">{{ ev.master_total | num(2) }}</td></tr></tfoot>
+    </table>
+    {% else %}
+    <p class="small muted" style="margin:0">No Master Data rows for this cell.</p>
+    {% endif %}
+    {% if ev.reasoning %}<p class="small" style="margin:10px 0 0"><b>Agent's note:</b> {{ ev.reasoning }}</p>{% endif %}
+    <p class="muted small" style="margin:10px 0 0">Values are in {{ ev.unit_label }} with GT's signs (expenses positive); the source may print another unit.</p>
+  </div>
+
+  <div class="ev-sec">
+    <h3>Source document{{ 's' if ev.sources | length != 1 }}</h3>
+    {% for sv in ev.sources %}
+      {% include "partials/source_card.html" %}
+    {% else %}
+      <p class="muted small" style="margin:0">No source recorded.</p>
+    {% endfor %}
+  </div>
+
+  {% if ev.questions %}
+  <div class="ev-sec"><h3>Open questions on this line</h3>
+    {% for q in ev.questions %}<div class="callout warn small">{{ q.text }}</div>{% endfor %}
+    <a class="btn small" href="#questions" onclick="closeDrawer()">Answer in Questions →</a>
+  </div>
+  {% endif %}
+{% endif %}

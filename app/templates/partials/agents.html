@@ -2,42 +2,29 @@
   hx-get="/deals/{{ deal.id }}/panel/agents{% if running %}?polling=1{% endif %}"
   hx-trigger="{% if running %}every 1500ms, {% endif %}agents-changed from:body"
   hx-swap="outerHTML">
-  <div class="hd">
-    <h3>Agents</h3>
-    {% if running %}<span class="pill running">Working… <span class="spin on"></span></span>{% endif %}
-    <span class="spacer"></span>
-    <span class="muted small">Independent of each other: run both, or one at a time.</span>
-  </div>
-  <div class="bd agent-cards">
-    {% for a in board %}
-    <article class="agent-card {{ a.status }}">
-      <header>
-        <span class="agent-num">{{ loop.index }}</span>
-        <div style="flex:1">
-          <h3 class="agent-title">{{ a.title }}</h3>
-          <p class="agent-what">{{ a.plain }}</p>
-        </div>
-        <span class="pill {{ a.status }}">{{ STATUS_LABEL[a.status] }}</span>
-      </header>
-      {% if a.reads_plain %}<p class="agent-reads"><b>Reads:</b> {{ a.reads_plain }}</p>{% endif %}
-      {% if a.error %}<div class="callout bad">{{ a.error }}</div>{% endif %}
+  {% for a in board %}
+  <article class="agent">
+    <div>
+      <h3>{{ a.title }} <span class="pill {{ a.status }}"><span class="dot {{ a.status }}"></span>{{ STATUS_LABEL[a.status] }}{% if a.status == "running" %} <span class="spin on"></span>{% endif %}</span></h3>
+      <p class="what">{{ a.plain }}</p>
+      {% if a.reads_plain %}<p class="muted small" style="margin:4px 0 0">Reads: {{ a.reads_plain }}</p>{% endif %}
+      {% if a.error %}<div class="callout bad" style="margin-top:10px">{{ a.error }}</div>{% endif %}
       {% if a.notes %}
-      <ul class="agent-results">{% for n in a.notes[:4] %}<li>{{ n }}</li>{% endfor %}</ul>
-      {% elif a.status == "not_run" %}
-      <p class="muted">Not run yet.</p>
+      <ul>{% for n in a.notes[:6] %}<li>{{ n }}</li>{% endfor %}</ul>
+      {% if a.notes | length > 6 %}<details><summary class="muted small">{{ a.notes | length - 6 }} more notes</summary>
+        <ul>{% for n in a.notes[6:] %}<li>{{ n }}</li>{% endfor %}</ul></details>{% endif %}
       {% endif %}
-      <footer>
-        {% if a.open_questions %}<span class="pill low">{{ a.open_questions }} question{{ 's' if a.open_questions != 1 }} for you</span>{% endif %}
-        {% if a.last_run %}<span class="muted small">Last run {{ a.last_run[11:16] }} UTC</span>{% endif %}
-        <span class="spacer"></span>
-        {% if a.built %}
-        <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
-          <input type="hidden" name="agent" value="{{ a.name }}">
-          <button class="btn small" type="submit" {% if running %}disabled{% endif %}>Run this agent</button>
-        </form>
-        {% endif %}
-      </footer>
-    </article>
-    {% endfor %}
-  </div>
+    </div>
+    <div class="side">
+      {% if a.built %}
+      <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
+        <input type="hidden" name="agent" value="{{ a.name }}">
+        <button class="btn small" type="submit" {% if running %}disabled{% endif %}>{{ "Run again" if a.last_run else "Run" }}</button>
+      </form>
+      {% endif %}
+      {% if a.open_questions %}<a class="pill low" href="#questions">{{ a.open_questions }} question{{ 's' if a.open_questions != 1 }}</a>{% endif %}
+      {% if a.last_run %}<span class="muted small">Last run {{ a.last_run[:10] }} {{ a.last_run[11:16] }} UTC</span>{% endif %}
+    </div>
+  </article>
+  {% endfor %}
 </section>

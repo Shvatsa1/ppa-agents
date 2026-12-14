@@ -1,0 +1,33 @@
+{# expects: sv (evidence.SourceView), deal, file_names #}
+{% set stored = file_names.get(sv.loc.file) %}
+<div class="srccard">
+  <div class="hd">
+    <span class="ext {{ 'pdf' if sv.loc.kind == 'pdf' else 'excel' }}">{{ 'pdf' if sv.loc.kind == 'pdf' else 'xls' }}</span>
+    <div style="min-width:0"><div class="file-n">{{ sv.loc.file }}</div><div class="muted small">{{ sv.loc.label }}</div></div>
+    <span class="sp"></span>
+    {% if stored %}
+    <a class="btn small" href="/deals/{{ deal.id }}/docs/{{ stored | q }}?{% if sv.loc.kind == 'pdf' %}page={{ sv.loc.page }}&line={{ sv.loc.line or '' }}{% else %}sheet={{ (sv.loc.sheet or '') | q }}&cell={{ sv.loc.cell or '' }}{% endif %}" target="_blank">Open in document ↗</a>
+    {% else %}<span class="pill bad">file no longer uploaded</span>{% endif %}
+  </div>
+  <div class="bd">
+    <dl class="facts-grid">
+      {% if sv.loc.quote %}<dt>Read as</dt><dd><span class="quote">{{ sv.loc.quote }}</span></dd>{% endif %}
+      {% if sv.mapping %}
+      <dt>Client line</dt><dd>{{ sv.mapping.label }}{% if sv.mapping.cell %} <span class="muted mono">({{ sv.mapping.cell }})</span>{% endif %}</dd>
+      <dt>Mapped by</dt><dd>{{ METHOD_LABEL.get(sv.mapping.method, sv.mapping.method) }} <span class="pill {{ sv.mapping.confidence }}">{{ sv.mapping.confidence }}</span>
+        {% if sv.mapping.reasoning %}<div class="why">{{ sv.mapping.reasoning }}</div>{% endif %}</dd>
+      {% endif %}
+    </dl>
+    {% if sv.preview_kind == "sheet" %}
+      {% with g = sv.preview, tall = False %}{% include "partials/preview_sheet.html" %}{% endwith %}
+      <div class="legend"><span><i style="background:#fff3d6;outline:2px solid var(--gt-coral)"></i>This figure</span>
+        <span><i style="background:var(--gt-purple-100)"></i>Other figures used</span><span><i style="background:var(--gt-teal-050)"></i>Mapped line labels</span></div>
+    {% elif sv.preview_kind == "pdf" %}
+      <div class="pdfwin">{% with pv = sv.preview, img = "/deals/" ~ deal.id ~ "/docs/" ~ (stored | q) ~ "/page/" ~ sv.preview.page ~ ".png" %}{% include "partials/preview_pdf.html" %}{% endwith %}</div>
+      <div class="legend"><span><i style="border:2px solid var(--gt-coral);background:rgba(255,194,61,.25)"></i>This line, figure boxed in red</span>
+        <span><i style="background:rgba(79,45,127,.12);border:1px solid rgba(79,45,127,.35)"></i>Other lines used</span></div>
+    {% elif sv.preview_kind == "error" %}
+      <p class="muted small">Preview unavailable: {{ sv.preview.error }}</p>
+    {% endif %}
+  </div>
+</div>

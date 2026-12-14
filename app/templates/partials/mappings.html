@@ -1,49 +1,81 @@
 <section class="panel" id="mappings-panel"
   hx-get="/deals/{{ deal.id }}/panel/mappings" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h2>Mappings</h2>
-    <span class="muted small">client line → GT FSA line</span><span class="spacer"></span>
-    {% set low = state.mapping_log | selectattr("confidence", "equalto", "low") | list %}
-    {% if state.mapping_log %}<span class="pill">{{ state.mapping_log | length }} rows</span>{% endif %}
-    {% if low %}<span class="pill low">{{ low | length }} low confidence</span>{% endif %}
+  {% if state.mapping_log %}
+  {% set low = state.mapping_log | selectattr("confidence", "equalto", "low") | list %}
+  <div class="hd">
+    <div class="filters" role="group" aria-label="Filter lines">
+      <button class="chipbtn" aria-pressed="{{ 'true' if low else 'false' }}" data-f="review">Needs review ({{ low | length }})</button>
+      <button class="chipbtn" aria-pressed="false" data-f="model">Mapped by model ({{ state.mapping_log | selectattr("method", "equalto", "llm") | list | length }})</button>
+      <button class="chipbtn" aria-pressed="false" data-f="unused">Not used ({{ mappings_unused }})</button>
+      <button class="chipbtn" aria-pressed="{{ 'false' if low else 'true' }}" data-f="all">All ({{ state.mapping_log | length }})</button>
+    </div>
+    <span class="sp"></span>
+    <input type="search" placeholder="Search lines…" oninput="mapFilter()" id="map-q" style="width:220px">
   </div>
-  <div class="bd">
-    {% if state.mapping_log %}
-    {% macro row(m) %}
-        <tr>
-          <td>{{ m.source_label }}{% if m.reasoning %}<div class="muted small">{{ m.reasoning }}</div>{% endif %}</td>
-          <td class="mono">{{ m.source.file }}{% if m.source.sheet %} › {{ m.source.sheet }}{% elif m.source.page %} p.{{ m.source.page }}{% endif %}{% if m.source.cell %} {{ m.source.cell }}{% endif %}
-            {% if m.sample %}<div class="muted">{{ m.sample }}</div>{% endif %}</td>
-          <td>
-            <select name="fsa_id" hx-post="/deals/{{ deal.id }}/mappings/{{ m.id | q }}"
-                    hx-target="#mappings-panel" hx-swap="outerHTML">
-              <option value="unmapped" {% if not m.fsa_id or m.fsa_id == 'unmapped' %}selected{% endif %}>— not an input (total / unmapped) —</option>
-              <option value="ignore" {% if m.fsa_id == 'ignore' %}selected{% endif %}>Ignore this line</option>
-              {% for stmt, title in [("pnl", "P&L"), ("bs", "Balance sheet")] %}
-              <optgroup label="{{ title }}">
-              {% for li in line_items if li.statement == stmt %}
-              <option value="{{ li.id }}" {% if m.fsa_id == li.id %}selected{% endif %}>{{ li.label }}{% if state.financials.segment_labels.get(li.id) %}: {{ state.financials.segment_labels[li.id] }}{% endif %}{% if li.is_subtotal %} (total — check only){% endif %}</option>
-              {% endfor %}
-              </optgroup>
-              {% endfor %}
-            </select>
-          </td>
-          <td class="small">{{ m.method | replace("_", " ") | replace("llm", "model") | replace("none", "rule") }}</td>
-          <td><span class="pill {{ m.confidence }}">{{ m.confidence }}</span></td>
-        </tr>
-    {% endmacro %}
-    {% set review = mappings_sorted | rejectattr("method", "in", ["synonym", "client_memory", "user"]) | list %}
-    {% set auto = mappings_sorted | selectattr("method", "in", ["synonym", "client_memory", "user"]) | list %}
-    <table>
-      <thead><tr><th>Source line</th><th>Where</th><th>FSA line</th><th>How</th><th>Confidence</th></tr></thead>
-      <tbody>{% for m in review %}{{ row(m) }}{% endfor %}</tbody>
-    </table>
-    {% if auto %}
-    <details style="margin-top:8px"><summary class="muted small">{{ auto | length }} exact matches (synonyms, saved answers, your overrides)</summary>
-      <table><tbody>{% for m in auto %}{{ row(m) }}{% endfor %}</tbody></table>
-    </details>
-    {% endif %}
-    {% else %}
-    <p class="empty">No mappings yet. They appear here after the Data entry agent runs.</p>
-    {% endif %}
+  <div class="scroll" style="max-height:640px">
+  <table class="map-table">
+    <thead><tr><th>Client line</th><th>Source</th><th style="width:30%">GT FSA line</th><th>How</th><th>Confidence</th><th></th></tr></thead>
+    <tbody>
+    {% for m in mappings_sorted %}
+      {% set unused = not m.fsa_id or m.fsa_id in ("unmapped", "ignore") %}
+      <tr data-conf="{{ m.confidence }}" data-method="{{ m.method }}" data-unused="{{ 1 if unused else 0 }}"
+          data-text="{{ (m.source_label ~ ' ' ~ m.source.file ~ ' ' ~ (m.fsa_id or '')) | lower }}">
+        <td><b style="font-weight:600">{{ m.source_label }}</b>
+          {% if m.reasoning %}<div class="why">{{ m.reasoning }}</div>{% endif %}</td>
+        <td><a class="src" href="/deals/{{ deal.id }}/docs/{{ (file_names.get(m.source.file) or m.source.file) | q }}?focus={{ m.id | q }}">
+          <span class="ext {{ 'pdf' if m.source.page else 'excel' }}">{{ 'pdf' if m.source.page else 'xls' }}</span>
+          <span>{{ m.source.file | truncate(34, True, '…') }}<br><span class="muted">{% if m.source.sheet %}{{ m.source.sheet }} › {{ m.source.cell }}{% elif m.source.page %}page {{ m.source.page }}{% endif %}</span></span></a>
+          {% if m.sample %}<div class="why mono">{{ m.sample }}</div>{% endif %}</td>
+        <td>
+          <select name="fsa_id" class="fsa-pick" data-v="{{ m.fsa_id or 'unmapped' }}"
+                  hx-post="/deals/{{ deal.id }}/mappings/{{ m.id | q }}" hx-target="#mappings-panel" hx-swap="outerHTML">
+            <option value="{{ m.fsa_id or 'unmapped' }}" selected>{{ fsa_labels.get(m.fsa_id or 'unmapped', m.fsa_id) }}</option>
+          </select>
+        </td>
+        <td class="small nowrap">{{ METHOD_LABEL.get(m.method, m.method) }}</td>
+        <td><span class="pill {{ m.confidence }}">{{ m.confidence }}</span></td>
+        <td><button class="btn small" hx-get="/deals/{{ deal.id }}/evidence/mapping?mid={{ m.id | q }}" hx-target="#drawer-body">Evidence</button></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
   </div>
+  <template id="fsa-options">
+    <option value="unmapped">— Not an input (total / unmapped) —</option>
+    <option value="ignore">Ignore this line</option>
+    {% for stmt, title in [("pnl", "P&L"), ("bs", "Balance sheet")] %}
+    <optgroup label="{{ title }}">
+    {% for li in line_items if li.statement == stmt %}<option value="{{ li.id }}">{{ fsa_labels[li.id] }}</option>{% endfor %}
+    </optgroup>
+    {% endfor %}
+  </template>
+  <script>
+    // one shared option list: a row's dropdown is filled the first time it is opened
+    document.querySelectorAll("#mappings-panel .fsa-pick").forEach(sel => {
+      const fill = () => {
+        if (sel.dataset.filled) return;
+        sel.dataset.filled = 1;
+        sel.innerHTML = document.getElementById("fsa-options").innerHTML;
+        sel.value = sel.dataset.v;
+      };
+      ["mousedown", "focus", "keydown", "touchstart"].forEach(ev => sel.addEventListener(ev, fill));
+    });
+    function mapFilter() {
+      const p = document.querySelector("#mappings-panel .chipbtn[aria-pressed=true]");
+      const f = p ? p.dataset.f : "all", q = (document.getElementById("map-q").value || "").toLowerCase();
+      document.querySelectorAll("#mappings-panel tbody tr").forEach(tr => {
+        const ok = f === "all" || (f === "review" && tr.dataset.conf === "low") ||
+                   (f === "model" && tr.dataset.method === "llm") || (f === "unused" && tr.dataset.unused === "1");
+        tr.hidden = !(ok && (!q || tr.dataset.text.includes(q)));
+      });
+    }
+    document.querySelectorAll("#mappings-panel .chipbtn").forEach(b => b.addEventListener("click", () => {
+      document.querySelectorAll("#mappings-panel .chipbtn").forEach(x => x.setAttribute("aria-pressed", x === b));
+      mapFilter();
+    }));
+    mapFilter();
+  </script>
+  {% else %}
+  <div class="bd"><p class="empty">No mappings yet. They appear here after the Data Entry agent runs.</p></div>
+  {% endif %}
 </section>

@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ current.original_name if current else "Documents" }} · {{ deal.name }}{% endblock %}
+{% block crumb %}<span class="crumb"><a href="/">Deals</a> / <a href="/deals/{{ deal.id }}">{{ deal.name }}</a> / Documents</span>{% endblock %}
+{% block nav %}<a href="/">Deals</a><a href="/deals/{{ deal.id }}/docs" class="on">Documents</a><a href="/deals/{{ deal.id }}/log">Run log</a>{% endblock %}
+{% block content %}
+<div class="page-hd" style="margin-top:0">
+  <div><h1>{{ current.original_name if current else "Documents" }}</h1>
+    <p class="sub">Everything the Data Entry agent took from this document, highlighted where it is printed.
+      Hover a highlight to see which GT FSA line it feeds.</p></div>
+  <span class="sp"></span>
+  {% if current %}<a class="btn" href="/deals/{{ deal.id }}/docs/{{ current.name | q }}/raw">⬇&nbsp; Original file</a>{% endif %}
+  <a class="btn" href="/deals/{{ deal.id }}#statements">← Back to the deal</a>
+</div>
+
+<div class="docv">
+  <aside class="side panel">
+    <div class="bd doclist" style="padding:8px">
+      {% for f in docs %}
+        <a href="/deals/{{ deal.id }}/docs/{{ f.name | q }}" class="{{ 'on' if current and f.name == current.name }}">
+          <span class="ext {{ f.kind }}" style="min-width:0;padding:3px 5px;font-size:9.5px">{{ f.ext }}</span>
+          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ f.original_name }}</span>
+          <span class="cnt">{{ f.count or "" }}</span></a>
+        {% if current and f.name == current.name and parts | length > 1 %}
+        <div class="sub">
+          {% for p in parts %}
+            <a href="{{ p.href }}" class="{{ 'on' if p.on }}">{{ p.label }}<span class="cnt">{{ p.count or "" }}</span></a>
+          {% endfor %}
+        </div>
+        {% endif %}
+      {% else %}
+        <p class="muted small" style="padding:8px">No Excel or PDF documents uploaded.</p>
+      {% endfor %}
+    </div>
+  </aside>
+
+  <section>
+    {% if not current %}
+      <p class="empty">Upload documents in the deal workspace first.</p>
+    {% elif grid %}
+      <div class="legend" style="margin-bottom:8px">
+        <span><i style="background:var(--gt-purple-100)"></i>Figure used in the FSA</span>
+        <span><i style="background:var(--gt-teal-050)"></i>Line label, mapped</span>
+        <span><i style="background:var(--warm-100)"></i>Line not used</span>
+        {% if focus_cell %}<span><i style="background:#fff3d6;outline:2px solid var(--gt-coral)"></i>{{ focus_cell }}</span>{% endif %}
+      </div>
+      {% with g = grid, tall = True %}{% include "partials/preview_sheet.html" %}{% endwith %}
+    {% elif pages %}
+      <div class="legend" style="margin-bottom:8px">
+        <span><i style="background:rgba(79,45,127,.12);border:1px solid rgba(79,45,127,.35)"></i>Line with figures used in the FSA (figures boxed)</span>
+        <span><i style="background:rgba(0,164,179,.08);border:1px solid rgba(0,164,179,.35)"></i>Line mapped, figures not used</span>
+        <span><i style="background:rgba(204,196,189,.18);border:1px solid rgba(107,101,103,.25)"></i>Line not used</span>
+      </div>
+      <div class="pages">
+      {% for pv in pages %}
+        <div id="page-{{ pv.page }}">
+          <div class="pg-hd"><b>Page {{ pv.page }}</b><span>{{ pv.boxes | length }} line{{ 's' if pv.boxes | length != 1 }} read</span></div>
+          {% with img = "/deals/" ~ deal.id ~ "/docs/" ~ (current.name | q) ~ "/page/" ~ pv.page ~ ".png" %}{% include "partials/preview_pdf.html" %}{% endwith %}
+        </div>
+      {% endfor %}
+      </div>
+    {% else %}
+      <p class="empty">No preview for this file type.</p>
+    {% endif %}
+  </section>
+
+  <aside class="side xside panel">
+    <div class="hd"><h3>Extracted here</h3><span class="muted small">{{ items | length }} lines</span></div>
+    <div class="scroll">
+      <table class="xlist">
+        <tbody>
+        {% for it in items %}
+          <tr class="{{ 'on' if it.focus }}">
+            <td><a href="#{{ it.anchor }}" onclick="flash('{{ it.anchor }}')">{{ it.label }}</a>
+              <div class="why">{{ it.where }} → <b style="font-weight:600;color:var(--ink-2)">{{ it.fsa }}</b></div></td>
+            <td style="width:1%"><button class="btn small" hx-get="/deals/{{ deal.id }}/evidence/mapping?mid={{ it.mid | q }}" hx-target="#drawer-body">Why</button></td>
+          </tr>
+        {% else %}
+          <tr><td class="muted small">Nothing extracted from this {{ "sheet" if grid else "document" }}.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </aside>
+</div>
+{% endblock %}
+{% block drawer %}
+{% include "partials/drawer.html" %}
+<script>
+  function flash(id) {
+    const el = document.getElementById(id); if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+    el.animate([{ boxShadow: "0 0 0 4px rgba(206,44,44,.7)" }, { boxShadow: "0 0 0 0 rgba(206,44,44,0)" }], { duration: 1400 });
+  }
+  window.addEventListener("load", () => {
+    const f = document.querySelector(".x-focus, .hl.focus");
+    if (f) f.scrollIntoView({ block: "center", inline: "center" });
+  });
+</script>
+{% endblock %}

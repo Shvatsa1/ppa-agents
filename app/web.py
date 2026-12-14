@@ -26,7 +26,9 @@ CLASS_LABEL = {
     "fixed_asset_register": "Fixed asset register",
     "notes": "Notes", "other": "Other",
 }
-templates.env.globals.update(STATUS_LABEL=STATUS_LABEL, CLASS_LABEL=CLASS_LABEL)
+METHOD_LABEL = {"synonym": "GT synonym list", "client_memory": "Saved for this client", "fuzzy": "Close match",
+                "llm": "Model (reasoned)", "user": "Set by analyst", "none": "Rule"}
+templates.env.globals.update(STATUS_LABEL=STATUS_LABEL, CLASS_LABEL=CLASS_LABEL, METHOD_LABEL=METHOD_LABEL)
 
 
 def asset(name: str) -> str:
@@ -37,6 +39,19 @@ def asset(name: str) -> str:
 
 
 templates.env.globals["asset"] = asset
+
+# The firm's logo is kept out of the repo (public). Put it at local/brand/logo.svg on each machine;
+# without it the header shows a plain text wordmark.
+BRAND_LOGO = config.ROOT / "local" / "brand" / "logo.svg"
+
+
+def brand_logo() -> str | None:
+    if not BRAND_LOGO.is_file():
+        return None
+    return f"/brand/logo.svg?v={int(BRAND_LOGO.stat().st_mtime)}"
+
+
+templates.env.globals["brand_logo"] = brand_logo
 templates.env.filters["q"] = lambda s: quote(str(s), safe="")
 
 
@@ -99,6 +114,14 @@ def fsa_line_items() -> list[dict]:
             for li in fsa.catalog()]
 
 
+def fsa_option_labels(state: DealState) -> dict[str, str]:
+    seg = state.financials.segment_labels or {}
+    out = {"unmapped": "— Not an input (total / unmapped) —", "ignore": "Ignore this line"}
+    for li in fsa.catalog():
+        out[li.id] = li.label + (f": {seg[li.id]}" if li.id in seg else "") + (" (total: check only)" if li.is_subtotal else "")
+    return out
+
+
 def fsa_view(state: DealState) -> dict:
     """FSA P&L / BS grids for the preview: inputs from state, subtotals recomputed in Python."""
     fin = state.financials
@@ -133,7 +156,7 @@ def fsa_view(state: DealState) -> dict:
                                   "conf": v.confidence if v else None})
             if li.is_subtotal or any(c["v"] is not None for c in cells):
                 name = (fin.segment_labels or {}).get(li.id)
-                rows.append({"label": name or li.label, "gt_label": li.label if name else None,
+                rows.append({"fid": li.id, "label": name or li.label, "gt_label": li.label if name else None,
                              "sub": li.is_subtotal, "cells": cells})
         if any(not r["sub"] for r in rows):
             view[stmt] = rows
@@ -153,7 +176,12 @@ def summary_view(state: DealState, board: list[dict], open_q: list) -> dict:
     for a in board:
         stages.setdefault(a["stage"], []).append(a)
     built = [a for a in board if a["built"]]
+    fin = state.financials
     return {
+        "agent_error": next((STATUS_LABEL[a["status"]] for a in built if a["status"] in ("error", "blocked")), None),
+        "low_n": sum(1 for m in maps if m.confidence == "low"),
+        "sourced": sum(1 for g in (fin.historicals, fin.projections) for per in g.values()
+                       for v in per.values() if v.sources),
         "files": len(state.files),
         "mapped_pct": round(100 * good / len(maps)) if maps else None,
         "mapped_n": len(maps),
@@ -170,10 +198,52 @@ def summary_view(state: DealState, board: list[dict], open_q: list) -> dict:
     }
 
 
+def view_globals(state: DealState) -> dict:
+    """What every deal page and evidence fragment needs."""
+    return {"state": state, "deal": state.deal,
+            "file_names": {f.original_name: f.name for f in state.files} | {f.name: f.name for f in state.files}}
+
+
+def _question_links(state: DealState) -> dict[str, str]:
+    """Question -> evidence fragment URL, where the question is about one figure or one client line."""
+    out = {}
+    ids = fsa.by_id()
+    for q in state.questions:
+        parts = q.field_path.split(".")
+        base = f"/deals/{state.deal.id}/evidence"
+        if parts[0] == "financials" and len(parts) == 3 and parts[1] in ids:
+            out[q.id] = f"{base}/cell?fid={parts[1]}&period={quote(parts[2], safe='')}"
+        elif q.field_path.startswith("mapping_log."):
+            out[q.id] = f"{base}/mapping?mid={quote(q.field_path[len('mapping_log.'):], safe='')}"
+        elif q.field_path.startswith("financials.checks.src:"):
+            key = q.field_path[len("financials.checks.src:"):].rsplit(":", 1)[0]
+            if any(m.id == key for m in state.mapping_log):
+                out[q.id] = f"{base}/mapping?mid={quote(key, safe='')}"
+    return out
+
+
+def _check_links(state: DealState, names: dict[str, str]) -> dict[str, str]:
+    out = {}
+    for c in state.financials.checks:
+        if c.id.startswith("src:"):
+            key = c.id[4:].rsplit(":", 1)[0] if c.period else c.id[4:]
+            stored = names.get(key.split("|", 1)[0])
+            if stored:
+                out[c.id] = f"/deals/{state.deal.id}/docs/{quote(stored, safe='')}?focus={quote(key, safe='')}"
+    return out
+
+
 def workspace_context(state: DealState) -> dict:
+    from app.evidence import doc_counts
     open_q = [q for q in state.questions if not q.answer]
     board = agent_board(state)
+    g = view_globals(state)
     return {
+        **g,
+        "doc_counts": doc_counts(state),
+        "question_links": _question_links(state),
+        "check_links": _check_links(state, g["file_names"]),
+        "mappings_unused": sum(1 for m in state.mapping_log if not m.fsa_id or m.fsa_id in ("unmapped", "ignore")),
         "summary": summary_view(state, board, open_q),
         "agent_titles": {a["name"]: a["title"] for a in board},
         "state": state, "deal": state.deal, "running": runner.is_running(state.deal.id),
@@ -181,9 +251,11 @@ def workspace_context(state: DealState) -> dict:
         "open_questions": sorted(open_q, key=lambda q: (not q.blocking, q.agent)),
         "answered_questions": [q for q in state.questions if q.answer],
         "line_items": fsa_line_items(),
+        "fsa_labels": fsa_option_labels(state),
         "fsa": fsa_view(state),
         "checks_failed": [c for c in state.financials.checks if c.status == "fail"],
         "checks_passed": sum(1 for c in state.financials.checks if c.status == "pass"),
-        "mappings_sorted": sorted(state.mapping_log, key=lambda m: {"low": 0, "medium": 1, "high": 2}[m.confidence]),
+        "mappings_sorted": sorted(state.mapping_log, key=lambda m: ({"low": 0, "medium": 1, "high": 2}[m.confidence],
+                                                                    m.source.file, m.source.page or 0)),
         "base_label": units.LABELS.get(state.deal.base_unit, state.deal.base_unit),
     }

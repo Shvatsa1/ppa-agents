@@ -1,0 +1,14 @@
+{# expects: g (evidence.sheet_view result), tall (bool) #}
+<div class="xl {% if tall %}tall{% endif %}">
+  <table>
+    <thead><tr><th class="rh"></th>{% for c in g.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in g.rows %}
+      <tr class="{% if row.focus %}frow{% endif %}"><td class="rh">{{ row.n }}</td>
+      {% for c in row.cells %}<td id="c-{{ c.ref }}" class="{{ c.cls }}" {% if c.tip %}title="{{ c.ref }} · {{ c.tip }}"{% endif %}>{{ c.v }}</td>{% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if g.truncated %}<p class="muted small" style="margin:6px 0 0">Showing the first 400 rows.</p>{% endif %}

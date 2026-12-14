@@ -1,0 +1,35 @@
+<section class="panel" id="checks-panel"
+  hx-get="/deals/{{ deal.id }}/panel/checks" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  {% set checks = state.financials.checks %}
+  {% if checks %}
+  <div class="hd">
+    <span class="pill pass">{{ checks_passed }} passed</span>
+    {% if checks_failed %}<span class="pill fail">{{ checks_failed | length }} failed</span>{% endif %}
+    <span class="sp"></span><span class="muted small">Tolerances from config/checks.yaml</span>
+  </div>
+  <div class="scroll" style="max-height:520px">
+  <table>
+    <thead><tr><th></th><th>Check</th><th>Year</th><th class="r">Expected</th><th class="r">Found</th><th class="r">Difference</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for c in checks | sort(attribute="status") %}
+      {% if c.status != "pass" or loop.index <= 400 %}
+      <tr class="check-row" {% if c.status == "pass" %}data-pass="1"{% endif %}>
+        <td><span class="dot {{ c.status }}"></span></td>
+        <td class="nowrap"><b style="font-weight:600">{{ c.name }}</b></td>
+        <td>{{ c.period or "" }}</td>
+        <td class="r nowrap">{{ c.expected | num(2) if c.expected is not none else "" }}</td>
+        <td class="r nowrap">{{ c.actual | num(2) if c.actual is not none else "" }}</td>
+        <td class="r nowrap {% if c.status == 'fail' %}err{% endif %}">{{ c.diff | num(2) if c.diff is not none else "" }}</td>
+        <td class="small">{{ c.message }}
+          {% set link = check_links.get(c.id) %}
+          {% if link %}<div><a class="btn link small" href="{{ link }}">Show in the document →</a></div>{% endif %}</td>
+      </tr>
+      {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="bd"><p class="empty">Checks run with the Data Entry agent: balance sheet balances, P&amp;L subtotals, client totals and years.</p></div>
+  {% endif %}
+</section>

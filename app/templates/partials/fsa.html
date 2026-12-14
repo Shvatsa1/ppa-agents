@@ -1,87 +1,92 @@
 <section class="panel" id="fsa-panel"
   hx-get="/deals/{{ deal.id }}/panel/fsa" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h2>FSA preview</h2>
-    {% if fsa %}<span class="muted small">{{ fsa.unit }} · subtotals recomputed, as the workbook formulas do</span>{% endif %}
-    <span class="spacer"></span>
-    {% if state.financials.checks %}
-      <span class="pill high">{{ checks_passed }} checks passed</span>
-      {% if checks_failed %}<span class="pill blocking">{{ checks_failed | length }} failed</span>{% endif %}
-    {% endif %}
-  </div>
-  <div class="bd">
   {% if fsa and fsa.grids %}
-    {% if checks_failed %}
-    <div class="callout bad">
-      {% for c in checks_failed[:6] %}<div>✗ {{ c.message }}</div>{% endfor %}
-      {% if checks_failed | length > 6 %}<div class="muted small">… and {{ checks_failed | length - 6 }} more (see the Checks sheet)</div>{% endif %}
+  <div class="hd">
+    <div class="seg" role="tablist">
+      {% for stmt, title in [("pnl", "FSA P&L"), ("bs", "FSA Balance sheet")] if stmt in fsa.grids %}
+      <button role="tab" data-stmt="{{ stmt }}" aria-selected="{{ 'true' if loop.first else 'false' }}"
+              onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.setAttribute('aria-selected', b===this));
+                       document.querySelectorAll('#fsa-panel [data-grid]').forEach(g=>g.hidden = g.dataset.grid!=='{{ stmt }}')">{{ title }}</button>
+      {% endfor %}
+      {% if state.financials.note_splits %}
+      <button role="tab" aria-selected="false"
+              onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.setAttribute('aria-selected', b===this));
+                       document.querySelectorAll('#fsa-panel [data-grid]').forEach(g=>g.hidden = g.dataset.grid!=='notes')">Note breakdowns</button>
+      {% endif %}
     </div>
-    {% endif %}
-    {% for stmt, title in [("pnl", "FSA-PL"), ("bs", "FSA -BS")] if stmt in fsa.grids %}
-    <details {% if loop.first %}open{% endif %} class="fsa">
-      <summary><strong>{{ title }}</strong></summary>
+    <span class="sp"></span>
+    <div class="legend">
+      <span>{{ fsa.unit }}</span>
+      <span><i style="background:var(--warm-050);border:1px solid var(--warm-200)"></i>Projection (E)</span>
+      <span><i style="border-bottom:2px solid var(--gt-yellow)"></i>Low confidence</span>
+      <span>Click a figure for its evidence</span>
+    </div>
+  </div>
+  {% for stmt in ["pnl", "bs"] if stmt in fsa.grids %}
+  <div data-grid="{{ stmt }}" {% if not loop.first %}hidden{% endif %}>
+    <div class="scroll fsa-table">
+    <table class="grid-num">
+      <thead><tr><th>GT FSA line item</th>{% for p in fsa.periods %}<th class="r {% if p.endswith('E') %}est{% endif %}">{{ p }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for r in fsa.grids[stmt] if r.sub or r.cells | rejectattr("v", "none") | list %}
+        <tr class="{% if r.sub %}sub{% endif %}">
+          <td>{{ r.label }}{% if r.gt_label %} <span class="muted small">({{ r.gt_label }})</span>{% endif %}</td>
+          {% for c in r.cells %}
+            {% set p = fsa.periods[loop.index0] %}
+            <td class="c {% if p.endswith('E') %}est{% endif %}">
+              {% if c.v is not none %}
+              <button class="cellbtn {% if c.conf == 'low' %}low{% endif %}" title="{{ c.tip }}"
+                      hx-get="/deals/{{ deal.id }}/evidence/cell?fid={{ r.fid }}&period={{ p }}" hx-target="#drawer-body">{{ c.v | num }}</button>
+              {% else %}<span class="cellbtn empty">·</span>{% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+      {% if stmt == "bs" %}
+        <tr class="chk"><td>Check: total assets − (equity + liabilities)</td>
+        {% for b in fsa.balance %}<td class="{% if b|abs > 0.05 %}badc{% else %}okc{% endif %}" style="padding:8px 12px">{{ "✓ balances" if b|abs <= 0.05 else b | num }}</td>{% endfor %}</tr>
+      {% endif %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  {% endfor %}
+
+  {% set splits = state.financials.note_splits %}
+  {% if splits %}
+  <div data-grid="notes" hidden class="bd">
+    <p class="muted small" style="margin-top:0">A face line is replaced by its note lines only in years where they add up to it
+      (checked in Python). Greyed years kept the face amount.</p>
+    {% for sp in splits %}
+    <div class="split">
+      <div class="split-hd">
+        <b>{{ sp.face_label }}</b> <span class="muted small">{{ sp.face_where }}</span>
+        <span class="muted">→</span> <b>{{ sp.note_ref }}</b> <span class="muted small">{{ sp.note_title }}</span>
+        <span class="sp"></span>
+        {% if sp.status == "split" %}<span class="pill high">split · adds up</span>
+        {% elif sp.status == "partial" %}<span class="pill low">split except {{ sp.kept_periods | join(", ") }}</span>
+        {% else %}<span class="pill blocking">kept as one line · note doesn't add up</span>{% endif %}
+      </div>
       <div class="scroll">
       <table class="grid-num">
-        <thead><tr><th>Line item</th>{% for p in fsa.periods %}<th class="r {% if p.endswith('E') %}est{% endif %}">{{ p }}</th>{% endfor %}</tr></thead>
+        <thead><tr><th>Note line</th><th>GT FSA line</th>{% for p in fsa.periods if p.endswith("A") %}<th class="r">{{ p }}</th>{% endfor %}</tr></thead>
         <tbody>
-        {% for r in fsa.grids[stmt] if r.sub or r.cells | rejectattr("v", "none") | list %}
-          <tr class="{% if r.sub %}sub{% endif %}">
-            <td>{{ r.label }}{% if r.gt_label %} <span class="muted small">({{ r.gt_label }})</span>{% endif %}</td>
-            {% for c in r.cells %}
-              <td class="r {% if c.conf == 'low' %}lowc{% endif %}" title="{{ c.tip }}">{{ c.v | num }}</td>
+        {% for l in sp.lines %}
+          <tr><td>{{ l.label }}</td>
+            <td>{{ l.fsa_label }}{% if l.fsa_id != sp.face_fsa %} <span class="pill brand">moved</span>{% endif %}</td>
+            {% for p in fsa.periods if p.endswith("A") %}
+              <td class="r {% if p in sp.kept_periods %}muted{% endif %}">{{ l["values"].get(p) | num }}</td>
             {% endfor %}
           </tr>
         {% endfor %}
-        {% if stmt == "bs" %}
-          <tr class="chk"><td>Check: assets − (equity + liabilities)</td>
-          {% for b in fsa.balance %}<td class="r {% if b|abs > 0.05 %}badc{% else %}okc{% endif %}">{{ "✓" if b|abs <= 0.05 else b | num }}</td>{% endfor %}</tr>
-        {% endif %}
         </tbody>
       </table>
       </div>
-    </details>
+    </div>
     {% endfor %}
-    <p class="muted small" style="margin:8px 0 0">Hover a number to see its source cell. Columns marked E are projections.
-      GT rows with no figures are hidden here (they stay in the workbook).</p>
-
-    {% set splits = state.financials.note_splits %}
-    {% if splits %}
-    <details class="fsa" open>
-      <summary><strong>From the notes to accounts</strong>
-        <span class="muted small">· {{ splits | length }} face line{{ 's' if splits | length != 1 }} broken down into GT's rows</span></summary>
-      {% for sp in splits %}
-      <div class="split">
-        <div class="split-hd">
-          <b>{{ sp.face_label }}</b> <span class="muted small">on the face ({{ sp.face_where }})</span>
-          <span class="muted">→</span> <b>{{ sp.note_ref }}</b> <span class="muted small">{{ sp.note_title }}</span>
-          <span class="spacer"></span>
-          {% if sp.status == "split" %}<span class="pill high">split, adds up</span>
-          {% elif sp.status == "partial" %}<span class="pill low">split except {{ sp.kept_periods | join(", ") }}</span>
-          {% else %}<span class="pill blocking">kept as one line: note doesn't add up</span>{% endif %}
-        </div>
-        <div class="scroll">
-        <table class="grid-num">
-          <thead><tr><th>Note line</th><th>GT FSA row</th>{% for p in fsa.periods if p.endswith("A") %}<th class="r">{{ p }}</th>{% endfor %}</tr></thead>
-          <tbody>
-          {% for l in sp.lines %}
-            <tr><td>{{ l.label }}</td>
-              <td>{{ l.fsa_label }}{% if l.fsa_id != sp.face_fsa %} <span class="pill brand">moved</span>{% endif %}
-                <span class="muted small">· {{ l.method }}</span></td>
-              {% for p in fsa.periods if p.endswith("A") %}
-                <td class="r {% if p in sp.kept_periods %}muted{% endif %}">{{ l["values"].get(p) | num }}</td>
-              {% endfor %}
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table>
-        </div>
-      </div>
-      {% endfor %}
-      <p class="muted small" style="margin:8px 0 0">A face line is replaced by its note lines only in years where they
-        add up to it (checked in Python). Greyed years kept the face amount. Change a GT row in the Line mapping tab.</p>
-    </details>
-    {% endif %}
-  {% else %}
-    <p class="empty">Run the Data entry agent to see the client's figures in GT's FSA layout.</p>
-  {% endif %}
   </div>
+  {% endif %}
+  {% else %}
+  <div class="bd"><p class="empty">Run the Data Entry agent to see the client's figures in GT's FSA layout.</p></div>
+  {% endif %}
 </section>
