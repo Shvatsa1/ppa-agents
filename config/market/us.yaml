@@ -1,0 +1,75 @@
+# US prices and EDGAR facts. This file has sources and tag names, not market levels.
+# Weekly returns follow spec 03: a week ends on Friday (last session on or before
+# that Friday), and the return is a simple return between adjacent Fridays.
+
+lookbacks_years: [2, 3, 5]
+week_ending: friday
+return_type: simple
+# Chart `close` is split-adjusted and is the series used for returns, matching the
+# India pack (splits and bonuses, not dividends). `adj_close` is kept and is not
+# used for the slope. Market value of equity uses `close` on the as-of date.
+returns_field: close
+equity_field: close
+# FRED prints the index to two decimals. A Yahoo close within this of FRED counts as the same level.
+index_match_abs: 0.02
+history_pad_days: 10
+
+fred:
+  url: "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+
+yahoo:
+  chart_url: "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+  interval: 1d
+  retries: 4
+
+sec:
+  tickers_url: "https://www.sec.gov/files/company_tickers.json"
+  facts_url: "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+  retries: 4
+
+# Official index first. Yahoo is the fallback, and the only source when FRED has no series.
+indices:
+  SP500:
+    fred: SP500
+    yahoo: "^GSPC"
+    label: "S&P 500"
+  NASDAQCOM:
+    fred: NASDAQCOM
+    yahoo: "^IXIC"
+    label: "Nasdaq Composite"
+  RUT:
+    fred: null
+    yahoo: "^RUT"
+    label: "Russell 2000"
+  DJI:
+    fred: null
+    yahoo: "^DJI"
+    label: "Dow Jones Industrial Average"
+
+# Debt tags the sum is allowed to use. The code picks one side of each pair so a
+# total and its parts are never both added. The result lists the tags it summed.
+debt_tags:
+  long_term_total: LongTermDebt
+  long_term_noncurrent: LongTermDebtNoncurrent
+  long_term_current: LongTermDebtCurrent
+  # Used when the filing tags long-term debt together with capital leases, which
+  # is the line some registrants use instead of LongTermDebt. Parts before the total.
+  long_term_and_lease: LongTermDebtAndCapitalLeaseObligations
+  long_term_and_lease_current: LongTermDebtAndCapitalLeaseObligationsCurrent
+  long_term_and_lease_including_current: LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities
+  short_term: ShortTermBorrowings
+  debt_current: DebtCurrent
+  commercial_paper: CommercialPaper
+  notes_and_loans: NotesAndLoansPayable
+  other_short_term: OtherShortTermBorrowings
+finance_lease_tags:
+  total: FinanceLeaseLiability
+  noncurrent: FinanceLeaseLiabilityNoncurrent
+  current: FinanceLeaseLiabilityCurrent
+shares_tags:
+  - EntityCommonStockSharesOutstanding
+  - CommonStockSharesOutstanding
+cash_tags:
+  - CashAndCashEquivalentsAtCarryingValue
+  - CashAndCashEquivalents
+  - Cash
