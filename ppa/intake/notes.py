@@ -141,6 +141,7 @@ def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[s
             by_num.setdefault(b.number, []).append(b)
     out: dict[str, NoteBlock] = {}
     used: set[int] = set()
+    face_files = {t.file for t in face_tables}
     for t in face_tables:
         for row in t.rows:
             if row.note and not re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", row.note.strip()):
@@ -154,8 +155,10 @@ def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[s
             cands = [b for b in cands if b.total] or cands     # the note's main table ends in its total
             same_file = [b for b in cands if b.table.file == t.file]   # a note explains its own document
             if not same_file:
-                # notes filed separately from the statements: only a note whose total is this very amount
-                equal = [b for b in cands if _same_amount(b, row)]
+                # notes filed separately from the statements: only a note whose total is this very amount.
+                # A note inside another set of statements (next year's annual report) explains those
+                # statements, even where its comparative column equals this one: it is never borrowed.
+                equal = [b for b in cands if b.table.file not in face_files and _same_amount(b, row)]
                 if equal:
                     out[row.key] = equal[0]
                     used.add(id(equal[0]))

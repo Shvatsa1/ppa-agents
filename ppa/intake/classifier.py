@@ -28,6 +28,11 @@ _CONTENT_RULES: dict[str, list[str]] = {
                  "financing activities"],
     "order_book": ["order value", "unexecuted", "backlog", "order book", "po number", "purchase order"],
     "headcount": ["designation", "grade", "headcount", "ctc", "employee code", "date of joining"],
+    # revenue by customer: an account column beside geography, currency or vertical columns. A P&L that
+    # mentions "revenue from contracts with customers" scores one of these at most, and more P&L words.
+    "customer_list": ["customer name", "client name", "account name", "account (", "customer id", "client id",
+                      "sold to", "bill to", "ccy", "geo", "vertical", "by customer", "customer-wise",
+                      "customer wise", "top customers"],
 }
 
 
@@ -38,6 +43,8 @@ def classify_sheet(name: str, first_col: list[str], texts: list[str]) -> tuple[s
 
     blob = " ".join(first_col + texts[:300]).lower()
     scores = {cls: sum(1 for kw in kws if kw in blob) for cls, kws in _CONTENT_RULES.items()}
+    if scores.get("customer_list", 0) < 2:
+        scores["customer_list"] = 0     # one customer word is common in a plan or a note; a list shows several
     best, hits = max(scores.items(), key=lambda kv: kv[1])
 
     if by_name and (by_name == best or hits == 0):

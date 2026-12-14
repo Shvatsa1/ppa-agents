@@ -123,3 +123,35 @@ def test_a_draft_date_on_a_cover_sheet_is_not_a_year_end(tmp_path):
     plan["A1"], plan["B1"], plan["C1"] = "As at", "31-Mar-2025", "31-Mar-2026"
     book.save(path)
     assert year_ends_in_workbook(path) == ["03-31"]
+
+
+def test_a_later_reports_note_never_breaks_down_an_earlier_reports_line():
+    """Next year's report repeats this year's figure as its comparative. Its note explains its own
+    statement; it is not borrowed by the earlier report's statement for the shared year."""
+    from ppa.intake.notes import NoteBlock, link
+    from ppa.intake.tables import SourceRow, SourceTable
+
+    def face(file, values):
+        row = SourceRow(key=f"{file}|r", label="Employee benefits expense", values=values, cells={}, note="18")
+        return SourceTable(file=file, sheet=None, page=1, orientation="columns", unit=None,
+                           unit_evidence=None, periods=list(values), rows=[row], classification="pnl")
+
+    older = face("report_2025.pdf", {"FY25A": 100.0, "FY24A": 90.0})
+    newer = face("report_2026.pdf", {"FY26A": 120.0, "FY25A": 100.0})
+    note_table = SourceTable(file="report_2026.pdf", sheet=None, page=9, orientation="columns", unit=None,
+                             unit_evidence=None, periods=["FY26A", "FY25A"], classification="notes")
+    total = SourceRow(key="n|t", label="Total", values={"FY26A": 120.0, "FY25A": 100.0}, cells={})
+    block = NoteBlock(table=note_table, heading="18. Employee benefits expense", number="18",
+                      title="Employee benefits expense", lines=[], total=total)
+    linked = link([older, newer], [block])
+    assert linked == {"report_2026.pdf|r": block}
+
+
+def test_a_customer_revenue_export_is_a_customer_list_and_a_plan_is_not():
+    from ppa.intake.classifier import classify_sheet
+    header = ["Account (as exported)", "Geo / vertical", "CCY", "FY25 amount", "INR mn"]
+    texts = header + ["Ties to revenue from operations in the audited accounts."]
+    assert classify_sheet("Latest year", header, texts)[0] == "customer_list"
+    # a plan's revenue build that names customers once stays out of the customer list
+    plan = ["Revenue build", "Top customers growth", "Revenue from operations", "EBITDA"]
+    assert classify_sheet("Rev build", plan, plan)[0] != "customer_list"
