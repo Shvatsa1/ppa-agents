@@ -11,7 +11,8 @@
     <li class="{{ 'done' if s.mapped_n else '' }}"><a href="#statements"><span class="n">4</span>Financial statements</a></li>
     <li class="{{ 'attn' if s.low_n else ('done' if s.mapped_n else '') }}"><a href="#mapping"><span class="n">5</span>Line mapping<span class="badge">{% if s.low_n %}{{ s.low_n }} to review{% elif s.mapped_n %}{{ s.mapped_n }}{% endif %}</span></a></li>
     <li class="{{ 'attn' if s.checks_fail else ('done' if s.checks_pass else '') }}"><a href="#checks"><span class="n">6</span>Checks<span class="badge">{% if s.checks_fail %}{{ s.checks_fail }} failed{% elif s.checks_pass %}{{ s.checks_pass }} pass{% endif %}</span></a></li>
-    <li class="{{ 'done' if state.output_workbook else '' }}"><a href="#output"><span class="n">7</span>Output workbook</a></li>
+    <li class="{{ 'done' if results | selectattr('body') | list else '' }}"><a href="#results"><span class="n">7</span>Valuation agents</a></li>
+    <li class="{{ 'done' if state.output_workbook else '' }}"><a href="#output"><span class="n">8</span>Output workbook</a></li>
   </ol>
   {% if s.mapped_n %}
   <div class="meta">

@@ -235,6 +235,7 @@ def _check_links(state: DealState, names: dict[str, str]) -> dict[str, str]:
 
 def workspace_context(state: DealState) -> dict:
     from app.evidence import doc_counts
+    from app.results import results_view
     open_q = [q for q in state.questions if not q.answer]
     board = agent_board(state)
     g = view_globals(state)
@@ -258,4 +259,5 @@ def workspace_context(state: DealState) -> dict:
         "mappings_sorted": sorted(state.mapping_log, key=lambda m: ({"low": 0, "medium": 1, "high": 2}[m.confidence],
                                                                     m.source.file, m.source.page or 0)),
         "base_label": units.LABELS.get(state.deal.base_unit, state.deal.base_unit),
+        "results": results_view(state, board),
     }

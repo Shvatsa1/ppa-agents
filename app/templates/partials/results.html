@@ -1,0 +1,40 @@
+<section class="panel" id="results-panel"
+  hx-get="/deals/{{ deal.id }}/panel/results" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  <div class="bd">
+  {% for p in results %}
+    <article class="agent-result" id="result-{{ p.name }}">
+      <h3>{{ p.title }} <span class="pill {{ p.status }}"><span class="dot {{ p.status }}"></span>{{ STATUS_LABEL[p.status] }}</span></h3>
+      {% if p.body %}
+        {% if p.body.figures %}
+        <div class="kv" style="margin:6px 0 10px">
+          {% for f in p.body.figures %}
+          <span title="{{ f.tip }}"><strong>{{ f.label }}:</strong> <span class="mono">{{ f.text }}</span>{% if f.unit %} {{ f.unit }}{% endif %}
+            {% if f.status in ("suggested", "pending") %}<span class="pill low">{{ f.status }}</span>{% endif %}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if p.body.table %}
+        <details{% if p.body.table.rows | length <= 12 %} open{% endif %}>
+          <summary class="muted small">{{ p.body.table.rows | length }} row{{ 's' if p.body.table.rows | length != 1 }}</summary>
+          <table>
+            <thead><tr>{% for c in p.body.table.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+            <tbody>
+            {% for row in p.body.table.rows %}
+              <tr>{% for v in row %}<td class="{% if loop.index > 1 and (v is number or (v is string and v[:1] in '0123456789(–-')) %}r mono{% endif %}">{{ v if v is not none else "" }}</td>{% endfor %}</tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          {% if p.body.table.more %}<p class="muted small">{{ p.body.table.more }} more in the workbook.</p>{% endif %}
+        </details>
+        {% endif %}
+        {% set failed = p.body.checks | selectattr("status", "equalto", "fail") | list %}
+        {% if failed %}
+        <ul class="small">{% for c in failed %}<li><span class="pill fail">fail</span> {{ c.message }}</li>{% endfor %}</ul>
+        {% endif %}
+      {% else %}
+        <p class="empty">No results yet.</p>
+      {% endif %}
+    </article>
+  {% endfor %}
+  </div>
+</section>

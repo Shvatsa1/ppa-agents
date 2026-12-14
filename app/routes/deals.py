@@ -11,7 +11,7 @@ from ppa.state.models import DealMeta, RunEvent
 
 router = APIRouter()
 
-PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration", "summary", "checks"}
+PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration", "summary", "checks", "results"}
 
 
 def _load(deal_id: str):
