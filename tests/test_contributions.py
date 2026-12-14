@@ -192,3 +192,59 @@ def test_write_model_saves_the_assembled_workbook(tmp_path, monkeypatch):
     assert "copied_cells" not in report
     assert "inputs" not in report
     assert "Stored results for 0 formula cell(s)" in report["notes"][-1]
+
+
+def test_a_dated_heading_sets_the_fiscal_year_end_and_fy_labels_do_not(tmp_path, monkeypatch):
+    from openpyxl import Workbook
+    from ppa.orchestrator.fye import year_ends_in_workbook
+    from ppa.orchestrator.step import ensure_fiscal_year_end
+    from ppa.state.models import FileRecord
+    import ppa.config
+
+    book = Workbook()
+    book.active.append(["Particulars", "FY24", "FY23"])
+    book.active.append(["Turnover", 1, 2])
+    labels = tmp_path / "labels.xlsx"
+    book.save(labels)
+    assert year_ends_in_workbook(labels) == []
+
+    dated = Workbook()
+    ws = dated.active
+    ws.append(["Statement of Profit and Loss for the year ended 31 March 2024"])
+    ws.append(["Particulars", "31-Mar-2024", "31-Mar-2023"])
+    path = tmp_path / "dated.xlsx"
+    dated.save(path)
+    assert year_ends_in_workbook(path) == ["03-31"]
+    from pathlib import Path
+    messy = Path("fixtures/synthetic/acme_minimal/acme_financials_messy.xlsx")
+    assert year_ends_in_workbook(messy) == ["03-31"]
+
+    monkeypatch.setattr(ppa.config, "DATA_DIR", tmp_path)
+    uploads = tmp_path / "uploads" / "acme01"
+    uploads.mkdir(parents=True)
+    stored = uploads / "dated.xlsx"
+    stored.write_bytes(path.read_bytes())
+    state = DealState(deal=DealMeta(id="acme01", name="Acme", currency="INR", base_unit="INR_mn"),
+                      files=[FileRecord(name="dated.xlsx", original_name="dated.xlsx", kind="excel",
+                                        size_bytes=stored.stat().st_size, role="client_data")])
+    ensure_fiscal_year_end(state)
+    assert state.deal.fiscal_year_end == "03-31"
+    assert not any(q.field_path == "deal.fiscal_year_end" and not q.answer for q in state.questions)
+
+    state.deal.fiscal_year_end = "12-31"
+    ensure_fiscal_year_end(state)
+    assert state.deal.fiscal_year_end == "12-31"
+
+
+def test_deal_create_does_not_require_a_fiscal_year_end(tmp_path, monkeypatch, capsys):
+    import ppa.config
+    monkeypatch.setattr(ppa.config, "DATA_DIR", tmp_path)
+    from ppa.__main__ import main
+    assert main(["deal", "create", "--name", "Acme", "--valuation-date", "2025-03-31"]) == 0
+    deal_id = capsys.readouterr().out.strip()
+    from ppa.state import store
+    state = store.load(deal_id)
+    assert state.deal.fiscal_year_end is None
+    assert state.deal.currency == "INR"
+    assert state.deal.base_unit == "INR_mn"
+    assert state.deal.valuation_date == "2025-03-31"

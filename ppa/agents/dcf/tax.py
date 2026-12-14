@@ -320,16 +320,36 @@ def _sum_pool(rows: list[dict]) -> dict:
     return first
 
 
-def exceptional_by_period(projections: dict, periods: list[str]) -> dict[str, dict]:
-    """Projected exceptional items as positive amounts (the DCF row subtracts them)."""
+def exceptional_by_period(projections: dict, periods: list[str],
+                          base_unit: str | None = None) -> dict[str, dict]:
+    """Projected exceptional items as positive amounts (the DCF row subtracts them).
+
+    With `base_unit`, a stated same-currency scale is converted. A missing unit is kept and
+    marked `guess`. A different currency is marked `fx` and is not a usable amount.
+    """
+    from ppa.intake.units import FACTORS, convert
     line = (projections or {}).get("exceptional_items") or {}
     out: dict[str, dict] = {}
     for period, raw in line.items():
         amount = number_of(raw)
         if amount is None or amount == 0:
             continue
-        out[period] = {
-            "value": abs(amount),
+        unit = raw.get("unit") if isinstance(raw, dict) else getattr(raw, "unit", None)
+        basis = None
+        foreign = None
+        shown = abs(amount)
+        if base_unit and unit and unit in FACTORS and unit != base_unit:
+            if unit.split("_")[0] != base_unit.split("_")[0]:
+                basis = "fx"
+                foreign = unit.split("_")[0]
+                shown = None
+            else:
+                shown = abs(convert(amount, unit, base_unit))
+                basis = "clear"
+        elif base_unit and not unit:
+            basis = "guess"
+        entry = {
+            "value": shown,
             "period": period,
             "column": period_column(period, periods),
             "status": "suggested",
@@ -337,6 +357,11 @@ def exceptional_by_period(projections: dict, periods: list[str]) -> dict[str, di
             "reasoning": "Projected exceptional items. A positive amount reduces EBIT.",
             "sources": sources_of(raw),
         }
+        if basis:
+            entry["unit_basis"] = basis
+        if foreign:
+            entry["foreign"] = foreign
+        out[period] = entry
     return out
 
 

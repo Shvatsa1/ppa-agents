@@ -54,6 +54,17 @@ def pct_label(decimal: float) -> str:
     return f"{text}%"
 
 
+def inflation_year(series: dict[int, float], year: int) -> tuple[float | None, str]:
+    """The valuation year's inflation, or the latest earlier year the file actually has."""
+    if year in series:
+        return series[year], str(year)
+    earlier = [y for y in series if y < year]
+    if not earlier:
+        return None, str(year)
+    chosen = max(earlier)
+    return series[chosen], str(chosen)
+
+
 def inflation_for_rule(series: dict[int, float], year: int, rule: str) -> tuple[float | None, str]:
     """`(percent, year label)`. `average_next_5` needs all five years; a gap returns None."""
     if rule == "valuation_year":

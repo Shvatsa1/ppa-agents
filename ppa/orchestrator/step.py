@@ -295,8 +295,18 @@ def infer_fye_hint(state: DealState) -> str | None:
 
 
 def ensure_fiscal_year_end(state: DealState) -> None:
-    """One blocking question when the deal has no fiscal year-end. No default is stored."""
+    """Store a year-end the uploaded statements show. Ask only when none of them does.
+
+    A value already on the deal (typed with `--fye`, or answered) is left as it is.
+    """
     if state.deal.fiscal_year_end:
+        state.questions = [q for q in state.questions
+                           if q.answer or q.field_path != "deal.fiscal_year_end"]
+        return
+    from ppa.orchestrator.fye import year_end_from_uploads
+    derived = year_end_from_uploads(state)
+    if derived:
+        state.deal.fiscal_year_end = derived
         state.questions = [q for q in state.questions
                            if q.answer or q.field_path != "deal.fiscal_year_end"]
         return

@@ -145,16 +145,16 @@ class ComparablesAgent(Agent):
         option_lines = _option_lines(included, settings, profile, reader)
 
         peer_texts = _texts(state, "peers")
-        approved = bool(settings.get("auto_approve")) or bool(peer_texts) and is_approve(peer_texts[-1])
+        edited = any(any(peer_edits(text)) for text in peer_texts)
         if len(included) < int(settings["min_peers"]):
             _ask(questions, self._follow(
                 state, "few_peers", "comparables.selected", True,
                 f"Only {len(included)} peers remain; at least {settings['min_peers']} are required. "
                 "Add symbols on the peer-set question, for example +ABCD.",
                 None, lambda _text: False))
-        if not approved and candidates:
+        if candidates:
             _ask(questions, self._follow(
-                state, "peers", "comparables.selected", True,
+                state, "peers", "comparables.selected", False,
                 _peer_text(included, [c for c in candidates if c.get("status") == "excluded"]),
                 ["Approve"], is_approve))
         if included and not _texts(state, "beta_settings"):
@@ -183,10 +183,17 @@ class ComparablesAgent(Agent):
                 candidate["stale_balance_sheet"] = True
 
         blocking = any(q.blocking for q in questions)
-        status = "filled" if approved and not blocking and ub is not None and de is not None else "suggested"
+        ready = (not blocking and ub is not None and de is not None
+                 and len(included) >= int(settings["min_peers"]))
+        status = "overridden" if ready and edited else "filled" if ready else "suggested"
         reasoning = (f"{settings['selection_stat']} of {len(included)} peers; "
                      f"{settings['default_window_years']}y {settings['beta_type']} vs {index_used}")
         sources = _sources(reader, included, as_of)
+        if status == "overridden":
+            sources = [*sources, {"file": "consultant", "quote": "peer list edited"}]
+        elif status == "filled" and not settings.get("auto_approve"):
+            names = ", ".join(c["symbol"] for c in included)
+            sources = [*sources, {"file": "default", "quote": f"peer list: {names}"}]
         selected = {}
         if ub is not None:
             selected["unlevered_beta"] = _val(ub, status, reasoning, sources)

@@ -1,9 +1,9 @@
 """Cost of equity and WACC inputs.
 
-Market rates come from the local pack. Judgement inputs stay unanswered until the consultant
-confirms them, and only filled or overridden values are written to the model. Questions are
-not blocking: a blank premium cell is zero in GT's formulas, and the pending-input list is
-where the gap is shown.
+Market rates come from the local pack. A judgement input with no consultant answer is
+written as a default (source file "default") and the existing question stays open so an
+answer replaces it. Questions that mean a file is missing stay as they are. None of them
+block the agent.
 """
 from __future__ import annotations
 
@@ -122,25 +122,26 @@ class WaccAgent(Agent):
         rf, tenors = self._yields(root, as_of, cfg, questions, notes)
         erp, erp_ref = self._erp(root, as_of, questions, notes)
         billing, countries = self._billing(state, ctx, cfg, as_of, answered, questions, notes, checks)
-        crp = self._crp(root, as_of, cfg, countries, questions, notes)
-        irp = self._irp(root, as_of, cfg, countries, answered, questions, notes)
+        crp = self._crp(root, as_of, cfg, countries, state, questions, notes)
+        irp = self._irp(root, as_of, cfg, countries, state.deal.currency, answered, questions, notes)
         size = self._choice("wacc:size_premium", "wacc.size_premium", answered, questions,
                             cfg.get("size_premium_options") or [],
-                            "What size premium should be added to the cost of equity? "
-                            "There is no default. Enter one of the options, or another percentage.",
+                            "What size premium should be added to the cost of equity?",
                             "size premium")
         facts = _csrp_facts(state)
-        csrp = self._csrp(state, ctx, facts, answered, cfg, questions, notes)
+        csrp = self._csrp(answered, cfg, questions)
         interest = self._interest(state, ctx)
         kd = self._kd(answered, cfg, crp, irp, billing, interest, questions)
-        policy = self._policy(policy_cfg, answered, questions, notes)
+        policy = self._policy(policy_cfg, cfg, state.deal.currency, answered, questions, notes)
 
         out = {
             "rf": rf, "rf_tenors": tenors, "erp": erp, "erp_reference": erp_ref,
             "crp": crp, "irp": irp, "billing": billing, "size_premium": size,
             "csrp": csrp, "csrp_facts": facts, "kd_addon": kd, "policy": policy,
-            "irp_year_rule": answered.get("wacc:irp_year") or cfg.get("irp_year_rule"),
-            "irp_year_rule_note": None if cfg.get("irp_year_rule") else
+            "irp_year_rule": answered.get("wacc:irp_year") or cfg.get("irp_year_rule")
+            or ("valuation_year" if isinstance(irp, dict) and irp.get("year") else None),
+            "irp_year_rule_note": None if cfg.get("irp_year_rule") or (
+                isinstance(irp, dict) and irp.get("year")) else
             "Inflation year rule is not confirmed by GT.",
         }
         out = {k: v for k, v in out.items() if v is not None}
@@ -204,7 +205,7 @@ class WaccAgent(Agent):
 
     def _erp(self, root, as_of, questions, notes):
         row = _pick_erp(_erp_rows(), as_of)
-        reference = {"damodaran_implied": None, "month": None}
+        reference = {"damodaran_implied": None, "month": None, "file": None}
         if root is not None:
             path = rates.edition_on_or_before(rates.files_named(root, "damodaran_histimpl_"), as_of)
             if path is None:
@@ -213,17 +214,26 @@ class WaccAgent(Agent):
             if path is not None:
                 implied = rates.parse_implied_erp(path, as_of)
                 if implied:
-                    reference = {"damodaran_implied": implied[1], "month": implied[0]}
+                    reference = {"damodaran_implied": implied[1], "month": implied[0], "file": path.name}
         if row is None:
-            extra = ""
             if reference["damodaran_implied"] is not None:
-                extra = (f" Damodaran's implied equity risk premium for {reference['month']} is "
-                         f"{reference['damodaran_implied']:.2f}%. That is information only, not a default.")
-            else:
-                extra = " Damodaran's implied equity risk premium is not in the market data for this date."
+                questions.append(_q(
+                    "wacc:erp", "wacc.erp",
+                    "No equity risk premium in the Kroll table covers this valuation date."))
+                notes.append(
+                    f"Equity risk premium is Damodaran's implied premium for {reference['month']} "
+                    f"({reference['file']}). The Kroll table has no row.")
+                erp = _val(
+                    float(reference["damodaran_implied"]), "%", "filled",
+                    f"Damodaran implied equity risk premium for {reference['month']}. "
+                    "The Kroll table has no row on or before the valuation date.",
+                    [_src(reference["file"], f"Damodaran implied {reference['month']} "
+                                             f"{reference['damodaran_implied']}")])
+                return erp, reference
             questions.append(_q(
                 "wacc:erp", "wacc.erp",
-                "No equity risk premium in the Kroll table covers this valuation date." + extra))
+                "No equity risk premium in the Kroll table covers this valuation date. "
+                "Damodaran's implied equity risk premium is not in the market data for this date."))
             notes.append("No ERP row on or before the valuation date.")
             return None, reference
         source = str(row.get("source") or "config/market/erp.yaml")
@@ -398,7 +408,7 @@ class WaccAgent(Agent):
                 notes.append("A billing quote did not appear in the document and was dropped.")
         return None, quotes
 
-    def _crp(self, root, as_of, cfg, countries, questions, notes):
+    def _crp(self, root, as_of, cfg, countries, state, questions, notes):
         if root is None:
             return None
         paths = rates.files_named(root, "damodaran_ctryprem_")
@@ -427,6 +437,7 @@ class WaccAgent(Agent):
                 first, "decimal", "filled", f"{meta.get('country')} in {path.name}, column {column}.",
                 [_src(path.name, meta.get("country"))])
         if not countries.get("ready"):
+            self._deal_country_crp(out, table, path, column, cfg, state, questions)
             return out
         grouped = countries.get("grouped") or {}
         if not grouped and countries.get("second") is None:
@@ -469,29 +480,38 @@ class WaccAgent(Agent):
                     [_src(path.name, ", ".join(sorted(grouped)))])
         return out
 
-    def _irp(self, root, as_of, cfg, countries, answered, questions, notes):
+    def _deal_country_crp(self, out, table, path, column, cfg, state, questions):
+        """Write Damodaran's premium for the deal currency's country when billing has not named one."""
+        if out.get("currency2"):
+            return
+        code = (state.deal.currency or "INR").upper()
+        meta = (cfg.get("currencies") or {}).get(code) or {}
+        country = meta.get("country") or ""
+        reference = (cfg.get("currencies") or {}).get(cfg.get("reference_currency") or "USD") or {}
+        if not country or country == (reference.get("country") or cfg.get("reference_country")):
+            return
+        value = rates.lookup_country(table, country)
+        if value is None:
+            questions.append(_q(
+                "wacc:crp_country", "wacc.crp.currency2",
+                f"The Damodaran table ({path.name}) has no row for {country} "
+                f"in the column '{column}'."))
+            return
+        out["currency2"] = _val(
+            value, "decimal", "filled",
+            f"{country} in {path.name}, column {column}.",
+            [_src(path.name, country)])
+
+    def _irp(self, root, as_of, cfg, countries, deal_currency, answered, questions, notes):
         rule = answered.get("wacc:irp_year") or cfg.get("irp_year_rule")
         note_needed = cfg.get("irp_year_rule") in (None, "")
         if root is None:
-            if note_needed and "wacc:irp_year" not in answered:
-                questions.append(_q(
-                    "wacc:irp_year", "wacc.irp",
-                    "Which inflation year should be used: valuation_year, valuation_year_plus_5, "
-                    "or average_next_5 (the mean of the five years after the valuation year)? "
-                    "The IMF file is not available yet, so nothing will be written until both the "
-                    "rule and the file are in.",
-                    options=list(compute.YEAR_RULES)))
             return {"edition": None, "year": None, "year_rule": rule}
         path = rates.edition_on_or_before(rates.files_named(root, "imf_weo_"), as_of)
         if path is None:
             questions.append(_q(
                 "wacc:irp_file", "wacc.irp",
                 "No IMF World Economic Outlook edition dated on or before the valuation date is in the pack."))
-            if note_needed and "wacc:irp_year" not in answered:
-                questions.append(_q(
-                    "wacc:irp_year", "wacc.irp",
-                    "Which inflation year should be used once the IMF file is available?",
-                    options=list(compute.YEAR_RULES)))
             return {"edition": None, "year": None, "year_rule": rule}
         table = rates.parse_imf_weo(path)
         edition = rates.parse_edition(path.stem)
@@ -508,17 +528,19 @@ class WaccAgent(Agent):
             series["currency2"] = _blended_inflation(table, currencies, grouped)
         elif countries.get("ready"):
             series["currency2"] = {y: 0.0 for y in range(as_of.year, as_of.year + 8)}
-        preview = _inflation_preview(series, as_of.year)
-        if note_needed and "wacc:irp_year" not in answered:
+        elif (deal_currency or "INR").upper() != (reference or "USD").upper():
+            series["currency2"] = _iso_series(
+                table, currencies.get((deal_currency or "INR").upper()))
+        use_default_year = note_needed and "wacc:irp_year" not in answered
+        if use_default_year:
             questions.append(_q(
                 "wacc:irp_year", "wacc.irp",
-                "Which inflation year should be used? Nothing is written until you answer. "
-                + preview,
+                "Which inflation year should be used?",
                 options=list(compute.YEAR_RULES)))
+        if not rule and not use_default_year:
             return {"edition": edition.isoformat() if edition else path.name, "year": None, "year_rule": None}
-        if not rule:
-            return {"edition": edition.isoformat() if edition else path.name, "year": None, "year_rule": None}
-        out = {"edition": edition.isoformat() if edition else path.name, "year_rule": rule}
+        out = {"edition": edition.isoformat() if edition else path.name,
+               "year_rule": "valuation_year" if use_default_year else rule}
         for key, data in series.items():
             if (key == "currency2" and countries.get("ready") and not countries.get("second")
                     and not (countries.get("grouped") or {})):
@@ -531,15 +553,20 @@ class WaccAgent(Agent):
                     "wacc:irp_country", f"wacc.irp.{key}",
                     f"The IMF file ({path.name}) has no inflation series for {key.replace('currency', 'currency ')}."))
                 continue
-            value, label = compute.inflation_for_rule(data, as_of.year, rule)
+            if use_default_year:
+                value, label = compute.inflation_year(data, as_of.year)
+                shown = "valuation_year" if label == str(as_of.year) else f"latest earlier year {label}"
+            else:
+                value, label = compute.inflation_for_rule(data, as_of.year, rule)
+                shown = rule
             if value is None:
                 questions.append(_q(
                     "wacc:irp_year_data", f"wacc.irp.{key}",
-                    f"The IMF file has no inflation for {label} ({rule})."))
+                    f"The IMF file has no inflation for {label} ({shown})."))
                 continue
             out[key] = _val(value, "%", "overridden" if answered.get("wacc:irp_year") else "filled",
-                            f"IMF {path.name}, {rule}, {label}.",
-                            [_src(path.name, f"{rule} {label} {value}")])
+                            f"IMF {path.name}, {shown}, {label}.",
+                            [_src(path.name, f"{shown} {label} {value}")])
             out["year"] = label
         return out
 
@@ -555,9 +582,10 @@ class WaccAgent(Agent):
                         [_src("consultant", answered[qid])])
         labels = [compute.pct_label(x) for x in opts]
         questions.append(_q(qid, path, text, options=labels))
-        return None
+        return _val(0.0, "decimal", "filled", f"Default {label}.",
+                    [_src("default", f"{label} 0")])
 
-    def _csrp(self, state, ctx, facts, answered, cfg, questions, notes):
+    def _csrp(self, answered, cfg, questions):
         options = [float(x) for x in (cfg.get("csrp_options") or [])]
         if "wacc:csrp" in answered:
             rate = _match_option(answered["wacc:csrp"], options)
@@ -568,17 +596,13 @@ class WaccAgent(Agent):
                 return None
             return _val(rate, "decimal", "overridden", "Consultant's answer.",
                         [_src("consultant", answered["wacc:csrp"])])
-        suggestion, confidence, reasoning = self._suggest_csrp(state, ctx, facts, options, notes)
         labels = [compute.pct_label(x) for x in options]
-        text = ("What company-specific risk premium should be used? It is not written into the model "
-                "until you confirm it.")
-        if suggestion is not None:
-            text += f" A suggestion of {compute.pct_label(suggestion)} is stored for review. {reasoning}"
-        questions.append(_q("wacc:csrp", "wacc.csrp", text, options=labels))
-        if suggestion is None:
-            return _val(None, "decimal", "pending", "No suggestion yet.", confidence="low")
-        return _val(suggestion, "decimal", "suggested", reasoning or "Suggested from the measured facts.",
-                    confidence=confidence)
+        questions.append(_q(
+            "wacc:csrp", "wacc.csrp",
+            "What company-specific risk premium should be used?",
+            options=labels))
+        return _val(0.0, "decimal", "filled", "Default company-specific risk premium.",
+                    [_src("default", "company-specific risk premium 0")])
 
     def _suggest_csrp(self, state, ctx, facts, options, notes):
         if not options:
@@ -652,33 +676,40 @@ class WaccAgent(Agent):
             text += f" A document states: \"{interest}\" That is information only."
         questions.append(_q("wacc:kd_addon", "wacc.kd_addon", text,
                             options=[compute.pct_label(x) for x in options]))
-        return None
+        return _val(0.0, "decimal", "filled", "Default cost-of-debt add-on.",
+                    [_src("default", "cost-of-debt add-on 0")])
 
-    def _policy(self, policy_cfg, answered, questions, notes):
+    def _policy(self, policy_cfg, cfg, currency, answered, questions, notes):
+        india = (currency or "").upper() == "INR"
+        defaults = (cfg.get("india_method") or {}) if india else {}
+        method = "India method" if india else "default"
         fields = []
         for key, group in compute.POLICY_FIELDS:
             if group is None:
                 raw = policy_cfg.get(key)
                 path = f"policy.{key}"
+                fallback = defaults.get(key, 0)
             else:
                 raw = (policy_cfg.get(group) or {}).get(key)
                 path = f"policy.{group}.{key}"
-            fields.append((key, group, path, raw))
+                fallback = (defaults.get(group) or {}).get(key, 0)
+            fields.append((key, group, path, raw, fallback))
         out = {"premium_over_wacc": {}}
         pending_labels = []
         pending_index = []
-        for index, (key, group, path, raw) in enumerate(fields):
+        for index, (key, group, path, raw, fallback) in enumerate(fields):
             if raw is not None:
                 node = _val(float(raw), "decimal", "filled", "Value from the GT policy file.",
                             [_src("config/gt_policy.yaml", path)])
             else:
                 pending_labels.append(compute.POLICY_LABELS[index])
                 pending_index.append((key, group))
-                node = None
+                node = _val(float(fallback), "decimal", "filled",
+                            f"{method}. Spec 04 states no figure for this input.",
+                            [_src("default", method)])
             if group is None:
-                if node:
-                    out[key] = node
-            elif node:
+                out[key] = node
+            else:
                 out["premium_over_wacc"][key] = node
         if not pending_index:
             return out

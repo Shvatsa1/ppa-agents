@@ -54,6 +54,7 @@ class DcfAgent(Agent):
 
         adjustments, adj_question, adj_notes = _resolve_adjustments(state, periods)
         notes.extend(adj_notes)
+        questions.extend(_projection_unit_questions(state, adjustments))
         if adj_question is not None:
             questions.append(adj_question)
         if flag("DCF_WRITE_ADJUSTMENT_LABELS", False) and any(
@@ -324,9 +325,41 @@ def _resolve_loss(state, findings):
     return value, question, notes
 
 
+def _projection_unit_questions(state, adjustments) -> list[Question]:
+    """Drop a foreign-currency figure. A missing unit is kept and asked about."""
+    guessed = False
+    foreign = None
+    where = "the projections"
+    for row in adjustments:
+        by = row.get("by_period") or {}
+        drop = [period for period, val in by.items() if val.get("unit_basis") == "fx"]
+        for period, val in by.items():
+            if val.get("unit_basis") == "guess":
+                guessed = True
+            if val.get("foreign"):
+                foreign = val["foreign"]
+            for src in val.get("sources") or []:
+                if src.get("file"):
+                    where = src["file"]
+        for period in drop:
+            by.pop(period, None)
+    out = []
+    deal = state.deal.currency or "INR"
+    if guessed:
+        out.append(_q(
+            "dcf:projection_unit", "financials.projections", False,
+            f"What unit are the figures in {where} in? No unit caption was found."))
+    if foreign:
+        out.append(_q(
+            "dcf:projection_fx", "financials.projections", False,
+            f"This amount is in {foreign}. How many {deal} is 1 {foreign}?"))
+    return out
+
+
 def _resolve_adjustments(state, periods):
     answer = _answered(state, "dcf:adjustments")
-    exceptional = tax.exceptional_by_period(state.financials.projections, periods)
+    base = state.deal.base_unit or "INR_mn"
+    exceptional = tax.exceptional_by_period(state.financials.projections, periods, base)
     rows = []
     if exceptional:
         rows.append({"row": tax.ADJUSTMENT_ROWS[0], "label": "Exceptional items",

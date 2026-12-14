@@ -4,7 +4,8 @@ from datetime import date
 from ppa.agents.consideration_fv.parsing import (
     nearest_tenor, parse_date, parse_money, pv_factor, quote_in_text, years_between,
 )
-from ppa.agents.consideration_fv.part_a import AGENT, build_part_a, load_settings
+from ppa.agents.consideration_fv.part_a import AGENT, _to_base, build_part_a, load_settings
+from ppa.agents.consideration_fv.part_b import _unit_question
 from ppa.excel.contributions import excel_serial
 from ppa.state.models import Consideration, ConsiderationItem, DealMeta, DealState, Question, SourceRef, Val
 
@@ -149,6 +150,15 @@ def test_final_working_capital_true_up_is_signed_and_a_peg_is_not_written():
     out = build_part_a(state, [None, None, None], [None, None, None], SETTINGS)
     assert not any(r["cell"] == "C85" for r in out["rows"])
     assert any(q.id == f"{AGENT}:wc_trueup" for q in out["questions"])
+
+
+def test_a_stated_crore_amount_is_converted_and_a_bare_number_is_asked():
+    assert _to_base(2, "INR_crore", "INR_mn") == (20.0, "INR_mn")
+    assert _to_base(2, "USD_mn", "INR_mn") == (2, "USD_mn")
+    question = _unit_question([{"bare": True, "quotes": [{"file": "exhibit.pdf"}]}])
+    assert question is not None and not question.blocking
+    assert question.text == "What unit are the figures in exhibit.pdf in? No unit caption was found."
+    assert _unit_question([{"bare": False, "quotes": []}]) is None
 
 
 def test_settings_default_to_acquirer_cost_of_debt():

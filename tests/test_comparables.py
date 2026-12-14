@@ -241,7 +241,7 @@ def test_run_fills_median_beta_and_the_sheet_formula(tmp_path):
     assert any(row["cell"] == "CK19" for row in report.written)
 
 
-def test_without_approval_the_selection_cells_stay_blank(tmp_path):
+def test_the_agents_own_peer_list_is_written_without_approval(tmp_path):
     dates, index, stock = _market()
     agent = ComparablesAgent()
     agent.reader = FakeReader(dates, index, stock)
@@ -249,10 +249,15 @@ def test_without_approval_the_selection_cells_stay_blank(tmp_path):
     state = _state(dates[-1])
     result = agent.run(state, _ctx(tmp_path, MockProvider({"target profile": PROFILE}),
                                    peers=["P001", "P002", "P003", "P004"]))
-    assert result.updates["comparables"]["selected"]["unlevered_beta"]["status"] == "suggested"
-    assert any(q.id == "comparables:peers" and q.blocking for q in result.questions)
+    selected = result.updates["comparables"]["selected"]["unlevered_beta"]
+    assert selected["status"] == "filled"
+    assert any(s.get("file") == "default" and s.get("quote", "").startswith("peer list:")
+               for s in selected["sources"])
+    peers = next(q for q in result.questions if q.id == "comparables:peers")
+    assert not peers.blocking
     apply_result(state, agent, result)
-    assert all(w.cell not in ("CK19", "CJ19") for w in model_writes(state))
+    written = {w.cell for w in model_writes(state)}
+    assert "CK19" in written and "CJ19" in written
 
 
 def test_an_unverified_quote_drops_the_peer(tmp_path):

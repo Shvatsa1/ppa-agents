@@ -59,6 +59,9 @@ def build_part_b(state, ctx, settings: dict, kd_rates: list[float | None], model
         return _attach_fixed_cost({**empty, "questions": questions, "notes": notes}, state)
 
     tranches = [_interpret(t, corpus, state) for t in raw]
+    unit_q = _unit_question(tranches)
+    if unit_q is not None:
+        questions.append(unit_q)
     _assign_years(tranches)
     _mark_extras(tranches)
     questions.append(_table_question(tranches))
@@ -252,7 +255,24 @@ def _interpret(raw, corpus: str, state) -> dict:
         "max_amount_text": raw.max_amount_text,
         "payout_rule_text": raw.payout_rule_text,
         "confidence": "high" if ok else "low",
+        "bare": any(item.get("bare") for item in money.values() if isinstance(item, dict)),
     }
+
+
+def _unit_question(tranches: list[dict]) -> Question | None:
+    """A bare number was scaled as major units. The cell is filled; the question stays open."""
+    if not any(t.get("bare") for t in tranches):
+        return None
+    where = "the earn-out exhibit"
+    for tranche in tranches:
+        for quote in tranche.get("quotes") or []:
+            name = quote.get("file") if isinstance(quote, dict) else None
+            if name:
+                where = name
+                break
+    return Question(
+        id=f"{AGENT}:unit", agent=AGENT, field_path="consideration_fv.tranches", blocking=False,
+        text=f"What unit are the figures in {where} in? No unit caption was found.")
 
 
 def _assign_years(tranches: list[dict]) -> None:
