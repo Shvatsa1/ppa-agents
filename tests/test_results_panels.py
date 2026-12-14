@@ -94,3 +94,23 @@ def test_an_empty_or_odd_section_shows_status_and_never_breaks_the_page(monkeypa
     r = TestClient(app).get("/deals/rp2/panel/results")
     assert r.status_code == 200 and "No results yet." in r.text
     assert "Valuation agents" in TestClient(app).get("/deals/rp2").text
+
+
+def test_a_figure_opens_its_evidence_and_never_shows_a_local_path():
+    store.create_deal(DealMeta(id="rp3", name="Example"))
+    with store.edit("rp3") as st:
+        st.agents["wacc"] = AgentState(status="done")
+        st.wacc = {"rf": {"value": 4.5, "unit": "%", "confidence": "high", "status": "filled", "set_by": "wacc",
+                          "reasoning": "last observation on the valuation date",
+                          "sources": [{"file": "C:\\\\data\\\\market\\\\pack.sqlite", "quote": "series 4.5"},
+                                      {"file": "C:\\\\data\\\\tables\\\\premiums.xlsx", "quote": "Country A"}]}}
+    c = TestClient(app)
+    panel = c.get("/deals/rp3/panel/results").text
+    assert "/evidence/figure?path=wacc.rf" in panel
+    r = c.get("/deals/rp3/evidence/figure", params={"path": "wacc.rf", "label": "Risk-free rate", "agent": "WACC"})
+    assert r.status_code == 200
+    assert "Risk-free rate" in r.text and "4.50%" in r.text and "last observation" in r.text
+    assert "premiums.xlsx" in r.text and "series 4.5" in r.text
+    assert "C:\\" not in r.text and "pack.sqlite" not in r.text and "market" not in r.text
+    assert c.get("/deals/rp3/evidence/figure", params={"path": "deal.name"}).status_code == 404
+    assert c.get("/deals/rp3/evidence/figure", params={"path": "wacc.nothing"}).status_code == 404

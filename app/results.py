@@ -97,13 +97,15 @@ def _tip(v: dict) -> str:
     return " · ".join(p for p in parts if p)[:400]
 
 
-def _fig(label: str, v: Any, unit: str | None = None) -> dict | None:
+def _fig(label: str, v: Any, unit: str | None = None, path: str | None = None) -> dict | None:
+    """One figure. `path` is where the Val sits in the deal state; when given, the figure opens its
+    evidence (sources, reasoning) in the drawer."""
     v = _val(v)
     if v is None or v.get("value") is None:
         return None
     u = unit if unit is not None else v.get("unit")
     shown_unit = "" if u in ("decimal", "%", "x", "", None, "count") else units.LABELS.get(u, u)
-    return {"label": label, "text": fmt(v["value"], u), "unit": shown_unit,
+    return {"label": label, "text": fmt(v["value"], u), "unit": shown_unit, "path": path,
             "tip": _tip(v), "status": v.get("status"), "confidence": v.get("confidence")}
 
 
@@ -161,7 +163,7 @@ def comparables(state) -> dict | None:
         rows.append([sym, x.get("name") or "", x.get("similarity"), fmt(unl.get(sym), "x"), fmt(de, "x"),
                      "Included" if included(x) else "Excluded",
                      (x.get("reason") if included(x) else x.get("exclusion_reason") or x.get("reason")) or ""])
-    figures = _figs(_fig("Unlevered beta", sel.get("unlevered_beta"), "x"), _fig("D/E", sel.get("de"), "x"))
+    figures = _figs(_fig("Unlevered beta", sel.get("unlevered_beta"), "x", "comparables.selected.unlevered_beta"), _fig("D/E", sel.get("de"), "x", "comparables.selected.de"))
     if s:
         figures.append({"label": "Beta settings", "unit": "",
                         "text": f"{s.get('default_window_years')} years, {c.get('index_used') or s.get('index')}, "
@@ -179,12 +181,13 @@ def wacc(state) -> dict | None:
         return None
     crp = w.get("crp") or {}
     figures = _figs(
-        _fig("Risk-free rate", w.get("rf")),
-        _fig("Equity risk premium", w.get("erp")),
-        _fig("Size premium", w.get("size_premium")),
-        _fig("Company-specific risk premium", w.get("csrp")),
-        _fig("Country risk premium", crp.get("currency1") if isinstance(crp, dict) else None),
-        _fig("Cost of debt add-on", w.get("kd_addon")),
+        _fig("Risk-free rate", w.get("rf"), path="wacc.rf"),
+        _fig("Equity risk premium", w.get("erp"), path="wacc.erp"),
+        _fig("Size premium", w.get("size_premium"), path="wacc.size_premium"),
+        _fig("Company-specific risk premium", w.get("csrp"), path="wacc.csrp"),
+        _fig("Country risk premium", crp.get("currency1") if isinstance(crp, dict) else None,
+             path="wacc.crp.currency1"),
+        _fig("Cost of debt add-on", w.get("kd_addon"), path="wacc.kd_addon"),
     )
     rows = _readback_rows(w.get("readback") or {})
     table = {"cols": ["", "Sheet", "Value"], "rows": rows, "more": 0} if rows else None
@@ -204,7 +207,8 @@ def consideration_fv(state) -> dict | None:
             pv = _val(t.get("fair_value") or t.get("present_value"))
             rows.append([t.get("label") or t.get("type") or "", fmt((_val(t.get("amount")) or {}).get("value")),
                          t.get("due_date") or "", fmt(pv.get("value")) if pv else ""])
-    return {"figures": _figs(_fig("Consideration at fair value", c.get("total_fair_value"))),
+    return {"figures": _figs(_fig("Consideration at fair value", c.get("total_fair_value"),
+                                     path="consideration_fv.total_fair_value")),
             "table": {"cols": ["Payment", "Amount", "Due", "Fair value"], "rows": rows, "more": 0} if rows else None,
             "checks": _checks(c.get("checks"))}
 
@@ -215,8 +219,10 @@ def customer_contracts(state) -> dict | None:
     if not c.get("rows") and not c.get("total_stub"):
         return None
     stub = c.get("stub") or {}
-    figures = _figs(_fig("Order book in the stub period", c.get("total_stub")),
-                    _fig("Order book after the stub period", c.get("total_beyond_stub")))
+    figures = _figs(_fig("Order book in the stub period", c.get("total_stub"),
+                         path="intangibles.customer_contracts.total_stub"),
+                    _fig("Order book after the stub period", c.get("total_beyond_stub"),
+                         path="intangibles.customer_contracts.total_beyond_stub"))
     if stub.get("start"):
         figures.append({"label": "Stub period", "unit": "",
                         "text": f"{stub['start']} to {stub.get('end')}", "tip": "", "status": None})
@@ -237,9 +243,12 @@ def customer_relationships(state) -> dict | None:
     years = [str(y) for y in c.get("years") or []]
     r = c.get("rates") or {}
     figures = _figs(_fig("Customers", len(customers), "count"),
-                    _fig("Attrition, average", r.get("attrition_avg")),
-                    _fig("Attrition used", r.get("attrition_used")),
-                    _fig("Renewal probability", r.get("renewal_probability")))
+                    _fig("Attrition, average", r.get("attrition_avg"),
+                         path="intangibles.customer_relationships.rates.attrition_avg"),
+                    _fig("Attrition used", r.get("attrition_used"),
+                         path="intangibles.customer_relationships.rates.attrition_used"),
+                    _fig("Renewal probability", r.get("renewal_probability"),
+                         path="intangibles.customer_relationships.rates.renewal_probability"))
     last = years[-1] if years else None
 
     def latest(cu):
@@ -286,8 +295,8 @@ def dcf(state) -> dict | None:
     d = state.dcf or {}
     if not d:
         return None
-    figures = _figs(_fig("IRR", d.get("irr"), "decimal"), _fig("Tax rate", d.get("tax_rate")),
-                    _fig("Opening tax loss", d.get("opening_tax_loss")))
+    figures = _figs(_fig("IRR", d.get("irr"), "decimal", "dcf.irr"), _fig("Tax rate", d.get("tax_rate"), path="dcf.tax_rate"),
+                    _fig("Opening tax loss", d.get("opening_tax_loss"), path="dcf.opening_tax_loss"))
     rb = d.get("readback") or {}
     named = {k: v for k, v in (rb.items() if isinstance(rb, dict) else []) if k in _DCF_CELLS}
     rows = _readback_rows({_DCF_CELLS[k]: v for k, v in named.items()})
@@ -321,3 +330,23 @@ def results_view(state, board: list[dict]) -> list[dict]:
             body = None
         out.append({"name": a["name"], "title": a["title"], "status": a["status"], "body": body})
     return out
+
+
+def figure_at(state, path: str) -> tuple[dict | None, list]:
+    """The Val stored at a dotted path of the deal state (dicts or models), and the open questions whose
+    field path is on it. None when the path does not lead to a Val."""
+    obj: Any = state
+    for part in path.split("."):
+        if obj is None:
+            break
+        obj = obj.get(part) if isinstance(obj, dict) else getattr(obj, part, None)
+    if hasattr(obj, "model_dump"):
+        obj = obj.model_dump(mode="json")
+    v = _val(obj)
+    if v is None:
+        return None, []
+    head = path.rsplit(".", 1)[0]
+    qs = [q for q in state.questions if not q.answer and q.field_path and
+          (q.field_path == path or q.field_path.startswith(path + ".") or path.startswith(q.field_path + ".")
+           or q.field_path == head)]
+    return v, qs

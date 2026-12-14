@@ -39,6 +39,49 @@ def cell(request: Request, deal_id: str, fid: str, period: str):
     return templates.TemplateResponse(request, "partials/evidence.html", {**view_globals(state), "ev": ev})
 
 
+def _outside_source(ref: SourceRef) -> dict:
+    """A source that is not an uploaded document (a market-data series, a published table, a default). Only
+    the name a reader can recognise is shown: never a folder path, and never our own data store's name."""
+    from pathlib import PureWindowsPath
+    name = PureWindowsPath(ref.file or "").name
+    if name.lower().endswith((".sqlite", ".db", ".json", ".jsonl", ".parquet")) or name in ("default", "consultant"):
+        name = ""
+    return {"file": name, "sheet": ref.sheet, "cell": ref.cell, "page": ref.page, "quote": ref.quote}
+
+
+# Agent sections a figure in the Valuation agents panels may point into.
+_FIGURE_ROOTS = ("comparables.", "wacc.", "consideration_fv.", "dcf.", "intangibles.")
+
+
+@router.get("/deals/{deal_id}/evidence/figure", response_class=HTMLResponse)
+def figure(request: Request, deal_id: str, path: str, label: str = "", agent: str = ""):
+    """A valuation agent's figure: its value, the agent's reasoning, and each source, with the uploaded
+    document opened at the cell or page where it was read."""
+    from app.results import figure_at, fmt
+    if not path.startswith(_FIGURE_ROOTS):
+        raise HTTPException(404, "Unknown figure")
+    state = _load(deal_id)
+    v, questions = figure_at(state, path)
+    if v is None:
+        raise HTTPException(404, "Unknown figure")
+    cache: dict = {}
+    files, other = [], []
+    for i, raw in enumerate(v.get("sources") or []):
+        try:
+            ref = raw if isinstance(raw, SourceRef) else SourceRef.model_validate(raw)
+        except Exception:
+            continue
+        if E.file_record(state, ref.file):
+            files.append(E.source_view(state, E.loc_of(ref), cache, preview=i < 4))
+        else:
+            other.append(_outside_source(ref))
+    unit = v.get("unit")
+    ctx = {**view_globals(state), "label": label or path.rsplit(".", 1)[-1], "agent": agent,
+           "text": fmt(v.get("value"), unit), "v": v, "files": files, "other": other, "questions": questions,
+           "unit_label": "" if unit in ("decimal", "%", "x", None, "") else E.units.LABELS.get(unit, unit)}
+    return templates.TemplateResponse(request, "partials/evidence_figure.html", ctx)
+
+
 @router.get("/deals/{deal_id}/evidence/mapping", response_class=HTMLResponse)
 def mapping(request: Request, deal_id: str, mid: str):
     state = _load(deal_id)

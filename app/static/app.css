@@ -360,3 +360,12 @@ body.drawer-open .drawer-veil { opacity: 1; pointer-events: auto; }
 .check-row td:nth-child(2) { width: 170px; }
 .check-row td:last-child { min-width: 380px; }
 .deals tr.rowlink { cursor: pointer; }
+
+/* Valuation agents: figure tiles that open their evidence */
+.figs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.fig-tile, .fig-tile.cellbtn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left;
+  padding: 10px 12px; border: 1px solid var(--warm-200); border-radius: var(--radius); background: #fff; }
+.fig-tile .k { font-size: 12px; color: var(--muted); }
+.fig-tile .v { font-size: 18px; font-weight: 600; color: var(--gt-purple-dark); font-variant-numeric: tabular-nums; }
+.fig-tile .v small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.fig-tile.cellbtn.active .k, .fig-tile.cellbtn.active .v, .fig-tile.cellbtn.active .v small { color: #fff; }
