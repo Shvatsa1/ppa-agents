@@ -1419,6 +1419,18 @@ class DataEntryAgent(Agent):
                       "check the open mapping questions first."),
                 options=["Re-check after I fix the mappings", "Accept the difference (explain in the notes)"]))
         bal = [c for c in fails if c.id.startswith("bal:")]
+        # A plan year with only one side of the balance sheet (capex and working capital, no equity or
+        # liabilities) is how business plans usually look, not a mis-read: noted, not blocking.
+        half_plan = [c for c in bal if _is_plan_period(c.period) and (not c.actual or not c.expected)]
+        bal = [c for c in bal if c not in half_plan]
+        if half_plan:
+            periods = ", ".join(c.period for c in half_plan)
+            out.append(Question(
+                id=_qid("check", "balance_plan"), agent=self.name, field_path="financials.checks.balance_plan",
+                blocking=False,
+                text=(f"The plan gives only one side of the balance sheet for {periods}, so those years do not "
+                      "balance. The difference stays visible in the BS Check row."),
+                options=["Accept as is", "I will upload a full projected balance sheet"]))
         if bal:
             detail = "; ".join(f"{c.period}: assets {reconcile.fmt(c.actual)} vs equity + liabilities "
                                f"{reconcile.fmt(c.expected)}" for c in bal)
@@ -1490,3 +1502,8 @@ class DataEntryAgent(Agent):
                                 text=text, blocking=False,
                                 options=[f"{li.label} [{li.id}]" for li in cands] + ["Ignore this line [ignore]"]))
         return out
+
+
+def _is_plan_period(period: str | None) -> bool:
+    """FY26E, FY27B, FY28P, FY29F: a projected year. FY25A and dates are not."""
+    return bool(period) and bool(re.fullmatch(r"(?:FY)?\d{2,4}[EPBF]", str(period).strip(), re.I))

@@ -615,7 +615,10 @@ def parse_implied_erp(path: Path, as_of: date) -> tuple[str, float] | None:
     for i, (values, _) in enumerate(rows[:30]):
         heads = [_header(v) for v in values]
         years = [n for n, h in enumerate(heads) if h in ("year", "date", "month")]
-        prems = [n for n, h in enumerate(heads) if "implied" in h and ("premium" in h or "erp" in h)]
+        implied = [n for n, h in enumerate(heads) if "implied" in h and ("premium" in h or "erp" in h)]
+        # Damodaran's headline premium is the FCFE one (cash yield incl. buybacks). The DDM column (dividends
+        # only) runs far lower, and the risk-adjusted / smoothed variants are alternatives, not the headline.
+        prems = sorted(implied, key=lambda n: _implied_rank(heads[n]))
         if not prems:
             prems = [n for n, h in enumerate(heads) if h in ("erp", "implied premium", "implied erp")]
         if years and prems:
@@ -638,6 +641,16 @@ def parse_implied_erp(path: Path, as_of: date) -> tuple[str, float] | None:
     if best is None:
         return None
     return best[1], best[2]
+
+
+def _implied_rank(head: str) -> int:
+    if "fcfe" in head and not any(w in head for w in ("risk", "smooth", "adjust")):
+        return 0
+    if "ddm" in head or "dividend" in head:
+        return 3
+    if "fcfe" in head:
+        return 2
+    return 1
 
 
 def _period_cell(value) -> tuple[date, str] | None:
