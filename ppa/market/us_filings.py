@@ -4,13 +4,13 @@ The User-Agent is `SEC_USER_AGENT` in `local/.env`. If it is unset, nothing is
 requested. The value is a contact string and is never written into code, config
 or an error message.
 
-Total debt uses the tags in `config/market/us.yaml`. A total and its parts are
-never both added: long-term debt is the two parts when both are tagged, otherwise
-the total; short-term borrowings are added beside that; `DebtCurrent` is added
-only when it is not repeating the current portion already counted. Finance-lease
-liabilities are added when tagged (current and noncurrent, otherwise the total).
-Operating leases are not debt. Every number keeps its tag, accession, period end
-and form.
+Total debt uses the tags in `config/market/us.yaml`, taken from the latest
+10-K or 10-Q filed on or before the date. A total and its parts are never both
+added. Where a filing tags long-term debt together with capital leases, that
+line is used and finance leases are not added again. Commercial paper is added
+when no broader short-term line already includes it; notes and loans payable
+are that broader line when they are at least as large as the paper. Operating
+leases are not debt. Every number keeps its tag, accession, period end and form.
 
 Market value of equity is the share count times the unadjusted chart close
 (the `close` field, not the dividend-adjusted close) on the last session on or
@@ -134,24 +134,22 @@ def _form_ok(form: str) -> bool:
     return base in _FORMS
 
 
-def debt_tag_names(cfg: dict | None = None) -> set[str]:
-    cfg = cfg or load_us_config()
-    names = set((cfg.get("debt_tags") or {}).values())
-    names.update((cfg.get("finance_lease_tags") or {}).values())
-    return {str(name) for name in names if name}
+def latest_statement(facts: list[Fact], as_of: date) -> Fact | None:
+    """Latest 10-K or 10-Q on or before `as_of`, judged from instant dollar facts.
 
-
-def choose_filing(facts: list[Fact], as_of: date, tags: set[str]) -> Fact | None:
-    """Latest instant USD fact on or before `as_of` among `tags`, used as the balance-sheet filing."""
-    pool = [
-        fact for fact in facts
-        if fact.tag in tags and fact.unit == "USD" and fact.period_end <= as_of and fact.filed <= as_of
-    ]
+    The period end is the date with the most facts on that filing, which is the
+    balance-sheet column rather than a one-off subsequent event. An older filing
+    is not used just because it still carries a tag the new filing dropped.
+    """
+    pool = [fact for fact in facts if fact.unit == "USD" and fact.period_end <= as_of and fact.filed <= as_of]
     if not pool:
         return None
     filed = max(fact.filed for fact in pool)
     on_day = [fact for fact in pool if fact.filed == filed]
-    end = max(fact.period_end for fact in on_day)
+    end_counts: dict[date, int] = {}
+    for fact in on_day:
+        end_counts[fact.period_end] = end_counts.get(fact.period_end, 0) + 1
+    end = sorted(end_counts, key=lambda day: (end_counts[day], day.toordinal()))[-1]
     ended = [fact for fact in on_day if fact.period_end == end]
     counts: dict[str, int] = {}
     for fact in ended:
@@ -193,17 +191,38 @@ def select_debt(present: dict[str, Fact], cfg: dict | None = None) -> tuple[list
     total = names.get("long_term_total") or "LongTermDebt"
     noncurrent = names.get("long_term_noncurrent") or "LongTermDebtNoncurrent"
     current = names.get("long_term_current") or "LongTermDebtCurrent"
+    combined = names.get("long_term_and_lease") or "LongTermDebtAndCapitalLeaseObligations"
+    combined_current = names.get("long_term_and_lease_current") or "LongTermDebtAndCapitalLeaseObligationsCurrent"
+    combined_all = names.get("long_term_and_lease_including_current") or "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"
     short = names.get("short_term") or "ShortTermBorrowings"
     debt_current = names.get("debt_current") or "DebtCurrent"
+    paper = names.get("commercial_paper") or "CommercialPaper"
+    notes = names.get("notes_and_loans") or "NotesAndLoansPayable"
+    other_short = names.get("other_short_term") or "OtherShortTermBorrowings"
+    combined_names = {combined, combined_current, combined_all}
 
     if noncurrent in present and current in present:
         take(noncurrent)
         take(current)
         skip(total, "current and noncurrent parts already included")
+        for tag in combined_names:
+            skip(tag, "plain long-term parts already included")
     elif total in present:
         take(total)
         skip(noncurrent, "included in the long-term total")
         skip(current, "included in the long-term total")
+        for tag in combined_names:
+            skip(tag, "included in the long-term total")
+    elif combined in present and combined_current in present:
+        take(combined)
+        take(combined_current)
+        skip(combined_all, "current and noncurrent parts already included")
+    elif combined_all in present:
+        take(combined_all)
+        skip(combined, "included in the long-term total")
+        skip(combined_current, "included in the long-term total")
+    elif combined in present:
+        take(combined)
     elif noncurrent in present:
         take(noncurrent)
     elif current in present:
@@ -212,15 +231,33 @@ def select_debt(present: dict[str, Fact], cfg: dict | None = None) -> tuple[list
     used_tags = {fact.tag for fact in used}
     if short in present:
         take(short)
+        skip(paper, "short-term borrowings are already included")
+        skip(notes, "short-term borrowings are already included")
+        skip(other_short, "short-term borrowings are already included")
         skip(debt_current, "short-term borrowings are already included; DebtCurrent often repeats the current portion")
-    elif debt_current in present and current not in used_tags and total not in used_tags:
+    elif notes in present and (paper not in present or present[notes].value >= present[paper].value):
+        take(notes)
+        skip(paper, "notes and loans payable is at least as large and includes commercial paper")
+        skip(other_short, "notes and loans payable already included")
+    elif paper in present:
+        take(paper)
+        skip(notes, "commercial paper already included")
+    elif other_short in present:
+        take(other_short)
+    elif debt_current in present and current not in used_tags and total not in used_tags and combined_current not in used_tags and combined_all not in used_tags:
         take(debt_current)
     else:
         skip(debt_current, "the current portion is already inside the long-term total")
 
-    lease_used, lease_omitted = select_finance_leases(present, cfg)
-    used.extend(lease_used)
-    omitted.extend(lease_omitted)
+    # A combined long-term line already includes capital leases. Do not add them again.
+    if used_tags.isdisjoint(combined_names):
+        lease_used, lease_omitted = select_finance_leases(present, cfg)
+        used.extend(lease_used)
+        omitted.extend(lease_omitted)
+    else:
+        for tag, fact in present.items():
+            if tag in (cfg.get("finance_lease_tags") or {}).values() or _finance_lease_liability(tag):
+                skip(tag, "capital leases are already inside the long-term line")
     return used, omitted
 
 
@@ -262,12 +299,13 @@ def _finance_lease_liability(tag: str) -> bool:
     return "FinanceLease" in tag and "Liability" in tag
 
 
-def other_debt_tags(present: dict[str, Fact], used: list[Fact]) -> list[dict]:
-    """Borrowings on the same filing that were not summed. Reported, not added."""
-    used_tags = {fact.tag for fact in used}
+def other_debt_tags(present: dict[str, Fact], used: list[Fact], omitted: list[dict] | None = None) -> list[dict]:
+    """Borrowings on the same filing that were not summed and not deliberately left out. Reported, not added."""
+    skipped = {fact.tag for fact in used}
+    skipped.update(row["tag"] for row in (omitted or []))
     found = []
     for tag, fact in sorted(present.items()):
-        if tag in used_tags or not _other_debt(tag):
+        if tag in skipped or not _other_debt(tag):
             continue
         found.append(fact.as_dict())
     return found
@@ -326,12 +364,7 @@ def leverage_from_facts(payload: dict, as_of: date, *, symbol: str, cik: str,
     """D/E from one company-facts payload and a close. No network and no invented inputs."""
     cfg = cfg or load_us_config()
     facts = parse_facts(payload)
-    tags = debt_tag_names(cfg)
-    # Lease tags discovered on the payload also identify the filing.
-    for fact in facts:
-        if _finance_lease_liability(fact.tag):
-            tags.add(fact.tag)
-    anchor = choose_filing(facts, as_of, tags)
+    anchor = latest_statement(facts, as_of)
     present: dict[str, Fact] = {}
     filing = None
     if anchor is not None:
@@ -362,7 +395,7 @@ def leverage_from_facts(payload: dict, as_of: date, *, symbol: str, cik: str,
         "tags_summed": [fact.tag for fact in used],
         "debt_components": [fact.as_dict() for fact in used],
         "debt_omitted": omitted,
-        "other_debt_tags": other_debt_tags(present, used),
+        "other_debt_tags": other_debt_tags(present, used, omitted),
         "cash": None if cash is None else cash.as_dict(),
         "shares": None if shares is None else shares.as_dict(),
         "price_date": None if price_date is None else price_date.isoformat(),

@@ -52,8 +52,16 @@ debt_tags:
   long_term_total: LongTermDebt
   long_term_noncurrent: LongTermDebtNoncurrent
   long_term_current: LongTermDebtCurrent
+  # Used when the filing tags long-term debt together with capital leases, which
+  # is the line some registrants use instead of LongTermDebt. Parts before the total.
+  long_term_and_lease: LongTermDebtAndCapitalLeaseObligations
+  long_term_and_lease_current: LongTermDebtAndCapitalLeaseObligationsCurrent
+  long_term_and_lease_including_current: LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities
   short_term: ShortTermBorrowings
   debt_current: DebtCurrent
+  commercial_paper: CommercialPaper
+  notes_and_loans: NotesAndLoansPayable
+  other_short_term: OtherShortTermBorrowings
 finance_lease_tags:
   total: FinanceLeaseLiability
   noncurrent: FinanceLeaseLiabilityNoncurrent

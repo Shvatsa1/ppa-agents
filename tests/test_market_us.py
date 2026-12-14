@@ -211,9 +211,9 @@ def test_cik_and_leverage_use_one_filing_without_double_counting():
     }
     assert result["debt"] == 900 + 200 + 60 + 15 + 55
     omitted = {row["tag"] for row in result["debt_omitted"]}
-    assert "LongTermDebt" in omitted and "DebtCurrent" in omitted and "FinanceLeaseLiability" in omitted
+    assert {"LongTermDebt", "DebtCurrent", "FinanceLeaseLiability", "CommercialPaper"} <= omitted
     others = {row["tag"] for row in result["other_debt_tags"]}
-    assert "CommercialPaper" in others
+    assert "CommercialPaper" not in others
     assert "OperatingLeaseLiability" not in others
     assert result["cash"]["value"] == 40
     assert result["shares"]["tag"] == "EntityCommonStockSharesOutstanding"
@@ -223,6 +223,64 @@ def test_cik_and_leverage_use_one_filing_without_double_counting():
     # A later filing and a duration fact must not be the numbers above.
     assert 88888 not in {row["value"] for row in result["debt_components"]}
     assert 99999 not in {row["value"] for row in result["debt_components"]}
+
+
+def test_a_newer_filing_replaces_older_tags_and_commercial_paper_is_not_added_twice():
+    """The new filing tags debt with capital leases. Notes payable already include the paper."""
+    def row(end, val, accn, form, filed, start=None):
+        fact = {"end": end, "val": val, "accn": accn, "form": form, "filed": filed}
+        if start:
+            fact["start"] = start
+        return fact
+
+    old = "0001-24-000001"
+    new = "0001-25-000009"
+    payload = {"cik": 1, "entityName": "Fixture Co", "facts": {"us-gaap": {
+        "LongTermDebtNoncurrent": {"units": {"USD": [row("2024-03-29", 80, old, "10-Q", "2024-05-02")]}},
+        "LongTermDebtCurrent": {"units": {"USD": [row("2024-03-29", 10, old, "10-Q", "2024-05-02")]}},
+        "LongTermDebtAndCapitalLeaseObligations": {"units": {"USD": [
+            row("2025-09-26", 43177, new, "10-Q", "2025-10-23")]}},
+        "LongTermDebtAndCapitalLeaseObligationsCurrent": {"units": {"USD": [
+            row("2025-09-26", 1920, new, "10-Q", "2025-10-23")]}},
+        "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities": {"units": {"USD": [
+            row("2025-09-26", 45097, new, "10-Q", "2025-10-23")]}},
+        "CommercialPaper": {"units": {"USD": [row("2025-09-26", 1992, new, "10-Q", "2025-10-23")]}},
+        "NotesAndLoansPayable": {"units": {"USD": [row("2025-09-26", 2319, new, "10-Q", "2025-10-23")]}},
+        "FinanceLeaseLiability": {"units": {"USD": [row("2025-09-26", 500, new, "10-Q", "2025-10-23")]}},
+    }, "dei": {
+        "EntityCommonStockSharesOutstanding": {"units": {"shares": [
+            row("2025-10-21", 100, new, "10-Q", "2025-10-23")]}},
+    }}}
+    result = leverage_from_facts(payload, AS_OF, symbol="SYN", cik="0000000001", close=10.0, price_date=AS_OF, close_source="yahoo:SYN")
+    assert result["filing"]["filed"] == "2025-10-23"
+    assert result["filing"]["period_end"] == "2025-09-26"
+    assert set(result["tags_summed"]) == {
+        "LongTermDebtAndCapitalLeaseObligations",
+        "LongTermDebtAndCapitalLeaseObligationsCurrent",
+        "NotesAndLoansPayable",
+    }
+    assert result["debt"] == 43177 + 1920 + 2319
+    omitted = {row["tag"] for row in result["debt_omitted"]}
+    assert "CommercialPaper" in omitted
+    assert "FinanceLeaseLiability" in omitted
+    assert "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities" in omitted
+    assert result["de"] == pytest.approx(result["debt"] / 1000)
+
+
+def test_commercial_paper_is_added_when_nothing_else_covers_it():
+    day, filed = date(2025, 9, 27), date(2025, 10, 31)
+
+    def fact(tag, value):
+        return Fact("us-gaap", tag, value, "USD", day, filed, "10-K", "0001")
+
+    used, omitted = select_debt({
+        "LongTermDebtNoncurrent": fact("LongTermDebtNoncurrent", 80),
+        "LongTermDebtCurrent": fact("LongTermDebtCurrent", 12),
+        "CommercialPaper": fact("CommercialPaper", 8),
+    })
+    assert {row.tag for row in used} == {"LongTermDebtNoncurrent", "LongTermDebtCurrent", "CommercialPaper"}
+    assert sum(row.value for row in used) == 100
+    assert "CommercialPaper" not in {row["tag"] for row in omitted}
 
 
 def test_long_term_total_is_not_added_to_its_current_portion():
