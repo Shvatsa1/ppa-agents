@@ -127,12 +127,12 @@ def test_market_command_uses_the_module_when_it_imports(monkeypatch, capsys):
     assert "ran status" in capsys.readouterr().out
 
 
-def test_market_status_before_the_module_exists(capsys):
+def test_market_status_reports_a_missing_package(monkeypatch, capsys, tmp_path):
+    from ppa.market import cli
+    monkeypatch.setattr(cli, "manifest_path", lambda: tmp_path / "missing.json")
     from ppa.__main__ import main
-    assert main(["market", "status"]) == 0
-    out = capsys.readouterr().out
-    assert "not built yet" in out
-    assert "not installed" in out
+    assert main(["market", "status"]) == 1
+    assert "not installed" in capsys.readouterr().out
 
 
 def test_assemble_returns_a_workbook_and_does_not_save(tmp_path):
