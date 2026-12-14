@@ -27,6 +27,10 @@ _MONTH_DAY = re.compile(
 _DMY = re.compile(r"\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b")
 _YMD = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
 _ROLES = {"client_data", "other"}
+# A statement heading names the year-end: "for the year ended 31st March, 2025", "Year Ended March 31, 2025".
+# "As at" is left out: equity statements also show opening dates ("As at April 01, 2024").
+_ENDED = re.compile(r"\b(?:year|period|twelve months|12 months)\s+ended\b[\s:,-]*(.{0,40})", re.I)
+_PDF_PAGE_CAP = 400      # an annual report's statements sit past page 100; stop at the first page that names one
 
 
 def year_end_from_uploads(state: DealState) -> str | None:
@@ -35,12 +39,15 @@ def year_end_from_uploads(state: DealState) -> str | None:
     folder = store.upload_dir(state.deal.id)
     found: list[str] = []
     for record in state.files:
-        if record.kind != "excel" or record.role not in _ROLES:
+        if record.role not in _ROLES:
             continue
         path = folder / record.name
-        if path.suffix.lower() not in (".xlsx", ".xlsm") or not path.exists():
+        if not path.exists():
             continue
-        found.extend(year_ends_in_workbook(path))
+        if record.kind == "excel" and path.suffix.lower() in (".xlsx", ".xlsm"):
+            found.extend(year_ends_in_workbook(path))
+        elif record.kind in ("pdf", "word"):
+            found.extend(year_ends_in_document(path))
     unique = set(found)
     if len(unique) == 1:
         return unique.pop()
@@ -58,6 +65,39 @@ def year_ends_in_workbook(path: Path) -> list[str]:
         return _from_sheets([ws for ws in wb.worksheets if ws not in visible])
     finally:
         wb.close()
+
+
+def year_ends_in_document(path: Path) -> list[str]:
+    """Year-ends named by "year ended <date>" headings, from the first page that has one."""
+    try:
+        if path.suffix.lower() == ".pdf":
+            import pdfplumber
+            with pdfplumber.open(str(path)) as pdf:
+                for page in pdf.pages[:_PDF_PAGE_CAP]:
+                    found = year_ends_in_text(page.extract_text() or "")
+                    if found:
+                        return found
+            return []
+        from ppa.intake.doc_text import pages_of
+        for _, text in pages_of(path, allow_ocr=False):
+            found = year_ends_in_text(text)
+            if found:
+                return found
+    except Exception:
+        return []
+    return []
+
+
+def year_ends_in_text(text: str) -> list[str]:
+    """The most frequent MM-DD after "year ended" in this text, or [] when none."""
+    counts: dict[str, int] = {}
+    for match in _ENDED.finditer(text):
+        mmdd = _mmdd(match.group(1))
+        if mmdd:
+            counts[mmdd] = counts.get(mmdd, 0) + 1
+    if not counts:
+        return []
+    return [max(counts, key=counts.get)]
 
 
 def _from_sheets(sheets) -> list[str]:
