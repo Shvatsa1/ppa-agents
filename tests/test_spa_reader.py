@@ -58,4 +58,4 @@ def test_model_down_raises_blocking_question():
     load_into_deal(d, "acme_full", only=["Acme_SPA.pdf"])
     s = runner.run_agent(d, "spa_reader")          # conftest: mock provider with no answers
     assert s.agents["spa_reader"].status == "blocked"
-    assert any(q.blocking and q.id == "spa_reader:model" for q in s.questions)
+    assert any(q.id == "spa_reader:model" and not q.answer for q in s.questions)

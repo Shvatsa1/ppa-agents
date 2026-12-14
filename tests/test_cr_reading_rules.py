@@ -240,13 +240,13 @@ def test_tie_out_needs_an_explicit_option(tmp_path, cr_llm):
     add_local_file(d, _file(tmp_path / "c.xlsx", ROWS), role="customer_list")
     st = runner.run_agent(d, "customer_relationships")
     q = next(q for q in st.questions if ":tie_out:" in q.id)
-    assert q.blocking and q.options == ["The customer file is complete: accept the difference",
+    assert not q.blocking and q.options == ["The customer file is complete: accept the difference",
                                         "The customer file is incomplete: a complete file will be uploaded"]
     assert "lower" in q.text and "in every one of these years" in q.text
     assert "Ransom Valves Ltd - Nagpur" not in q.text                  # movers are merged customers
-    runner.answer_question(d, q.id, "ok, go ahead")                    # free text: still blocked
+    runner.answer_question(d, q.id, "ok, go ahead")                    # free text: asked again
     st = runner.run_agent(d, "customer_relationships")
-    assert st.agents["customer_relationships"].status == "blocked"
+    assert st.agents["customer_relationships"].status == "done"        # a question never blocks
     q2 = next(q for q in st.questions if ":tie_out:" in q.id and not q.answer)
     runner.answer_question(d, q2.id, q2.options[0])
     st = runner.run_agent(d, "customer_relationships")

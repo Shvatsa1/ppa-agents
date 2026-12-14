@@ -77,7 +77,9 @@ def agent_writes(state: DealState) -> list[CellWrite]:
 
 
 def _awaiting_attrition(state: DealState) -> bool:
-    return any(q.agent == "customer_relationships" and q.blocking and not q.answer for q in state.questions)
+    """No customer history read yet: the Attrition sheet is left as the template has it."""
+    cr = (state.intangibles or {}).get("customer_relationships") or {}
+    return not cr.get("customers")
 
 
 def _cell_record(sheet: str, cell: str, value, agent: str, state_path: str = "") -> dict:

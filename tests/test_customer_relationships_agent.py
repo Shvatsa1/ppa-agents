@@ -191,8 +191,8 @@ def test_tie_out_question_fires_above_9_percent_only(customer_files, cr_llm):
     add_local_file(d, customer_files["off12"], role="customer_list")
     st = _run(d)
     tq = [q for q in st.questions if ":tie_out:" in q.id]
-    assert len(tq) == 1 and tq[0].blocking and "FY2023" in tq[0].text and "FY2022" not in tq[0].text
-    assert st.agents["customer_relationships"].status == "blocked"
+    assert len(tq) == 1 and "FY2023" in tq[0].text and "FY2022" not in tq[0].text
+    assert st.agents["customer_relationships"].status == "done"        # asked, not blocked
     # 8.9% apart does not fire
     d = _deal("cr-near", fsa_scale={2023: 1 / 1.089})
     add_local_file(d, customer_files["wide"], role="customer_list")
@@ -254,9 +254,10 @@ def test_forced_model_failure_blocks(customer_files, monkeypatch):
     d = _deal("cr-fail")
     add_local_file(d, customer_files["wide"], role="customer_list")
     st = _run(d)
-    assert st.agents["customer_relationships"].status == "blocked"
+    # the customer list is still written (pairs offered to the consultant), so the agent is done, with a question
+    assert st.agents["customer_relationships"].status == "done"
     assert any("failed" in n for n in st.agents["customer_relationships"].notes)
-    assert any(":model_failed:" in q.id and q.blocking for q in st.questions)
+    assert any(":model_failed:" in q.id and not q.answer for q in st.questions)
     # the pairs the model should have judged are offered to the consultant instead
     # (3 typo pairs billed together, the Paints / Prints trap, and two invented filler names one letter apart
     # that the wider blocking now compares)
@@ -270,7 +271,7 @@ def test_no_customer_file_or_no_revenue_blocks(cr_llm):
     d = _deal("cr-none")
     st = _run(d)
     assert st.agents["customer_relationships"].status == "blocked"
-    assert any(":no_customer_file" in q.id and q.blocking for q in st.questions)
+    assert any(":no_customer_file" in q.id and not q.answer for q in st.questions)
 
 
 def test_formula_injection_names_written_as_text(cr_llm, tmp_path):
@@ -330,12 +331,13 @@ def test_full_run_with_data_entry_writes_model_file(customer_files, cr_llm, monk
     add_local_file(d, customer_files["wide"], role="customer_list")
     st = runner.run_all(d)
     assert st.agents["data_entry"].status == "done"
-    # the synthetic customer file does not match this company's revenue: blocked. The model file is still
-    # written with Data Entry's figures, but no attrition inputs until the question is answered.
-    assert st.agents["customer_relationships"].status == "blocked"
-    assert st.output_report["model"]["path"] and not st.output_report["model"]["attrition"]
+    # the synthetic customer file does not match this company's revenue: a question, not a stop. The model
+    # carries the attrition inputs read so far; the analyst answers, or changes them in the model.
+    assert st.agents["customer_relationships"].status == "done"
+    assert st.output_report["model"]["path"] and st.output_report["model"]["attrition"]
+    assert any(q.agent == "customer_relationships" and "tie_out" in q.id and not q.answer for q in st.questions)
     for q in st.questions:
-        if q.agent == "customer_relationships" and q.blocking and not q.answer:
+        if q.agent == "customer_relationships" and not q.answer:
             runner.answer_question(d, q.id, q.options[0] if q.options else "Checked; continue")
     st = runner.run_agent(d, "customer_relationships")
     assert st.agents["customer_relationships"].status == "done"

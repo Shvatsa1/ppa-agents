@@ -77,12 +77,16 @@ def run_step(state: DealState, agent: Agent, ctx: RunContext, deps: dict[str, se
         result = agent.run(state.model_copy(deep=True), ctx)
         answered_ids = {q.id for q in state.questions if q.answer}
         apply_result(state, agent, result)
-        open_blocking = [q for q in result.questions
-                         if q.blocking and not q.answer and q.id not in answered_ids]
-        st.status = "blocked" if open_blocking else "done"
-        st.notes = result.notes + (
-            [f"{len(open_blocking)} blocking question(s) need an answer."] if open_blocking else [])
-        outcome = StepOutcome(st.status, st.notes, open_blocking=len(open_blocking))
+        # A question never stops an agent or the run: the agent writes what it can, the input it asks about
+        # stays a visible placeholder in the model for the analyst to fill or change there, and an answer
+        # re-runs what depends on it. Only missing required data (blocked_reason) holds an agent back.
+        # An agent that wrote nothing and is waiting on an answer shows as blocked on the board; that status
+        # does not hold up other agents (they are gated on the data, not on the status).
+        open_q = [q for q in result.questions if not q.answer and q.id not in answered_ids]
+        produced = any(not is_empty(get_path(state, w)) for w in agent.writes)
+        st.status = "blocked" if open_q and not produced else "done"
+        st.notes = result.notes
+        outcome = StepOutcome(st.status, st.notes, open_blocking=0)
         on_event(RunEvent(kind="agent_end", agent=name, message=st.status,
                           data={"questions": len(result.questions)}), False)
     except Exception as exc:
@@ -118,12 +122,7 @@ def blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]],
             if status == "not_run" and not is_empty(_outputs(state, by_name.get(up))):
                 continue                               # produced in an earlier run
             return f"Waiting on upstream agent '{up}' ({status.replace('_', ' ')})."
-    # The fiscal-year question is asked in data_entry's name so the pause can see it. It is not
-    # data_entry's own question: agents that do not require deal.fiscal_year_end still run.
-    pending = [q for q in state.questions if q.blocking and not q.answer and q.agent in required_ups
-               and q.field_path != "deal.fiscal_year_end"]
-    if pending:
-        return f"{len(pending)} unanswered blocking question(s) from upstream agents."
+    # Upstream questions do not hold an agent back: it runs on what the upstream agent wrote.
     return agent.precheck(state)
 
 
@@ -177,6 +176,7 @@ def apply_result(state: DealState, agent: Agent, result: AgentResult) -> None:
     kept = [q for q in state.questions if q.agent != agent.name or q.answer]
     for q in result.questions:
         q.agent = agent.name
+        q.blocking = False                 # questions never pause the run (see run_step)
         if q.id in answered:
             continue
         kept.append(q)
@@ -318,7 +318,7 @@ def ensure_fiscal_year_end(state: DealState) -> None:
         text += f" The statements' period labels look like {hint}."
     state.questions.append(Question(
         id="deal:fiscal_year_end", agent="data_entry", field_path="deal.fiscal_year_end",
-        text=text, blocking=True))
+        text=text))
 
 
 def parse_fye(answer: str) -> str:

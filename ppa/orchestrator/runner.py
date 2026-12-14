@@ -3,14 +3,14 @@
 * run_all / run_agent / rerun_downstream / resume. One run at a time per deal, in a background thread
   (start_run) so the web UI stays responsive and polls the agent board.
 * Agents run in dependency order, one graph node each. An agent is `blocked` if one of its `required` paths is
-  empty, the agent producing a required path errored or has unanswered blocking questions, or its precheck
-  fails. Optional upstream agents (producing only non-required reads) never block it: it runs with what is
+  empty, the agent producing a required path errored, or its precheck fails. Questions never block: the agent
+  runs on what is there and the asked-about input stays a placeholder in the model. Optional upstream agents (producing only non-required reads) never block it: it runs with what is
   there and leaves placeholders / questions. Other branches always continue.
 * Writes outside an agent's declared `writes` are rejected. Analyst overrides
   (status == "overridden", mapping method == "user") are never overwritten by a re-run.
 * State is saved after every agent step, with a snapshot in the run folder, and checkpointed by the graph.
-* A run that ends with open blocking questions is paused, not finished: the next run of the deal (an answer
-  from the app, or `resume` with answers) continues that run instead of starting a new one.
+* Questions do not pause a run. A run paused by an earlier version (at `ask`) is still continued by the next
+  run of the deal (an answer from the app, or `resume` with answers).
 """
 from __future__ import annotations
 

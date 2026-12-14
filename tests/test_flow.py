@@ -6,7 +6,7 @@
 | An agent writes only its own paths   | test_write_outside_writes_fails_the_step_and_is_not_kept    |
 | One writer per path                  | test_two_writers_of_one_path_stop_the_graph_being_built     |
 | Provenance on every value            | test_value_without_source_or_reasoning_is_rejected          |
-| Questions are asked, not guessed     | test_blocking_question_pauses_then_resume_finishes          |
+| Questions are asked, never block     | test_a_question_does_not_pause_the_run_and_an_answer_re...  |
 | Overrides are never overwritten      | test_override_survives_a_rerun                              |
 | The model does no arithmetic         | tests/test_reply_schemas.py                                 |
 """
@@ -154,39 +154,36 @@ def test_value_without_source_or_reasoning_is_rejected():
     assert state.intangibles.get("bare") is None
 
 
-def test_blocking_question_pauses_then_resume_finishes():
+def test_a_question_does_not_pause_the_run_and_an_answer_reruns_what_it_affects():
     d = _deal("ask")
     agents = [Producer(), Consumer(), Independent()]
     state = runner.run_all(d, agents)
-    assert state.agents["prod"].status == "blocked" and state.agents["cons"].status == "blocked"
-    assert state.agents["indep"].status == "done"
-    thread, snap = _snapshot(d, agents)
-    assert thread and snap.next == ("ask",)
-    [pause] = [i for t in snap.tasks for i in t.interrupts]
-    assert pause.value["kind"] == "questions" and [q["id"] for q in pause.value["questions"]] == ["prod:rate"]
+    # the asking agent wrote nothing, so the board shows it blocked; its question does not gate anything
+    assert state.agents["prod"].status == "blocked" and state.agents["indep"].status == "done"
+    assert [(q.blocking, q.answer) for q in state.questions if q.id == "prod:rate"] == [(False, None)]
+    assert not any(q.blocking for q in state.questions)
+    # only missing data holds an agent back: the consumer needs the rate the producer has not written
+    assert state.agents["cons"].status == "blocked" and "intangibles.prod" in state.agents["cons"].notes[0]
+    assert flow.waiting_thread(d, agents) is None
     assert (Producer.calls, Consumer.calls, Independent.calls) == (1, 0, 1)
 
     state = runner.resume(d, {"prod:rate": "0.2"}, agents=agents)
     assert state.agents["prod"].status == "done" and state.agents["cons"].status == "done"
     assert state.intangibles["prod"]["rate"]["value"] == 0.2 and state.intangibles["prod"]["rate"]["status"] == "overridden"
     assert state.intangibles["cons"]["seen"]["value"] == 0.2
-    # the asking agent and its downstream re-ran; the agent finished before the pause did not
+    # the asking agent and its downstream re-ran; the unrelated agent did not
     assert (Producer.calls, Consumer.calls, Independent.calls) == (2, 1, 1)
-    assert flow.waiting_thread(d, agents) is None
     assert any(e.kind == "answer" for e in store.run_log(d))
 
 
-def test_answer_from_the_app_continues_the_paused_run():
+def test_answer_from_the_app_reruns_the_downstream_agents():
     d = _deal("app")
     agents = [Producer(), Consumer()]
     runner.run_all(d, agents)
-    thread, _ = _snapshot(d, agents)
     changed = runner.answer_question(d, "prod:rate", "0.3")          # what the answer route does
     state = runner._run(d, runner.targets_after_answer("prod", changed, agents), agents)
     assert state.intangibles["cons"]["seen"]["value"] == 0.3
     assert flow.waiting_thread(d, agents) is None
-    assert any(c.config["configurable"]["thread_id"] == thread for c in checkpoints.saver().list(None)
-               if c.metadata.get("step", 0) > 4)                     # the same thread went on
 
 
 def test_override_survives_a_rerun():

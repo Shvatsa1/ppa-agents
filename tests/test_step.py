@@ -55,12 +55,18 @@ def test_override_survives_a_rerun(tmp_path):
     assert state.intangibles["fake"]["rate"].value == 0.2
 
 
-def test_blocking_question_marks_the_step_blocked(tmp_path):
-    state = _state()
-    q = Question(id="q1", agent="fake", field_path="intangibles.fake", text="?", blocking=True)
-    agent = _Fake(AgentResult(updates={"intangibles.fake": {}}, questions=[q]))
-    out = run_step(state, agent, _ctx(tmp_path), {"fake": set()}, {"fake": agent})
-    assert out.status == "blocked" and out.open_blocking == 1
+def test_a_question_never_blocks_the_step(tmp_path):
+    """An agent that asks and writes something is done; one that asks and writes nothing shows as blocked.
+    Either way the question is stored as non-blocking, so it gates nothing downstream."""
+    src = [SourceRef(file="f.xlsx", cell="B2")]
+    for updates, status in (({"intangibles.fake": {"rate": Val[float](value=0.1, status="filled", set_by="fake",
+                                                                      sources=src)}}, "done"),
+                            ({"intangibles.fake": {}}, "blocked")):
+        state = _state()
+        q = Question(id="q1", agent="fake", field_path="intangibles.fake", text="?", blocking=True)
+        agent = _Fake(AgentResult(updates=updates, questions=[q]))
+        assert run_step(state, agent, _ctx(tmp_path), {"fake": set()}, {"fake": agent}).status == status
+        assert [(x.id, x.blocking, x.answer) for x in state.questions] == [("q1", False, None)]
 
 
 def test_apply_answer_records_and_returns_the_path():

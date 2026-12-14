@@ -9,7 +9,8 @@
 * Each agent node calls `step.run_step`: the write guard (`WriteViolation`) and the override-preserving merge
   run inside the node, and an agent failure is recorded on its board entry without stopping other branches.
 * After every node the deal is saved to the file store as well, so the web app keeps reading it as before.
-* `ask` pauses the run with `interrupt()` while any built agent has an unanswered blocking question. It sits after
+* `ask` pauses the run with `interrupt()` while any built agent has an unanswered blocking question (none are
+  raised now: run_step clears the flag, so only a run paused by an earlier version waits here). It sits after
   `export`, so the workbook (with its placeholders) is written exactly as a run without the pause would write it.
   Resuming reloads the deal from the file store (the analyst may have edited mappings in between), applies any
   answers given with the resume, and re-runs only the agents the answers affect, each in a new run folder.
@@ -260,8 +261,7 @@ def export_workbook(state: DealState, ctx: RunContext) -> None:
 def export_model(state: DealState, ctx: RunContext) -> None:
     """Export a full model with the inputs available for this run."""
     cr = (state.intangibles or {}).get("customer_relationships") or {}
-    awaiting_attrition = any(q.agent == "customer_relationships" and q.blocking and not q.answer
-                             for q in state.questions)
+    awaiting_attrition = not cr.get("customers")
     state.output_report = {**(state.output_report or {}), "model": {}}
     try:
         from ppa.excel import attrition_cr
