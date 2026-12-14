@@ -15,7 +15,7 @@ from pathlib import Path
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.comparables import documents
 from ppa.agents.comparables.compute import (
-    apply_filters, beta_key, mark_target, closest_window, coverage_end, debt_equity,
+    apply_filters, beta_key, mark_target, is_us, us_ticker, closest_window, coverage_end, debt_equity,
     dedupe, fill_missing_tax, index_plan, manual_leverage, page_bits, peer_edits,
     point_leverage, price_on, quote_in, read_peer_export, resolve_index, selection_stat,
     settings_from, trim_candidates, ymd, is_approve, is_retry,
@@ -284,6 +284,12 @@ class ComparablesAgent(Agent):
         for candidate in candidates:
             if candidate.get("about_excerpt") is not None or candidate.get("page_missing"):
                 continue
+            if is_us(candidate["symbol"]):
+                # Screener covers Indian listings only. A US peer is named by the consultant.
+                candidate["market"] = "US"
+                candidate["about"] = candidate["about_excerpt"] = ""
+                candidate["page_missing"] = False
+                continue
             try:
                 page = screener.company(candidate["symbol"])
             except ScreenerDown as exc:
@@ -440,6 +446,9 @@ def _measure(candidates, reader, screener, settings, profile, valuation, state, 
         if not _needs_measure(candidate, settings):
             continue
         symbol = candidate["symbol"]
+        if is_us(symbol):
+            _measure_us(candidate, settings, valuation, notes)
+            continue
         if symbol not in stocks:
             try:
                 adj = reader.closes(symbol, start, as_of, True)
@@ -532,6 +541,50 @@ def _measure(candidates, reader, screener, settings, profile, valuation, state, 
         candidate["leverage"]["tax"] = candidate.get("tax")
         candidate["leverage"]["tax_source"] = candidate.get("tax_source")
     return pack_error
+
+
+def _measure_us(candidate, settings, valuation, notes):
+    """Weekly betas against the US index and D/E from EDGAR, for a peer typed as US:SYMBOL."""
+    from ppa.market import us_filings, us_prices
+    ticker = us_ticker(candidate["symbol"])
+    index = str(settings.get("us_index") or "SP500").upper()
+    years = [int(y) for y in settings["beta_windows_years"]]
+    candidate["market"] = "US"
+    candidate["index_used"] = index
+    candidate["betas"] = {}
+    lev = {"debt_cr": None, "market_cap_cr": None, "de": None, "tax": None, "tax_source": "missing",
+           "unit": "USD", "debt_basis": "EDGAR", "stale_balance_sheet": False}
+    try:
+        report = us_prices.weekly_betas([ticker], index, valuation, years, include_returns=False)
+        row = report["symbols"][0]
+        candidate["betas"] = {beta_key(int(span), index): result for span, result in row["windows"].items()}
+        candidate["price_source"] = row.get("price_source")
+        candidate["as_of"] = report.get("as_of") or candidate.get("as_of")
+    except Exception as exc:                     # network, unknown ticker, short history
+        notes.append(f"{candidate['symbol']}: US prices were not read ({exc}).")
+    try:
+        found = us_filings.company_leverage(ticker, valuation)
+        lev.update({
+            "de": found.get("de"), "debt_usd": found.get("debt"), "market_cap_usd": found.get("market_equity"),
+            "filing": found.get("filing"), "debt_tags": found.get("tags_summed"), "entity": found.get("entity"),
+        })
+    except Exception as exc:
+        notes.append(f"{candidate['symbol']}: EDGAR leverage was not read ({exc}).")
+    tax = settings.get("us_unlever_tax")
+    if tax is not None:
+        lev["tax"] = float(tax)
+        lev["tax_source"] = "US federal statutory rate (config us_unlever_tax)"
+    chosen = candidate["betas"].get(beta_key(int(settings["default_window_years"]), index)) or {}
+    candidate["levered"] = chosen.get("blume") if settings.get("beta_type") == "blume" else chosen.get("raw")
+    candidate["weeks"] = chosen.get("weeks")
+    candidate["r2"] = chosen.get("r2")
+    candidate["zero_share"] = chosen.get("zero_share")
+    candidate["insufficient"] = bool(chosen.get("insufficient") or chosen.get("unavailable")
+                                     or candidate.get("levered") is None)
+    candidate["leverage"] = lev
+    candidate["de"] = lev.get("de")
+    candidate["tax"] = lev.get("tax")
+    candidate["tax_source"] = lev.get("tax_source")
 
 
 def _window_de(page, as_of, years, mmdd, raw_series, reader, symbol, settings):
