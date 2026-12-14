@@ -54,6 +54,33 @@ def test_damodaran_percent_points_and_country_lookup(tmp_path):
     assert rates.lookup_country(table, "UK") == pytest.approx(0.0048)
 
 
+def test_a_narrative_sheet_does_not_hide_the_country_table(tmp_path):
+    book = Workbook()
+    story = book.active
+    story.title = "Explanation and FAQ"
+    story["A1"] = "Country Risk Premiums"
+    story["A2"] = "This note explains the country risk premium and is not the table."
+    table = book.create_sheet("ERPs by country")
+    table["A1"] = "Country"
+    table["F1"] = "Country Risk Premium"
+    table["A2"] = "United States"
+    table["F2"] = 0
+    table["A3"] = "India"
+    table["F3"] = 2.18
+    path = tmp_path / "damodaran_ctryprem_25.xlsx"
+    book.save(path)
+    parsed = rates.parse_damodaran_crp(path, "country risk premium")
+    assert rates.lookup_country(parsed, "India") == pytest.approx(0.0218)
+    assert rates.lookup_country(parsed, "United States") == 0
+
+
+def test_inflation_year_uses_the_valuation_year_or_the_latest_earlier_one():
+    series = {2023: 4.5, 2024: 4.2, 2026: 3.8}
+    assert compute.inflation_year(series, 2024) == (pytest.approx(4.2), "2024")
+    assert compute.inflation_year(series, 2025) == (pytest.approx(4.2), "2024")
+    assert compute.inflation_year(series, 2022) == (None, "2022")
+
+
 def test_imf_pcpipch_and_the_three_year_rules(tmp_path):
     path = tmp_path / "imf_weo_2024-04.tsv"
     years = list(range(2020, 2031))
@@ -155,21 +182,32 @@ def test_agent_reads_synthetic_yields_and_asks_for_the_open_inputs(tmp_path, mon
     assert result.updates["wacc"]["erp"]["value"] == 5.0
     assert result.updates["wacc"]["irp"].get("currency1") is None
     ids = {q.id for q in result.questions}
-    assert "wacc:irp_year" in ids
+    assert "wacc:irp_file" in ids
+    assert "wacc:irp_year" not in ids
     assert "wacc:size_premium" in ids
     assert "wacc:csrp" in ids
     csrp_q = next(q for q in result.questions if q.id == "wacc:csrp")
     assert csrp_q.options == ["0%", "0.25%", "0.5%", "0.75%", "1%"]
+    assert not csrp_q.blocking
     csrp = result.updates["wacc"]["csrp"]
-    assert csrp["value"] == 0.0 and csrp["status"] == "suggested"
+    assert csrp["value"] == 0.0 and csrp["status"] == "filled"
+    assert csrp["sources"][0]["file"] == "default"
+    assert result.updates["wacc"]["size_premium"]["value"] == 0.0
+    assert result.updates["wacc"]["kd_addon"]["value"] == 0.0
+    assert result.updates["wacc"]["policy"]["nwc_debt_weight"]["value"] == 0.0
+    assert result.updates["wacc"]["policy"]["nwc_debt_weight"]["sources"][0]["quote"] == "India method"
     assert "wacc:kd_addon" in ids
     assert "wacc:policy" in ids
     assert all(not q.blocking for q in result.questions)
     state = _deal()
     state.wacc = result.updates["wacc"]
-    cells = {(w.sheet, w.cell) for w in model_writes(state)}
-    assert ("Rf_US", "K16680") in cells and ("ERP", "D9") in cells
-    assert ("IRP", "DL189") not in cells and ("Inputs_v2", "C113") not in cells
+    cells = {(w.sheet, w.cell): w.value for w in model_writes(state)}
+    assert cells[("Rf_US", "K16680")] == 4.63 and cells[("ERP", "D9")] == 5.0
+    assert ("IRP", "DL189") not in cells
+    assert cells[("Inputs_v2", "C113")] == 0.0
+    assert cells[("Size Premium", "T11")] == 0.0
+    assert cells[("WACC_US", "K5")] == 0.0
+    assert cells[("Inputs_v2", "D67")] == 0.0
 
 
 def test_csrp_suggestion_stays_on_the_grid_and_free_entry_is_kept(tmp_path, monkeypatch):
@@ -194,13 +232,13 @@ def test_csrp_suggestion_stays_on_the_grid_and_free_entry_is_kept(tmp_path, monk
     ctx = RunContext(deal_id="t", run_ts="t", run_dir=tmp_path, upload_dir=tmp_path, llm=_LLM("0.02"))
     off = WaccAgent().run(_deal(), ctx)
     assert off.updates["wacc"]["csrp"]["value"] == 0.0
-    assert off.updates["wacc"]["csrp"]["status"] == "suggested"
-    assert any("not one of the allowed options" in note for note in off.notes)
+    assert off.updates["wacc"]["csrp"]["status"] == "filled"
+    assert not any("suggestion" in note.lower() for note in off.notes)
 
     ctx.llm = _LLM("0.005")
     on = WaccAgent().run(_deal(), ctx)
-    assert on.updates["wacc"]["csrp"]["value"] == pytest.approx(0.005)
-    assert on.updates["wacc"]["csrp"]["status"] == "suggested"
+    assert on.updates["wacc"]["csrp"]["value"] == 0.0
+    assert on.updates["wacc"]["csrp"]["status"] == "filled"
 
     state = _deal()
     state.questions = [Question(
@@ -258,3 +296,26 @@ def test_readback_matches_python_on_the_template(tmp_path):
     checks = compute.compare_readback(state, readback)
     link = next(c for c in checks if c["id"] == "wacc:template_link")
     assert link["status"] == "pass"
+
+
+def test_damodaran_implied_premium_is_written_when_kroll_is_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr("ppa.agents.wacc.agent.evaluate", lambda state, upload_dir=None: {})
+    monkeypatch.setattr("ppa.agents.wacc.agent._erp_rows", lambda: [])
+    rates_dir = tmp_path / "rates"
+    rates_dir.mkdir()
+    book = Workbook()
+    ws = book.active
+    ws["A1"] = "Year"
+    ws["B1"] = "Implied Premium"
+    ws["A2"] = 2023
+    ws["B2"] = "4.50%"
+    book.save(rates_dir / "damodaran_histimpl_20240101.xlsx")
+    monkeypatch.setattr("ppa.market.rates.open_pack", lambda: tmp_path)
+    result = WaccAgent().run(
+        _deal(), RunContext(deal_id="t", run_ts="t", run_dir=tmp_path, upload_dir=tmp_path, llm=None))
+    erp = result.updates["wacc"]["erp"]
+    assert erp["value"] == pytest.approx(4.5)
+    assert erp["status"] == "filled"
+    assert erp["sources"][0]["file"].startswith("damodaran_histimpl_")
+    assert "wacc:erp" in {q.id for q in result.questions}
+    assert not next(q for q in result.questions if q.id == "wacc:erp").blocking

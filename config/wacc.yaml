@@ -1,5 +1,17 @@
-# Cost of capital settings (spec 04). GT policy that is still unknown stays null;
-# the agent asks and writes nothing for that input until it is answered.
+# Cost of capital settings (spec 04). A null in gt_policy.yaml is written as the
+# India-method figure below for an INR deal, and the existing question stays open
+# so an answer replaces it. These are not market data.
+india_method:
+  nwc_debt_weight: 0
+  fixed_assets_debt_weight: 0
+  premium_over_wacc:
+    customer_contracts: 0
+    customer_relationships: 0
+    brand: 0
+    software: 0
+    non_compete: 0
+    assembled_workforce: 0
+    goodwill: 0
 reference_currency: USD
 reference_country: United States
 rf_series: DGS20

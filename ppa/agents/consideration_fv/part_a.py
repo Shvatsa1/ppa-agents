@@ -13,6 +13,7 @@ from ppa.agents.consideration_fv.parsing import (
     parse_rate_trio, pv_factor, years_between,
 )
 from ppa.excel.contributions import excel_serial
+from ppa.intake import units
 from ppa.state.models import Question, SourceRef
 
 AGENT = "consideration_fv"
@@ -257,6 +258,7 @@ def build_part_a(state, kd_rates: list[float | None], rf_rates: list[float | Non
             else:
                 questions.append(_fx_question(i, ref, unit, currency))
                 continue
+        value, unit = _to_base(value, unit, base)
         if value is None:
             questions.append(Question(
                 id=f"{AGENT}:amount:{i}", agent=AGENT, field_path=ref, blocking=False,
@@ -495,6 +497,16 @@ def parse_one_safe(text: str) -> float | None:
         return as_decimal(re.search(r"\d+(?:\.\d+)?\s*%?", text).group(0))
     except (AttributeError, ValueError):
         return None
+
+
+def _to_base(value, unit, base):
+    """Same-currency scale (crore, lakh, million) into the deal's base unit. A different currency is left as it is."""
+    if value is None or not unit or not base or unit == base or unit not in units.FACTORS:
+        return value, unit
+    try:
+        return units.convert(float(value), unit, base), base
+    except (ValueError, TypeError, KeyError):
+        return value, unit
 
 
 def _fx_question(index: int, ref: str, unit: str, currency: str) -> Question:

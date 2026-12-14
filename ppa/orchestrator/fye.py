@@ -1,0 +1,114 @@
+"""Fiscal year-end from uploaded historic statements.
+
+A typed `--fye` is left as it is. Otherwise a day and month that the period
+headings actually show (a date, or "year ended 31 March 2024") is stored.
+"FY24" alone does not name a day, so it is not a year-end.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime
+from pathlib import Path
+
+from ppa.state.models import DealState
+
+_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+_MON = (
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+)
+_DAY_MONTH = re.compile(
+    rf"\b(\d{{1,2}})(?:st|nd|rd|th)?[\s\-/,]+({_MON})[a-z]*[\s,\-/]+(20\d{{2}})\b", re.I)
+_MONTH_DAY = re.compile(
+    rf"\b({_MON})[a-z]*[\s\-/,]+(\d{{1,2}})(?:st|nd|rd|th)?[\s,\-/]+(20\d{{2}})\b", re.I)
+_DMY = re.compile(r"\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b")
+_YMD = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
+_ROLES = {"client_data", "other"}
+
+
+def year_end_from_uploads(state: DealState) -> str | None:
+    """MM-DD when every dated heading in the uploaded financials agrees. None when none do, or they differ."""
+    from ppa.state import store
+    folder = store.upload_dir(state.deal.id)
+    found: list[str] = []
+    for record in state.files:
+        if record.kind != "excel" or record.role not in _ROLES:
+            continue
+        path = folder / record.name
+        if path.suffix.lower() not in (".xlsx", ".xlsm") or not path.exists():
+            continue
+        found.extend(year_ends_in_workbook(path))
+    unique = set(found)
+    if len(unique) == 1:
+        return unique.pop()
+    return None
+
+
+def year_ends_in_workbook(path: Path) -> list[str]:
+    from openpyxl import load_workbook
+    wb = load_workbook(path, read_only=True, data_only=False)
+    try:
+        visible = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
+        found = _from_sheets(visible)
+        if found:
+            return found
+        return _from_sheets([ws for ws in wb.worksheets if ws not in visible])
+    finally:
+        wb.close()
+
+
+def _from_sheets(sheets) -> list[str]:
+    found: list[str] = []
+    for ws in sheets:
+        for r, row in enumerate(ws.iter_rows(max_row=40, max_col=15, values_only=True)):
+            width = 15 if r < 20 else 1
+            for value in row[:width]:
+                mmdd = _mmdd(value)
+                if mmdd and mmdd not in found:
+                    found.append(mmdd)
+    return found
+
+
+def _mmdd(value) -> str | None:
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return _pack(value.month, value.day)
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > 160:
+        return None
+    match = _DAY_MONTH.search(text)
+    if match:
+        return _pack(_MONTHS[match.group(2).lower()[:3]], int(match.group(1)))
+    match = _MONTH_DAY.search(text)
+    if match:
+        return _pack(_MONTHS[match.group(1).lower()[:3]], int(match.group(2)))
+    match = _YMD.search(text)
+    if match:
+        return _pack(int(match.group(2)), int(match.group(3)))
+    match = _DMY.search(text)
+    if match:
+        first, second = int(match.group(1)), int(match.group(2))
+        if first > 12:
+            day, month = first, second
+        elif second > 12:
+            day, month = second, first
+        else:
+            day, month = first, second
+        return _pack(month, day)
+    return None
+
+
+def _pack(month: int, day: int) -> str | None:
+    if not 1 <= month <= 12:
+        return None
+    try:
+        datetime(2024, month, day)
+    except ValueError:
+        return None
+    return f"{month:02d}-{day:02d}"

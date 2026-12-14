@@ -107,6 +107,17 @@ def test_adjustment_text_maps_onto_the_seven_columns():
     assert tax.parse_adjustment_text("None", periods) == "none"
     line = tax.exceptional_by_period({"exceptional_items": {"FY27E": _val(-12)}}, periods)
     assert line["FY27E"]["value"] == 12
+    crore = _val(2)
+    crore.unit = "INR_crore"
+    converted = tax.exceptional_by_period(
+        {"exceptional_items": {"FY27E": crore, "FY28E": _val(3)}}, periods, "INR_mn")
+    assert converted["FY27E"]["value"] == 20
+    assert converted["FY27E"]["unit_basis"] == "clear"
+    assert converted["FY28E"]["unit_basis"] == "guess"
+    foreign = _val(4)
+    foreign.unit = "USD_mn"
+    skipped = tax.exceptional_by_period({"exceptional_items": {"FY27E": foreign}}, periods, "INR_mn")
+    assert skipped["FY27E"]["unit_basis"] == "fx" and skipped["FY27E"]["value"] is None
 
 
 def test_unfilled_upstream_ignores_zeros_and_can_target_one_cell():

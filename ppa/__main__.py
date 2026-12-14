@@ -1,7 +1,7 @@
 """Entry point.
 
     python -m ppa serve
-    python -m ppa deal create --name N --fye MM-DD [--target T --acquirer A --valuation-date YYYY-MM-DD]
+    python -m ppa deal create --name N [--valuation-date YYYY-MM-DD] [--fye MM-DD] [--target T --acquirer A]
     python -m ppa upload --deal ID FILE... [--role ROLE]
     python -m ppa run --deal ID [--agents a,b]
     python -m ppa questions --deal ID [--all]
@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--target", default="")
     create.add_argument("--acquirer", default="")
     create.add_argument("--valuation-date", default=None)
-    create.add_argument("--fye", required=True, type=_fye)
+    create.add_argument("--fye", default=None, type=_fye)
     create.add_argument("--currency", default="INR")
     create.add_argument("--unit", default="INR_mn")
 

@@ -417,31 +417,76 @@ def as_decimal(value, number_format: str = "") -> float | None:
 
 
 def parse_damodaran_crp(path: Path, column: str) -> dict[str, float]:
-    """Country name, lower-cased, to the named premium as a decimal."""
+    """Country name, lower-cased, to the named premium as a decimal.
+
+    The workbook's first sheet is narrative and mentions "country" in prose.
+    Each sheet is scored on its own, and the sheet with the most country rows wins.
+    """
     want = _header(column)
-    rows = _table_rows(path)
-    header_at = None
-    col = None
-    country_col = 0
-    for i, (values, _) in enumerate(rows[:40]):
+    best: list[tuple[str, float, str]] = []
+    for rows in _sheet_rows(path):
+        found = _crp_table(rows, want)
+        if len(found) > len(best):
+            best = found
+    return _scale_premiums(best)
+
+
+def _sheet_rows(path: Path) -> list[list[tuple[list, list]]]:
+    if path.suffix.lower() == ".xls":
+        import xlrd
+        book = xlrd.open_workbook(str(path))
+        sheets = []
+        for sheet in book.sheets():
+            rows = []
+            for r in range(sheet.nrows):
+                values, formats = [], []
+                for c in range(sheet.ncols):
+                    cell = sheet.cell(r, c)
+                    values.append(cell.value if cell.ctype else None)
+                    formats.append("")
+                if any(v is not None and str(v).strip() for v in values):
+                    rows.append((values, formats))
+            sheets.append(rows)
+        return sheets
+    from openpyxl import load_workbook
+    wb = load_workbook(path, data_only=True, read_only=True)
+    sheets = []
+    try:
+        for ws in wb.worksheets:
+            rows = []
+            for row in ws.iter_rows():
+                values = [c.value for c in row]
+                formats = [c.number_format or "" for c in row]
+                if any(v is not None and str(v).strip() for v in values):
+                    rows.append((values, formats))
+            sheets.append(rows)
+    finally:
+        wb.close()
+    return sheets
+
+
+def _crp_table(rows: list[tuple[list, list]], want: str) -> list[tuple[str, float, str]]:
+    header_at = country_col = col = None
+    for i, (values, _) in enumerate(rows[:30]):
         heads = [_header(v) for v in values]
-        if "country" not in heads and not any(h.startswith("country") for h in heads):
+        countries = [n for n, h in enumerate(heads) if h == "country" or h == "country name"]
+        if not countries:
             continue
-        country_col = next(n for n, h in enumerate(heads) if h == "country" or h.startswith("country"))
         exact = [n for n, h in enumerate(heads) if h == want]
-        fuzzy = [n for n, h in enumerate(heads) if want and want in h]
-        found = exact or fuzzy
-        if found:
-            header_at, col = i, found[0]
-            break
-    if header_at is None or col is None:
-        return {}
+        short = [n for n, h in enumerate(heads) if want and want in h and len(h) <= 40]
+        found = exact or short
+        if not found:
+            continue
+        header_at, country_col, col = i, countries[0], found[0]
+        break
+    if header_at is None:
+        return []
     raw: list[tuple[str, float, str]] = []
     for values, formats in rows[header_at + 1:]:
         if country_col >= len(values) or col >= len(values):
             continue
         name = _header(values[country_col]).rstrip("*").strip()
-        if not name or name in ("country", "total"):
+        if not name or name in ("country", "total", "grand total") or len(name) > 60:
             continue
         fmt = formats[col] if col < len(formats) else ""
         number = _raw_number(values[col])
@@ -455,7 +500,7 @@ def parse_damodaran_crp(path: Path, column: str) -> dict[str, float]:
         else:
             kind = "plain"
         raw.append((name, number, kind))
-    return _scale_premiums(raw)
+    return raw
 
 
 def _raw_number(value) -> float | None:
