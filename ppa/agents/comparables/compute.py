@@ -205,9 +205,33 @@ def index_plan(settings: dict, industry: str | None, available: list[str] | None
     return out
 
 
+TARGET_ITSELF = "the target itself"
+_SUFFIXES = re.compile(r"\b(?:limited|ltd|private|pvt|inc|incorporated|corp|corporation|plc|llc|co|company)\b")
+
+
+def _company_key(text: str | None) -> str:
+    """Company key: lower case, letters and digits only, company suffixes dropped: 'Tata Elxsi Ltd.' -> 'tataelxsi'."""
+    words = _SUFFIXES.sub(" ", re.sub(r"[^a-z0-9 ]+", " ", (text or "").casefold()))
+    return "".join(words.split())
+
+
+def mark_target(peers: list[dict], target_names: list[str]) -> None:
+    """Flag a candidate that is the company being valued, by its symbol or its name."""
+    names = {_company_key(n) for n in target_names if _company_key(n)}
+    if not names:
+        return
+    for peer in peers:
+        if _company_key(peer.get("symbol")) in names or _company_key(peer.get("name")) in names:
+            peer["is_target"] = True
+
+
 def apply_filters(peers: list[dict], settings: dict) -> None:
     """Set status and exclusion_reason on each peer. Typed peers keep a beta outside the usual range."""
     for peer in peers:
+        if peer.get("is_target"):
+            peer["status"] = "excluded"
+            peer["exclusion_reason"] = TARGET_ITSELF
+            continue
         if peer.get("forced_out"):
             peer["status"] = "excluded"
             peer["exclusion_reason"] = REMOVED

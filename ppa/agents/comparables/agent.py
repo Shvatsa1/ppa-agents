@@ -15,7 +15,7 @@ from pathlib import Path
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.comparables import documents
 from ppa.agents.comparables.compute import (
-    apply_filters, beta_key, closest_window, coverage_end, debt_equity,
+    apply_filters, beta_key, mark_target, closest_window, coverage_end, debt_equity,
     dedupe, fill_missing_tax, index_plan, manual_leverage, page_bits, peer_edits,
     point_leverage, price_on, quote_in, read_peer_export, resolve_index, selection_stat,
     settings_from, trim_candidates, ymd, is_approve, is_retry,
@@ -135,6 +135,7 @@ class ComparablesAgent(Agent):
                 f"Still needed: {listed}. Or answer Retry.",
                 ["Retry"], lambda text: False))
 
+        mark_target(candidates, [state.deal.target, state.deal.name])
         apply_filters(candidates, settings)
         included = [c for c in candidates if c.get("status") == "included"]
         index_used = candidates[0].get("index_used") if candidates else resolve_index(
