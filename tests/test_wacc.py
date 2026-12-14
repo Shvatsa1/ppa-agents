@@ -25,6 +25,8 @@ def test_edition_dates_and_the_one_in_force():
     assert rates.parse_edition("damodaran_ctryprem_2024-07") == date(2024, 7, 1)
     assert rates.parse_edition("imf_weo_April_2024") == date(2024, 4, 1)
     assert rates.parse_edition("damodaran_ctryprem_24") == date(2024, 1, 1)
+    assert rates.parse_edition("damodaran_ctryprem_25_20261214") == date(2025, 1, 1)
+    assert rates.parse_edition("damodaran_ctryprem_19_20261214_2") == date(2019, 1, 1)
     jan = SimpleNamespace(stem="damodaran_ctryprem_2024-01")
     jul = SimpleNamespace(stem="damodaran_ctryprem_2024-07")
     # edition_on_or_before wants Path-like stems only through parse_edition(path.stem)

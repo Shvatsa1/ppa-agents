@@ -222,6 +222,12 @@ def parse_edition(stem: str) -> date | None:
         if s.startswith(prefix):
             s = s[len(prefix):]
             break
+    # Archived Damodaran names are `ctryprem25`, saved as `damodaran_ctryprem_25_<fetch date>`.
+    # The two digits are the edition year. The trailing stamp is when the file was saved.
+    archived = re.match(r"^(\d{2})_20\d{6}(?:_.*)?$", s)
+    if archived:
+        yy = int(archived.group(1))
+        return date(2000 + yy if yy < 80 else 1900 + yy, 1, 1)
     month = next((n for name, n in _MONTHS.items() if re.search(rf"(?<![a-z]){name}(?![a-z])", s)), None)
     m = re.search(r"(20\d{2})[-_.]?(\d{2})(?:[-_.](\d{2}))?", s)
     if m and month is None:
