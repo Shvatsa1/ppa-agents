@@ -53,7 +53,15 @@ def attention_view(case_data) -> dict:
         ran = {c.period for c in entries if c.period}
         result = f"{len(good_periods)} of {total} years" if total and ran else "Not checked"
         rows.append({"label": label, "result": result, "failed": bool(fail_periods), "checks": fail_periods})
-    failures = [c for c in checks if c.status == "fail"]
+    failures_by_cause = {}
+    for check in checks:
+        if check.status != "fail":
+            continue
+        cause = check.name or check.id
+        item = failures_by_cause.setdefault(cause, {"name": cause, "message": check.message, "periods": []})
+        if check.period:
+            item["periods"].append(check.period)
+    failures = list(failures_by_cause.values())
     all_checked = bool(checks) and all(r["result"] != "Not checked" for r in rows[:-1])
     all_pass = all_checked and not failures
     return {"fixes": failures, "questions": questions, "checks": rows, "all_pass": all_pass,

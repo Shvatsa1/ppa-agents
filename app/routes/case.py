@@ -4,9 +4,10 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app.web import fsa_option_labels, templates
+from app.web import asset, fsa_option_labels, templates
 from app.case_view import attention_view, status_label, match_label
 from ppa.state import store
+from ppa.state.models import RunEvent
 
 router = APIRouter()
 
@@ -34,6 +35,9 @@ def case_page(request: Request, deal_id: str, view: str = "", agent: str = "data
     selected_questions = [q for q in state.questions if not q.answer and q.agent == agent]
     result_rows = results_view(state, board)
     selected_result = next((r for r in result_rows if r["name"] == agent), None)
+    mapping_options = fsa_option_labels(state)
+    mapping_options["unmapped"] = "Not used"
+    mapping_options["ignore"] = "Not used"
     return templates.TemplateResponse(request, "case.html", {
         "deal": state.deal, "state": state, "mode": mode, "built": built,
         "running": running, "agents": agent_rows, "selected_agent": agent,
@@ -41,13 +45,19 @@ def case_page(request: Request, deal_id: str, view: str = "", agent: str = "data
         "files": state.files, "questions": [q for q in state.questions if not q.answer],
         "mapping_count": len(state.mapping_log), "status_label": status_label,
         "match_label": match_label,
-        "mapping_options": fsa_option_labels(state),
+        "mapping_options": mapping_options,
         "selected_result": selected_result,
         "attention": attention_view(state),
         "mappings": state.mapping_log,
+        "map_confirm_count": sum(1 for m in state.mapping_log if m.confidence != "high" and m.fsa_id not in (None, "unmapped", "ignore")),
+        "map_used_count": sum(1 for m in state.mapping_log if m.fsa_id and m.fsa_id not in ("unmapped", "ignore")),
+        "map_unused_count": sum(1 for m in state.mapping_log if not m.fsa_id or m.fsa_id in ("unmapped", "ignore")),
         "roles": (("client_data", "Financial statements"), ("customer_list", "Customer revenue"),
-                  ("spa", "Share purchase agreement"), ("market_data", "Market data"),
-                  ("other", "Other")),
+                  ("headcount", "Employee details"),
+                  ("order_book", "Order book"), ("spa", "Share purchase agreement"),
+                  ("market_data", "Market data"), ("template", "Template"), ("other", "Not needed")),
+        "screen_css": asset("workbook.css"), "grid_css": asset("grid/univer.css"),
+        "grid_js": asset("grid/univer.js"), "screen_js": asset("workbook.js"),
     })
 
 
@@ -63,3 +73,21 @@ def build_case(deal_id: str):
 def old_case(request: Request, deal_id: str):
     from app.routes.deals import workspace
     return workspace(request, deal_id)
+
+
+@router.post("/deals/{deal_id}/mappings/{mid}/confirm")
+async def confirm_mapping(deal_id: str, mid: str):
+    from ppa.intake.mapper import normalise_label, save_client_memory
+    state = _state(deal_id)
+    mapping = next((m for m in state.mapping_log if m.id == mid), None)
+    if mapping is None:
+        raise HTTPException(404, "Line not found.")
+    if not mapping.fsa_id or mapping.fsa_id in ("unmapped", "ignore"):
+        raise HTTPException(422, "Choose an FSA line first.")
+    with store.edit(deal_id) as saved:
+        item = next(m for m in saved.mapping_log if m.id == mid)
+        item.confidence, item.status, item.method = "high", "overridden", "user"
+        store.log_event(saved, RunEvent(kind="override", agent="data_entry",
+                                        message=f"confirmed mapping: {item.source_label}"))
+    save_client_memory(state.deal.client, {normalise_label(mapping.source_label): mapping.fsa_id})
+    return {"ok": True}
