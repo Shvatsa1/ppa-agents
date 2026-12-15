@@ -223,7 +223,6 @@ def classify_deal(deal_id: str, llm=None) -> None:
                 got = ask(folder / record.name, record, llm,
                           cwd / re.sub(r"[^A-Za-z0-9]+", "_", record.name)[:60])
             except Exception as exc:                  # held for the user; asked again on the next run
-                print("READING_CLASSIFY_DEBUG", type(exc).__name__, str(exc))
                 store.log_event(state, RunEvent(kind="agent_error", message=f"{record.original_name}: not recognised",
                                                 data={"error": f"{type(exc).__name__}: {exc}"[:300]}))
             with store.edit(deal_id) as saved:

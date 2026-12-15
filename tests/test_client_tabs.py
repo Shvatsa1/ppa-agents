@@ -6,7 +6,7 @@ from ppa.excel.writer import export
 from ppa.excel.calc import Calc
 from ppa.intake import mapper, notes
 from ppa.intake.tables import SourceRow, SourceTable
-from ppa.state.models import DealMeta, DealState, Financials, FileRecord, Val, MappingDecision
+from ppa.state.models import DealMeta, DealState, Financials, FileRecord, Val
 
 
 def _statement_state(version=1):
@@ -40,6 +40,8 @@ def test_pdf_statement_table_is_saved_and_master_link_calculates(tmp_path):
     md = formulas["Master Data"]
     assert md["F7"].data_type == "f" and "'FS_v1 P&L'!$C$6" in md["F7"].value
     assert abs(values["Master Data"]["F7"].value - 1.0) < 1e-9
+    assert not [f"{ws.title}!{cell.coordinate}" for ws in formulas.worksheets for row in ws.iter_rows()
+                for cell in row if cell.data_type == "f" and "#REF!" in cell.value]
     assert "1/1 figures (100.0%)" in next(n for n in report.notes if n.startswith("Client table links:"))
 
 

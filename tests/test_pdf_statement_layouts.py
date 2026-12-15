@@ -267,7 +267,6 @@ def test_for_an_actual_year_the_reported_statement_wins_over_the_plan(tmp_path, 
     add_local_file("rp", plan)
     add_local_file("rp", pdf)
     s = runner.run_agent("rp", "data_entry")
-    print("CONFLICT_DEBUG", s.financials.periods_actual, [(m.source_label, m.fsa_id, m.method, m.source.file) for m in s.mapping_log], [q.text for q in s.questions], s.agents["data_entry"].notes)
     oi = s.financials.historicals["other_income"]["FY26A"]
     assert oi.value == 100 and oi.sources[0].file == "Example_Accounts.pdf"
     assert any(":conflict:" in q.id and "Other Income FY26A" in q.text for q in s.questions)
