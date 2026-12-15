@@ -94,7 +94,7 @@ class CustomerContractsAgent(Agent):
     reads = ["files", "supporting", "financials", "intangibles.customer_relationships",
              "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end", "consideration"]
     writes = ["intangibles.customer_contracts"]
-    required = ["financials"]
+    required = ["files"]
     description = "Order-book revenue in the stub period, in thousands of the deal currency."
 
     def precheck(self, state: DealState) -> str | None:

@@ -96,7 +96,7 @@ class CustomerRelationshipsAgent(Agent):
     phase = 2
     reads = ["files", "deal.base_unit", "financials", "supporting", "deal.valuation_date", "consideration"]
     writes = ["intangibles.customer_relationships"]
-    required = ["financials"]
+    required = ["files"]
     description = "Customer-wise revenue → merged customer list → GT's Attrition sheet and CR inputs."
 
     # ------------------------------------------------------------------ inputs

@@ -149,7 +149,7 @@ SPECS: list[AgentSpec] = [
     AgentSpec(
         name="customer_relationships", title="Customer Attrition & Relationships", phase=2,
         reads=["files", "financials", "supporting", "deal.base_unit", "deal.valuation_date", "consideration"],
-        writes=["intangibles.customer_relationships"], required=["financials"],
+        writes=["intangibles.customer_relationships"], required=["files"],
         purpose="Turn the client's customer-wise revenue file (any layout) into GT's Attrition sheet, with "
                 "duplicate names merged, so the CR sheet values customer relationships by GT's formulas.",
         responsibilities=[
@@ -175,9 +175,9 @@ SPECS: list[AgentSpec] = [
                 "lost / new / existing revenue and rates (checks only), tie-out, checks; model.xlsx with "
                 "Attrition filled and Inputs_v2 C143 set.",
         inputs=[
-            In("Customer-wise revenue", "upload:customer_list", "files", ".xlsx/.xls/.csv", False,
+            In("Customer-wise revenue", "upload:customer_list", "files", ".xlsx/.xls/.csv", True,
                "A customer sheet inside a client_data file, classified by Data Entry, is read too."),
-            In("FSA total revenue by year", "agent:data_entry", "financials", "FSA P&L row 15", True),
+            In("FSA total revenue by year", "agent:data_entry", "financials", "FSA P&L row 15", False),
             In("Location of the customer list", "agent:data_entry", "supporting", "{customer_list}", False),
             In("Base unit", "deal", "deal.base_unit", "unit code", False),
             In("Valuation date", "deal", "deal.valuation_date", "ISO date", False),
@@ -305,7 +305,7 @@ SPECS: list[AgentSpec] = [
     AgentSpec(
         name="contributory_assets", title="Contributory Asset Charges", phase=2,
         reads=["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date", "consideration"],
-        writes=["intangibles.workforce", "intangibles.contributory_assets"], required=["financials"],
+        writes=["intangibles.workforce", "intangibles.contributory_assets"], required=["files"],
         purpose="Workforce cost by grade, and the contributory asset charges the customer-relationship "
                 "calculation uses. An empty grade is reported; the template formulas are not changed.",
         responsibilities=[
@@ -317,9 +317,9 @@ SPECS: list[AgentSpec] = [
                "Report a grade the template cannot divide."],
         outcome="intangibles.workforce and intangibles.contributory_assets, with sources.",
         inputs=[
-            In("Headcount, payroll, tax report", "upload:headcount", "files", "Excel or PDF", False),
+            In("Headcount, payroll, tax report", "upload:headcount", "files", "Excel or PDF", True),
             In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
-            In("Financials", "agent:data_entry", "financials", "FSA grids", True),
+            In("Financials", "agent:data_entry", "financials", "FSA grids", False),
             In("Base unit", "deal", "deal.base_unit", "", False),
             In("Currency", "deal", "deal.currency", "", False),
             In("Valuation date", "deal", "deal.valuation_date", "ISO date", False),
@@ -340,7 +340,7 @@ SPECS: list[AgentSpec] = [
         reads=["files", "supporting", "financials", "intangibles.customer_relationships",
                "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end", "consideration"],
         writes=["intangibles.customer_contracts"],
-        required=["financials"],
+        required=["files"],
         purpose="Order-book revenue and the remaining term of signed customer contracts.",
         responsibilities=[
             "Read the order book and signed statements of work.",
@@ -350,9 +350,9 @@ SPECS: list[AgentSpec] = [
         tasks=["Read the order book.", "Write Order book details.", "Leave the template formulas."],
         outcome="intangibles.customer_contracts: order-book total and contract rows.",
         inputs=[
-            In("Order book", "upload:order_book", "files", "Excel", False),
+            In("Order book", "upload:order_book", "files", "Excel", True),
             In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
-            In("Financials", "agent:data_entry", "financials", "FSA grids", True),
+            In("Financials", "agent:data_entry", "financials", "FSA grids", False),
             In("Customer relationships", "agent:customer_relationships", "intangibles.customer_relationships",
                "", False),
             In("Valuation date", "deal or derived from statements", "deal.valuation_date", "ISO date", False),

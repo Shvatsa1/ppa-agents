@@ -93,7 +93,7 @@ class ContributoryAssetsAgent(Agent):
     built = True
     reads = ["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date", "consideration"]
     writes = ["intangibles.workforce", "intangibles.contributory_assets"]
-    required = ["financials"]
+    required = ["files"]
 
     def run(self, state, ctx) -> AgentResult:
         answers = {q.id: q.answer for q in state.questions if q.answer}
