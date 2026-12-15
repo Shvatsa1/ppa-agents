@@ -57,10 +57,10 @@ def test_every_internal_read_has_a_producer_and_no_double_writers():
 
 def test_stages():
     st = stages(all_agents())
-    assert st["data_entry"] == st["spa_reader"] == 1
-    assert st["customer_relationships"] == st["contributory_assets"] == st["comparables"] == 2
+    assert st["data_entry"] == st["spa_reader"] == st["customer_relationships"] == 1
+    assert st["contributory_assets"] == st["comparables"] == 2
     assert st["identification"] == st["fair_value"] == 2
-    assert st["customer_contracts"] == st["wacc"] == 3
+    assert st["customer_contracts"] == 2 and st["wacc"] == 3
     assert st["consideration_fv"] == 4
     assert st["dcf"] == 5
     assert st["dcf"] < st["rfr"] < st["mpeem"] < st["assembly"]

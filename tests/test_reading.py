@@ -57,7 +57,7 @@ def deal(tmp_path, monkeypatch):
         store.create_deal(DealMeta(id="d", name="Example", base_unit="INR_mn"))
         add_local_file("d", tmp_path / "book.xlsx")
         with store.edit("d") as st:
-            st.files[0].role = role
+            st.files[0].role, st.files[0].role_set_by = role, "user"
         return asked
     return make
 
@@ -142,7 +142,7 @@ def test_a_customer_column_the_model_did_not_explain_holds_the_file(deal):
 def test_a_filename_tag_does_not_replace_the_check(deal):
     deal({"Parties": PARTIES}, {}, role="customer_list", fail=True)
     s = runner.run_agent("d", "customer_relationships")
-    assert "Gamma Mart" not in str(_customers(s)) and any("could not check" in q.text for q in s.questions)
+    assert "Gamma Mart" not in str(_customers(s)) and any("could not be confirmed" in q.text for q in s.questions)
 
 
 def test_net_and_gross_match_however_the_year_is_written():
@@ -226,7 +226,7 @@ def _two_companies(tmp_path, monkeypatch, names, target="", acquirer=""):
         add_local_file("d", tmp_path / f"file{i}.xlsx")
     with store.edit("d") as st:
         for f in st.files:
-            f.role = "client_data"
+            f.role, f.role_set_by = "client_data", "user"
     return runner.run_agent("d", "data_entry")
 
 

@@ -148,8 +148,8 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="customer_relationships", title="Customer Attrition & Relationships", phase=2,
-        reads=["files", "financials", "supporting", "deal.base_unit"],
-        writes=["intangibles.customer_relationships"], required=["financials", "supporting"],
+        reads=["files", "deal.base_unit"],
+        writes=["intangibles.customer_relationships"], required=[],
         purpose="Turn the client's customer-wise revenue file (any layout) into GT's Attrition sheet, with "
                 "duplicate names merged, so the CR sheet values customer relationships by GT's formulas.",
         responsibilities=[
@@ -177,8 +177,6 @@ SPECS: list[AgentSpec] = [
         inputs=[
             In("Customer-wise revenue", "upload:customer_list", "files", ".xlsx/.xls/.csv", False,
                "A customer sheet inside a client_data file, classified by Data Entry, is read too."),
-            In("FSA total revenue by year", "agent:data_entry", "financials", "FSA P&L row 15", True),
-            In("Location of the customer list", "agent:data_entry", "supporting", "{customer_list}", True),
             In("Base unit", "deal", "deal.base_unit", "unit code", False),
             In("Merge confirmations, threshold, attrition override, SG&A share", "analyst", None,
                "answers; Inputs_v2 C144, C145, C148", False),
@@ -371,7 +369,7 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="comparables", title="Comparables", phase=2,
-        reads=["files", "deal.valuation_date", "deal.currency", "financials", "supporting"],
+        reads=["files", "deal.valuation_date", "deal.currency"],
         writes=["comparables"], required=["deal.valuation_date"],
         purpose="Build the peer set from the analyst's Capital IQ / Bloomberg export and compute unlevered betas.",
         responsibilities=[
@@ -389,8 +387,6 @@ SPECS: list[AgentSpec] = [
             In("Peer export (Capital IQ / Bloomberg)", "upload:market_data", "files",
                ".xlsx/.csv with beta, debt, market cap, tax", False),
             In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", True),
-            In("Financials", "agent:data_entry", "financials", "FSA grids", False),
-            In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
             In("Deal currency", "deal", "deal.currency", "", False, "For currency mismatches in the export."),
             In("Target business description", "upload:client_data", "files", "Any", False,
                "For relevance of peers."),
