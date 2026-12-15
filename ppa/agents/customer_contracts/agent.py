@@ -437,7 +437,7 @@ class CustomerContractsAgent(Agent):
     def _sow(self, state, ctx, rows, decisions, valuation, deal_ccy, questions, notes) -> list[str]:
         if ctx.llm is None:
             return []
-        files = [f for f in state.files if f.role == "client_data" and f.kind in ("pdf", "word")]
+        files = [f for f in state.files if "client_data" in f.uses and f.kind in ("pdf", "word")]
         out_notes, facts = [], []
         fx = {deal_ccy: 1.0}
         for decision in decisions:
@@ -555,9 +555,9 @@ def _books(state: DealState) -> list[tuple]:
         if record.kind not in ("excel", "csv"):
             continue
         classified = [s.name for s in record.sheets if s.classification == "order_book" and not s.hidden]
-        if record.role == "order_book":
+        if "order_book" in record.uses:
             out.append((record, classified or None))
-        elif record.role == "client_data":
+        elif record.uses & {"client_data", "customer_list"}:
             names = classified + [n for n in wanted.get(record.name, []) if n not in classified]
             if names:
                 out.append((record, names))

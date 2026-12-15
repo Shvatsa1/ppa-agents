@@ -23,6 +23,7 @@ from ppa import config
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.data_entry.schema import MappingBatch
 from ppa.intake.classifier import SUPPORTING_TYPES
+from ppa.intake.about import waiting
 from ppa.intake import reading, segments
 from ppa.intake import fsa, mapper, notes as notes_mod, reconcile, units
 from ppa.intake.tables import SECTION_HEAD, SourceRow, SourceTable, read_ahead, tables_from_file, TRIAL_BALANCE
@@ -75,8 +76,8 @@ class DataEntryAgent(Agent):
     FEW_QUESTIONS = True
 
     def precheck(self, state: DealState) -> str | None:
-        if not any(f.role == "client_data" and f.kind in ("excel", "csv", "pdf") for f in state.files):
-            return "Upload at least one client financials file (Excel, CSV or PDF)."
+        if not any("client_data" in f.uses and f.kind in ("excel", "csv", "pdf") for f in state.files):
+            return "Upload at least one client financials file (Excel, CSV or PDF)." + waiting(state)
         return None
 
     # ------------------------------------------------------------------ run
@@ -94,9 +95,9 @@ class DataEntryAgent(Agent):
         read_files: list[tuple] = []                        # (file, its tables, questions about them)
         self._companies: dict[str, str] = {}                # file -> the company its tables are printed for
         read_ahead([(ctx.inputs.path(f.name), f.original_name) for f in state.files
-                    if f.role == "client_data" and f.kind == "pdf"])
+                    if "client_data" in f.uses and f.kind == "pdf"])
         for f in state.files:
-            if f.role != "client_data" or f.kind not in ("excel", "csv", "pdf"):
+            if "client_data" not in f.uses or f.kind not in ("excel", "csv", "pdf"):
                 continue
             try:
                 digest = hashlib.sha256(ctx.inputs.path(f.name).read_bytes()).hexdigest()
@@ -637,7 +638,7 @@ class DataEntryAgent(Agent):
                                     ctx.log)
         except (LLMError, PolicyDenied) as exc:
             self._model_failures.append((f.original_name, str(exc)[:200]))
-            return [], notes + [f"{f.original_name}: not used, the model could not say what its tables are."]
+            return [], notes + [f"{f.original_name}: not used: its tables could not be identified."]
         if not got:
             return found, notes
         skip: dict[str, set[str]] = {}
@@ -680,11 +681,11 @@ class DataEntryAgent(Agent):
                 out.append(t)
                 continue
             if r is None:
-                notes.append(f"{t.where}: not used: the table check gave no answer for it.")
+                notes.append(f"{t.where}: not used: it could not be identified.")
                 continue
             what = r.reading.content
             if what not in reading.STATEMENTS:
-                notes.append(f"{t.where}: not a financial statement (each row is {r.reading.row_is}).")
+                notes.append(f"{t.where}: not a financial statement.")
                 continue
             use, why = reading.ownership(r)
             if use == "use" and what in ("pnl", "bs") and not self._has_statement_lines(t):
@@ -1519,7 +1520,7 @@ class DataEntryAgent(Agent):
         one is; no values are read here."""
         inv: dict = {k: [] for k in SUPPORTING_TYPES}
         for f in state.files:
-            if f.role != "client_data":
+            if not f.uses & {"client_data", "customer_list", "order_book", "headcount"}:
                 continue
             for sh in f.sheets:
                 if sh.classification in SUPPORTING_TYPES:

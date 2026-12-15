@@ -52,7 +52,7 @@ def year_end_from_uploads(state: DealState) -> str | None:
     headers: list[str] = []
     weak: list[str] = []
     for record in state.files:
-        if record.role not in _ROLES:
+        if not record.uses & _ROLES:
             continue
         path = folder / record.name
         if not path.exists():

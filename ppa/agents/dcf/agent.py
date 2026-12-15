@@ -133,7 +133,7 @@ def _jobs(state, ctx) -> list[dict]:
     jobs = []
     used = set()
     for rec in state.files:
-        if rec.role != "tax_report":
+        if "tax_report" not in rec.uses:
             continue
         path = ctx.inputs.path(rec.name)
         if not path.exists():

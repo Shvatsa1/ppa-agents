@@ -239,8 +239,11 @@ def workspace_context(state: DealState) -> dict:
     open_q = [q for q in state.questions if not q.answer]
     board = agent_board(state)
     g = view_globals(state)
+    from ppa.intake import about
     return {
         **g,
+        "file_groups": about.grouped(state.files), "files_reading": about.is_reading(state.deal.id),
+        "role_choices": about.CHOICES, "role_label": about.ROLE_LABEL,
         "doc_counts": doc_counts(state),
         "question_links": _question_links(state),
         "check_links": _check_links(state, g["file_names"]),

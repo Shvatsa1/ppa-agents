@@ -209,9 +209,9 @@ class ContributoryAssetsAgent(Agent):
         seen = set()
         for f in state.files:
             sheets = wanted.get(f.name)
-            if f.role != "headcount" and sheets is None:
+            if "headcount" not in f.uses and sheets is None:
                 named = {s.name for s in f.sheets if s.classification == "headcount" and not s.hidden}
-                if not named or f.role in ("template", "model", "spa", "market_data"):
+                if not named or f.held or f.role in ("template", "model", "spa", "market_data"):
                     continue
                 sheets = named
             path = ctx.inputs.path(f.name)

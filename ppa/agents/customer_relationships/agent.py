@@ -31,6 +31,7 @@ from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.customer_relationships import tools
 from ppa.agents.customer_relationships.schema import LayoutGuess, PairJudgement
 from ppa.excel import attrition_cr
+from ppa.intake.about import waiting
 from ppa.intake import names as names_mod
 from ppa.intake import reading, units
 from ppa.state.models import CheckResult, DealState, Question, SourceRef, Val
@@ -104,7 +105,7 @@ class CustomerRelationshipsAgent(Agent):
         """(FileRecord, sheets or None for the whole file, {sheet: what the table check found})."""
         out = []
         for f in state.files:
-            if f.kind in ("excel", "csv") and f.role in ("customer_list", "client_data"):
+            if f.kind in ("excel", "csv") and f.uses & {"customer_list", "client_data"}:
                 found = reading.customer_sheets(state, f, ctx, self.name, notes, questions)
                 if found:
                     out.append((f, *found))
@@ -131,7 +132,7 @@ class CustomerRelationshipsAgent(Agent):
             questions.append(Question(
                 id=_qid("no_customer_file"), agent=self.name, field_path="files", blocking=True,
                 text="No customer-wise revenue file was found. Upload customer revenue by year (Excel or CSV) "
-                     "and tag it as a customer list."))
+                     "and tag it as a customer list." + waiting(state)))
             return AgentResult(questions=questions, notes=["No customer revenue file."])
         overrides = self._overrides(state, ctx)
         threshold = float(overrides.get("C144", 0) or 0)

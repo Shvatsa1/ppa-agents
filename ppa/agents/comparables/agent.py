@@ -862,7 +862,7 @@ def _val(number, status, reasoning, sources) -> dict:
 def _read_exports(state, ctx, reader, notes) -> list[dict]:
     rows = []
     for record in state.files:
-        if record.role != "market_data":
+        if "market_data" not in record.uses:
             continue
         path = ctx.inputs.path(record.name)
         if not path.exists():

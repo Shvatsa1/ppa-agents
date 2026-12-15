@@ -1,4 +1,5 @@
-<section class="panel" id="files-panel">
+<section class="panel" id="files-panel"{% if files_reading %}
+  hx-get="/deals/{{ deal.id }}/panel/files" hx-trigger="every 2500ms" hx-swap="outerHTML"{% endif %}>
   <div class="bd">
     <form id="upload-form" hx-post="/deals/{{ deal.id }}/files" hx-encoding="multipart/form-data"
           hx-target="#files-panel" hx-swap="outerHTML">
@@ -21,7 +22,9 @@
     </script>
 
     <div class="files">
-    {% for f in state.files %}
+    {% for group, members in file_groups %}
+    <div class="q-group">{{ group or "Please confirm what these files are" }}</div>
+    {% for f in members %}
     <div class="file">
       <div class="row">
         <span class="ext {{ f.kind }}">{{ f.original_name.rsplit('.', 1)[-1] if '.' in f.original_name else f.kind }}</span>
@@ -32,16 +35,27 @@
             {% if f.pages %}<span>{{ f.pages }} pages</span>{% endif %}
             {% if f.sheets %}<span>{{ f.sheets | length }} sheet{{ 's' if f.sheets | length != 1 }}</span>{% endif %}
             {% if doc_counts.get(f.original_name) %}<span class="pill used">{{ doc_counts[f.original_name] }} figures used</span>{% endif %}
+            {% if f.role_set_by == "user" %}<span class="pill user">set by you</span>{% endif %}
+            {% for r in f.also %}<span class="pill">also: {{ role_label.get(r, r) }}</span>{% endfor %}
+            {% if files_reading and not f.role_set_by and f.role not in ("template", "model") %}<span class="spin on"></span>{% endif %}
           </div>
+          {% if f.reason %}<div class="small muted">{{ f.reason }}{% if f.helps_with %} {{ f.helps_with }}{% endif %}</div>{% endif %}
         </div>
         <span class="sp"></span>
         {% if f.kind in ("excel", "csv", "pdf") %}<a class="btn small" href="/deals/{{ deal.id }}/docs/{{ f.name | q }}">View extracted values</a>{% endif %}
         <select name="role" hx-post="/deals/{{ deal.id }}/files/{{ f.name | q }}/role"
                 hx-target="#files-panel" hx-swap="outerHTML" title="What this file is">
-          {% for r, label in [("client_data","Client data"),("customer_list","Customer list (revenue by customer)"),("order_book","Order book"),("headcount","Headcount"),("spa","SPA"),("deal_doc","Deal document"),("market_data","Market data"),("template","GT template"),("other","Other (not read)")] %}
-          <option value="{{ r }}" {% if f.role == r %}selected{% endif %}>{{ label }}</option>
+          {% if f.held %}<option value="" selected disabled>Choose…</option>{% endif %}
+          {% for g, choices in role_choices %}<optgroup label="{{ g }}">
+          {% for r, label in choices %}
+          <option value="{{ r }}" {% if f.role == r and not f.held %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}</optgroup>
           {% endfor %}
         </select>
+        {% if f.held and f.suggested_role and f.suggested_role != "other" %}
+        <button class="btn small primary" hx-post="/deals/{{ deal.id }}/files/{{ f.name | q }}/role" hx-vals='{"role": "{{ f.suggested_role }}"}'
+                hx-target="#files-panel" hx-swap="outerHTML">Yes, {{ role_label[f.suggested_role] }}</button>
+        {% endif %}
         <button class="btn small ghost" hx-delete="/deals/{{ deal.id }}/files/{{ f.name | q }}"
                 hx-target="#files-panel" hx-swap="outerHTML" hx-confirm="Remove {{ f.original_name }}?">Remove</button>
       </div>
@@ -75,6 +89,7 @@
       </details>
       {% endif %}
     </div>
+    {% endfor %}
     {% else %}
     <p class="empty">No documents yet. Upload the client's historical financials and any business plan.</p>
     {% endfor %}

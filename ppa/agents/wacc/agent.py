@@ -793,7 +793,7 @@ def _read_customers(state, ctx, notes):
             fye_month = 3
     found = []
     for record in state.files:
-        if record.kind not in ("excel", "csv") or record.role not in ("customer_list", "client_data"):
+        if record.kind not in ("excel", "csv") or not record.uses & {"customer_list", "client_data"}:
             continue
         path = ctx.inputs.path(record.name)
         if not path.exists():
@@ -821,7 +821,7 @@ def _doc_pages(state, ctx):
     out = []
     for record in state.files:
         name = (record.original_name or "").lower().replace("_", " ").replace("-", " ")
-        if record.role not in ("tax_report", "business_profile") and not any(
+        if not record.uses & {"tax_report", "business_profile"} and not any(
                 key in name for key in ("fdd", "due diligence", "msa", "master service", "memorandum")):
             continue
         path = ctx.inputs.path(record.name)
@@ -859,7 +859,7 @@ def _profile(state, ctx):
     pages = []
     chunks = []
     for record in state.files:
-        if record.role != "business_profile":
+        if "business_profile" not in record.uses:
             continue
         path = ctx.inputs.path(record.name)
         if not path.exists():

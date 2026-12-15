@@ -110,6 +110,8 @@ def build(agents: list[Agent]) -> StateGraph:
     def load(state: FlowState) -> dict:
         deal_id, only = state["deal_id"], state.get("only")
         run_ts = state.get("run_ts") or new_run_ts()
+        from ppa.intake.about import classify_deal
+        classify_deal(deal_id)                        # files not recognised yet; held ones wait for the user
         deal = store.load(deal_id)
         from ppa.agents.registry import ACTIVE       # questions/status left by agents no longer in the app
         deal.questions = [q for q in deal.questions if q.agent in ACTIVE or q.agent.startswith("user")]

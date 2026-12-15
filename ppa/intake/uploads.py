@@ -82,6 +82,7 @@ def add_local_file(deal_id: str, src: Path, role: str | None = None) -> FileReco
     rec = profile_file(dest, FileRecord(name=dest.name, original_name=src.name, kind=kind,
                                         size_bytes=dest.stat().st_size, role="other"))
     rec.role = assign_role(src.name, kind, [s.name for s in rec.sheets], explicit=role)
+    rec.role_set_by = "user" if role else None
     with store.edit(deal_id) as state:
         state.files.append(rec)
         note_model_upload(state, rec, dest)

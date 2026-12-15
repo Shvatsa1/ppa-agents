@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 
 from app.web import templates, workspace_context
+from ppa.intake import about
 from ppa.intake.profiler import kind_of, profile_file
 from ppa.intake.uploads import assign_role, note_model_upload, safe_name as _safe_name, unique_dest
 from ppa.state import store
@@ -58,6 +59,7 @@ async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(
             note_model_upload(state, rec, dest)
             store.log_event(state, RunEvent(kind="upload", message=rec.original_name,
                                             data={"kind": rec.kind, "role": rec.role}))
+    about.start(deal_id)
     return _files_panel(request, deal_id)
 
 
@@ -69,7 +71,11 @@ def set_role(request: Request, deal_id: str, name: str, role: str = Form(...)):
         f = next((f for f in state.files if f.name == name), None)
         if f is None:
             raise HTTPException(404)
-        f.role = role
+        was_held = f.held
+        about.set_by_user(f, role)
+        store.log_event(state, RunEvent(kind="override", message=f"{f.original_name} = {role}"))
+    if was_held:
+        about.rerun_after_choice(deal_id, f)
     return _files_panel(request, deal_id)
 
 

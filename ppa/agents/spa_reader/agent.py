@@ -21,6 +21,7 @@ from pathlib import Path
 
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.spa_reader.schema import Cite, SpaExtraction
+from ppa.intake.about import waiting
 from ppa.intake import doc_text, units
 from ppa.state.models import (Consideration, ConsiderationItem, DealState, Question, SourceRef, Val)
 
@@ -73,7 +74,7 @@ class SpaReaderAgent(Agent):
 
     def precheck(self, state: DealState) -> str | None:
         if not any(f.role == "spa" for f in state.files):
-            return "Upload the SPA (PDF or Word) and tag it as 'SPA'."
+            return "Upload the SPA (PDF or Word) and tag it as 'SPA'." + waiting(state)
         return None
 
     def run(self, state: DealState, ctx: RunContext) -> AgentResult:
@@ -113,7 +114,7 @@ class SpaReaderAgent(Agent):
 
         # other deal documents (funds flow, closing statement): relevant passages only, capped
         docs: list[tuple[str, list]] = [(f.original_name, pages)]
-        for d in (d for d in state.files if d.role == "deal_doc" and d.kind in ("pdf", "word", "html")):
+        for d in (d for d in state.files if "deal_doc" in d.uses and d.role != "spa" and d.kind in ("pdf", "word", "html")):
             try:
                 d_pages = doc_text.pages_of(ctx.upload_dir / d.name)
             except Exception as exc:

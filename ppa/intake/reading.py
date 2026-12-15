@@ -356,7 +356,7 @@ def customer_sheets(state, record, ctx, agent: str, notes: list[str], questions:
         ctx.log(f"{record.original_name}: {str(exc)[:200]}")
         if chosen:
             return chosen, {}
-        if record.role == "customer_list" and settled(record.original_name, "the model could not check what it holds"):
+        if record.role == "customer_list" and settled(record.original_name, "what it holds could not be confirmed"):
             return None, {}
         return None
     if not got:                                              # the check is switched off

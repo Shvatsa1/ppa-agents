@@ -15,9 +15,9 @@ TOTAL_BUDGET = 20_000
 
 def is_description_file(record) -> bool:
     ext = Path(record.original_name or record.name).suffix.lower()
-    if ext not in TEXT_EXT:
+    if record.held or ext not in TEXT_EXT:
         return False
-    if record.role in TEXT_ROLES:
+    if record.uses & TEXT_ROLES:
         return True
     name = (record.original_name or "").lower()
     return record.role == "other" and any(

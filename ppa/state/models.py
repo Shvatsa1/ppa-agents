@@ -104,6 +104,20 @@ class FileRecord(BaseModel):
     sheets: list[SheetProfile] = []
     pages: int | None = None
     profile_error: str | None = None
+    # What the file is, from its contents (ppa/intake/about.py). `held`: no agent reads it until the user confirms.
+    role_set_by: Literal["user", "model"] | None = None
+    read_status: Literal["read", "failed"] | None = None
+    held: bool = False
+    suggested_role: str | None = None
+    also: list[str] = []                        # further roles it serves: an offer letter with the target's accounts
+    file_kind: str | None = None
+    reason: str | None = None
+    helps_with: str | None = None
+
+    @property
+    def uses(self) -> set[str]:
+        """Every role an agent may read this file for."""
+        return {self.role, *self.also}
 
 
 class MappingDecision(BaseModel):
