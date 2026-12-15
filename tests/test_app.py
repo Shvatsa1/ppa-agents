@@ -77,7 +77,7 @@ def test_full_ui_flow():
     with io.BytesIO(download.content) as content:
         model = load_workbook(content, read_only=True)
         assert {"Attrition", "CR", "Master Data"} <= set(model.sheetnames)
-        assert any(name.startswith("Src - ") for name in model.sheetnames)
+        assert any(name.startswith("FS_v1 ") for name in model.sheetnames)
         model.close()
 
 
