@@ -42,3 +42,25 @@ items:
   - {label: Trade payables, aliases: [Trade creditors], statement: bs, section: current_liabilities, fsa_id: trade_payables}
   - {label: Other current liabilities, aliases: [Current liabilities other], statement: bs, section: current_liabilities, fsa_id: other_current_liabilities}
   - {label: Short-term provisions, aliases: [Current provisions], statement: bs, section: current_liabilities, fsa_id: short_term_provisions}
+  # Note disclosures for other expenses, other financial assets and related Schedule III heads.
+  - {label: Consumption of stores and spare parts, aliases: [Stores and spares consumed], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Power and fuel, aliases: [Power fuel], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Rent, aliases: [Rent expense], statement: pnl, section: operating_expenses, fsa_id: rental_expenses}
+  - {label: Repairs to buildings, aliases: [Building repairs], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Repairs to machinery, aliases: [Machinery repairs], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Insurance, aliases: [Insurance expense], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Rates and taxes, aliases: [Rates taxes], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Travelling and conveyance, aliases: [Travel and conveyance], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Communication costs, aliases: [Telephone and communication], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Legal and professional fees, aliases: [Professional fees], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Corporate social responsibility expenditure, aliases: [CSR expenditure], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Bad debts written off, aliases: [Bad debts], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Miscellaneous expenses, aliases: [Miscellaneous], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Security deposits, aliases: [Deposits paid], statement: bs, section: non_current_assets, fsa_id: long_term_loans_and_advances}
+  - {label: Interest accrued on deposits, aliases: [Accrued interest on deposits], statement: bs, section: non_current_assets, fsa_id: long_term_loans_and_advances}
+  - {label: Other bank deposits, aliases: [Fixed deposits with banks], statement: bs, section: non_current_assets, fsa_id: non_current_investments}
+  - {label: Other non-current financial assets, aliases: [Non-current other financial assets], statement: bs, section: non_current_assets, fsa_id: other_non_current_assets}
+  - {label: Other current financial assets, aliases: [Current other financial assets], statement: bs, section: current_assets, fsa_id: other_current_assets}
+  - {label: Receivables from related parties, aliases: [Related party receivables], statement: bs, section: current_assets, fsa_id: trade_receivables_intercompany}
+  - {label: Unbilled revenue, aliases: [Unbilled revenues], statement: bs, section: current_assets, fsa_id: unbilled_receivables}
+  - {label: Contract assets, aliases: [Unbilled contract assets], statement: bs, section: current_assets, fsa_id: contract_assets}

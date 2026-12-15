@@ -205,6 +205,8 @@ class DataEntryAgent(Agent):
                                     "unit": unit, "unit_evidence": t.unit_evidence, "periods": t.periods,
                                     "rows": len(t.rows)})
             checks += reconcile.source_arithmetic(t, abs_tol=0.5)
+            if getattr(t, "closing_only", False):
+                continue
             if unit is None:
                 continue
             flip = self._sign_flips(t, row_map)
@@ -216,6 +218,8 @@ class DataEntryAgent(Agent):
                 if li is None:
                     continue
                 for period, v in row.values.items():
+                    if period.startswith("I:") and t.classification == "bs":
+                        continue
                     try:
                         val = units.convert(v, unit, base_unit)
                     except ValueError:
@@ -405,7 +409,7 @@ class DataEntryAgent(Agent):
             notes.insert(3, f"Notes to accounts: {n_split} face line(s) split into their constituents"
                             + (f", {len(split_views) - n_split} kept as one line (note doesn't add up)"
                                if len(split_views) > n_split else "") + ".")
-        master = self._master_rows(used_entries, fin_tables, row_map, table_units, base_unit, split_views,
+        master = self._master_rows(used_entries, [t for t in fin_tables if not getattr(t, "closing_only", False)], row_map, table_units, base_unit, split_views,
                                    splits, checks, periods_a + periods_e, reported_periods, plan_groups)
         master += self._segment_rows(segment_tables, periods_a, periods_e)
         master += self._scenario_rows(scenario_tables, fin_tables, periods_a)
@@ -414,8 +418,9 @@ class DataEntryAgent(Agent):
             notes.append("Revenue by segment listed in Master Data as reported ("
                          + ", ".join(sorted({units.LABELS.get(t.unit or "", t.unit or "unit not stated")
                                             for t in segment_tables})) + "), for reference; not added to the FSA.")
-        statement_tables = [self._table_record(t, next((f.fs_version for f in state.files
-                                                         if f.original_name == t.file), 1))
+        statement_tables = [self._table_record(
+                                t, next((f.fs_version for f in state.files if f.original_name == t.file), 1),
+                                row_map, table_units.get(t.where), base_unit)
                             for t in [*fin_tables, *note_tables] if t.classification in ("pnl", "bs", "notes")]
         note_gaps = []
         for split in split_views:
@@ -463,7 +468,7 @@ class DataEntryAgent(Agent):
                            questions=kept, notes=[stop] + notes, stopped=True)
 
     @staticmethod
-    def _table_record(t: SourceTable, version: int) -> dict:
+    def _table_record(t: SourceTable, version: int, row_map=None, table_unit=None, base_unit=None) -> dict:
         note_number, note_title = None, None
         for row in t.rows:
             m = re.match(r"\s*(?:note|schedule)?\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2}){0,3})\s*[:.)\-–]?\s+(.+)",
@@ -471,11 +476,26 @@ class DataEntryAgent(Agent):
             if m:
                 note_number, note_title = m.group(1), m.group(2).strip()
                 break
-        return {"file": t.file, "sheet": t.sheet, "page": t.page, "kind": t.classification,
+        flip = DataEntryAgent._sign_flips(t, row_map or {})
+        factor = units.convert(1, table_unit or t.unit, base_unit) if table_unit and base_unit else 1.0
+        rows = []
+        for r in t.rows:
+            dec = (row_map or {}).get(r.key)
+            fid = dec.fsa_id if dec else None
+            li = fsa.by_id().get(fid or "")
+            sign = -1 if li and (flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses"))) else 1
+            target = li.writes_to if li and li.writes_to else fid
+            write_sign = li.write_sign if li and li.writes_to else 1
+            rows.append({"label": r.label, "heading": r.heading, "note": r.note,
+                         "values": dict(r.values), "cells": dict(r.cells), "fsa_id": fid,
+                         "master_fsa_id": target, "client_multiplier": factor * sign * write_sign,
+                         "is_total": bool(li and li.is_subtotal) or bool(reconcile.TOTAL_LABEL.match(r.label))
+                                     or bool(reconcile.RESULT_LABEL.match(r.label))})
+        return {"file": t.file, "sheet": t.sheet, "page": t.page, "as_at": t.as_at, "kind": t.classification,
                 "title": t.title, "note_number": note_number, "note_title": note_title, "unit": t.unit,
+                "unit_text": t.unit_evidence or units.LABELS.get(t.unit or "", t.unit or "Unit not stated"),
                 "periods": list(t.periods), "version": version,
-                "rows": [{"label": r.label, "heading": r.heading, "note": r.note,
-                          "values": dict(r.values), "cells": dict(r.cells)} for r in t.rows]}
+                "rows": rows}
 
     @staticmethod
     def _one_figure_per_document(by_table, statement_groups, fid, period, picks) -> list:
@@ -771,7 +791,12 @@ class DataEntryAgent(Agent):
         out = []
         for t in tables:
             if t.one_period and t.as_at and int(t.as_at[5:7]) != month:
-                notes.append(f"{t.where} is dated {t.as_at}, which is not the company's year-end: not used as a year.")
+                if t.classification == "bs":
+                    t.closing_only = True
+                    notes.append(f"{t.where} is dated {t.as_at}; kept for the closing balance sheet only.")
+                    out.append(t)
+                else:
+                    notes.append(f"{t.where} is dated {t.as_at}, which is not the company's year-end: not used as a year.")
             else:
                 out.append(t)
         return out
@@ -1058,7 +1083,7 @@ class DataEntryAgent(Agent):
                     order.append(key)
                 r["values"][period] = round(r["values"].get(period, 0.0) + sign * val, 6)
                 r.setdefault("value_sources", {}).setdefault(period, []).append(
-                    {**ref.model_dump(), "value": sign * val,
+                    {**ref.model_dump(), "period": period, "value": sign * val,
                      "multiplier": sign * ref.multiplier if ref.multiplier is not None else None})
                 w = where(ref)
                 if w not in r["sources"]:
@@ -1095,6 +1120,8 @@ class DataEntryAgent(Agent):
                 d = row_map.get(row.key)
                 vals = {}
                 for p_, v in row.values.items():
+                    if p_.startswith("I:"):
+                        continue
                     if p_ in skip:
                         continue
                     try:
@@ -1122,7 +1149,7 @@ class DataEntryAgent(Agent):
                     review.append(f"Client total does not equal the lines above it ({', '.join(src_fail[row.key])}).")
                 out.append({"statement": stmt, "fsa_id": None, "label": row.label, "heading": row.heading or "",
                             "sources": [f"{t.where}"], "review": review, "values": vals, "role": role,
-                            "value_sources": {p: [{"file": t.file, "sheet": t.sheet,
+                            "value_sources": {p: [{"file": t.file, "sheet": t.sheet, "period": p,
                                                    "cell": row.cells.get(p), "value": v,
                                                    "multiplier": units.convert(1, unit, base_unit)}]
                                               for p, v in vals.items()}})

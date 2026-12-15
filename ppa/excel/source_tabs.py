@@ -54,14 +54,21 @@ class SourceTabs:
             if rec.get("note_number") or rec.get("note_title"):
                 title = f"Note {rec.get('note_number') or ''} {rec.get('note_title') or title}".strip()
             ws.cell(title_row, 1, title)
-            ws.cell(unit_row, 1, rec.get("unit") or "Unit as printed")
+            ws.cell(unit_row, 1, rec.get("unit_text") or rec.get("unit") or "Unit not stated")
             ws.cell(header, 1, "Client line")
             ws.cell(header, 2, "Note")
             periods = rec.get("periods", [])
             for j, period in enumerate(periods, 3): ws.cell(header, j, period)
             page_col = 3 + len(periods)
             ws.cell(header, page_col, "Page")
-            for r, row in enumerate(rec.get("rows", []), header + 1):
+            r = header + 1
+            last_heading = None
+            for row in rec.get("rows", []):
+                heading = row.get("heading") or ""
+                if heading and heading != last_heading:
+                    ws.cell(r, 1, heading).font = Font(bold=True)
+                    r += 1
+                    last_heading = heading
                 ws.cell(r, 1, row.get("label") or row.get("heading") or "")
                 ws.cell(r, 2, row.get("note"))
                 for j, period in enumerate(periods, 3):
@@ -69,8 +76,10 @@ class SourceTabs:
                     if val is not None:
                         c = ws.cell(r, j, val); c.number_format = "#,##0.00;(#,##0.00);-"
                     source_cell = row.get("cells", {}).get(period)
-                    self.statement_cells[(rec.get("file"), rec.get("sheet"), rec.get("page"), source_cell)] = (ws, r, j)
+                    self.statement_cells[(rec.get("file"), rec.get("sheet"), rec.get("page"), source_cell,
+                                          period)] = (ws, r, j)
                 ws.cell(r, page_col, rec.get("page"))
+                r += 1
             ws.column_dimensions["A"].width = 48; ws.column_dimensions["B"].width = 12
             for col in range(3, page_col + 1): ws.column_dimensions[get_column_letter(col)].width = 16
             for cell in ws[header]: cell.font = Font(bold=True); cell.fill = PatternFill("solid", fgColor="D9EAF7")
@@ -134,7 +143,10 @@ class SourceTabs:
         for ref in refs:
             sheet = self._sheet(ref["file"], ref.get("sheet"))
             coordinate = ref.get("cell")
-            loc = self.statement_cells.get((ref.get("file"), ref.get("sheet"), ref.get("page"), coordinate))
+            loc = self.statement_cells.get((ref.get("file"), ref.get("sheet"), ref.get("page"), coordinate,
+                                            ref.get("period")))
+            if loc is None:
+                loc = self.statement_cells.get((ref.get("file"), ref.get("sheet"), ref.get("page"), coordinate))
             if loc is not None:
                 sheet, row, col = loc
                 coordinate = sheet.cell(row, col).coordinate

@@ -420,7 +420,8 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
     restyled; only input cells (never formulas), the first-year cell and the revenue segment labels."""
     fin = state.financials
     actual, proj = list(fin.periods_actual), list(fin.periods_estimate)
-    periods = actual + proj
+    closing_key = _add_closing_balance_sheet(state)
+    periods = actual + ([closing_key] if closing_key else []) + proj
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tpl = _resolve_template(state, upload_dir)
     if tpl is not None:
@@ -456,6 +457,11 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
             hrow = spec.get("period_header_row") or 10
         blocks: dict = {}
         pcol = _period_columns(ws, hrow, [p for p in actual], [p for p in proj], report, blocks)
+        if stmt == "bs" and closing_key:
+            ytd = next((c for c in range(2, min(ws.max_column, 80) + 1)
+                        if isinstance(ws.cell(hrow, c).value, str)
+                        and re.search(r"\b(ytd\s+bs|ytd.*period)\b", ws.cell(hrow, c).value, re.I)), None)
+            if ytd: pcol[closing_key] = ytd
         if tpl is not None and spec.get("complete_subtotals", stmt == "pnl"):
             for block in ("actual", "projected"):
                 _complete_subtotals(ws, blocks.get(block) or [], hrow + 1, report)
@@ -494,14 +500,19 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
                     continue
                 cell.value = name
                 report.renamed.append(f"{ws.title}!{cell.coordinate}")
-    _write_tallies(state, wb, source_tabs, actual, report)
+    _write_tallies(state, wb, source_tabs, actual + ([closing_key] if closing_key else []), report, closing_key)
+    if closing_key:
+        report.notes.append(f"Closing balance sheet: {state.financials.closing_balance_sheet.get('date')} from "
+                            f"{state.financials.closing_balance_sheet.get('file')}.")
+    elif state.financials.closing_balance_sheet:
+        report.notes.append("Closing balance sheet: no statement found for the valuation date.")
     linked = 0
     total_figures = 0
     for row in masters:
         for p, val in (row.get("values") or {}).items():
             if val is None: continue
             total_figures += 1
-            refs = row.get("value_sources", {}).get(p, [])
+            refs = [{**ref, "period": ref.get("period", p)} for ref in row.get("value_sources", {}).get(p, [])]
             formula = source_tabs.formula(refs, val)
             if formula: linked += 1
             elif refs:
@@ -526,13 +537,99 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
     return report
 
 
+def _effective_date(state):
+    try:
+        from ppa.state.dates import effective_valuation_date
+        result = effective_valuation_date(state)
+        return result[0] if isinstance(result, tuple) else result
+    except (ImportError, AttributeError):
+        pass
+    if state.deal.valuation_date:
+        return str(state.deal.valuation_date)[:10]
+    periods = [p for p in (state.financials.periods_actual or []) if re.fullmatch(r"FY\d{2}A", p)]
+    if not periods: return None
+    year = 2000 + max(int(p[2:4]) for p in periods)
+    month, day = (state.deal.fiscal_year_end or "03-31").split("-")
+    return f"{year:04d}-{int(month):02d}-{int(day):02d}"
+
+
+def _add_closing_balance_sheet(state):
+    """Add the selected closing date to Master Data as an interim key; never relabel it as a year."""
+    from datetime import date
+    fin = state.financials
+    records = [r for r in fin.statement_tables or [] if r.get("kind") == "bs"]
+    target_text = _effective_date(state)
+    try: target = date.fromisoformat(target_text) if target_text else None
+    except ValueError: target = None
+    month, day = (state.deal.fiscal_year_end or "03-31").split("-")
+    def fy_end(y):
+        return date(y, int(month), int(day))
+    options = []
+    for rec in records:
+        as_at = rec.get("as_at")
+        try: parsed = date.fromisoformat(str(as_at)[:10]) if as_at else None
+        except ValueError: parsed = None
+        period = None
+        if parsed is None:
+            candidates = []
+            for p in rec.get("periods", []):
+                m = re.fullmatch(r"FY(\d{2})A", p)
+                if m: candidates.append((fy_end(2000 + int(m.group(1))), p))
+                elif re.fullmatch(r"I:\d{4}-\d{2}-\d{2}", p):
+                    candidates.append((date.fromisoformat(p[2:]), p))
+            if candidates:
+                for d, p in candidates: options.append((d, rec, p))
+            continue
+        period = next(iter(rec.get("periods", [])), None)
+        if period: options.append((parsed, rec, period))
+    chosen = None
+    if target:
+        exact = [x for x in options if x[0] == target]
+        fy_year = target.year if target >= fy_end(target.year) else target.year - 1
+        same_fy = [x for x in options if fy_end(fy_year - 1) < x[0] <= target]
+        if exact: chosen = exact[0]
+        elif same_fy: chosen = max(same_fy, key=lambda x: x[0])
+        elif target == fy_end(target.year) or target == fy_end(target.year - 1):
+            prior = [x for x in options if x[0] <= target and x[0] == fy_end(x[0].year)]
+            if prior: chosen = max(prior, key=lambda x: x[0])
+    else:
+        year_ends = [x for x in options if x[0] == fy_end(x[0].year)]
+        if year_ends: chosen = max(year_ends, key=lambda x: x[0])
+    if not chosen:
+        fin.closing_balance_sheet = {"status": "missing"}
+        return None
+    close_date, rec, source_period = chosen
+    key = "I:" + close_date.isoformat()
+    fsa_keys_map = fsa_keys()
+    for row in rec.get("rows", []):
+        amount = (row.get("values") or {}).get(source_period)
+        if amount is None: continue
+        fid = row.get("master_fsa_id") or row.get("fsa_id")
+        mapped = fid in fsa_keys_map
+        multiplier = float(row.get("client_multiplier") or 1.0)
+        value = round(float(amount) * multiplier, 6)
+        source = {"file": rec.get("file"), "sheet": rec.get("sheet"), "page": rec.get("page"),
+                  "cell": row.get("cells", {}).get(source_period), "period": key,
+                  "value": value, "multiplier": multiplier}
+        state.financials.master_rows.append({"statement": "bs", "fsa_id": fid if mapped else None,
+            "label": row.get("label") or "", "heading": row.get("heading") or "",
+            "sources": rec.get("file", "") + (f" p.{rec.get('page')}" if rec.get("page") else ""),
+            "review": "Closing balance sheet", "role": "input" if mapped and not row.get("is_total") else "total",
+            "values": {key: value}, "value_sources": {key: [source]}})
+    fin.closing_balance_sheet = {"status": "selected", "date": close_date.isoformat(),
+                                 "file": rec.get("file"), "page": rec.get("page")}
+    return key
+
+
 def _link_master_values(ws, masters, periods, source_tabs):
     for i, row in enumerate(masters, 1):
         r = MASTER_FIRST_ROW - 1 + i
         for j, period in enumerate(periods):
             value = (row.get("values") or {}).get(period)
             if value is None: continue
-            formula = source_tabs.formula((row.get("value_sources") or {}).get(period, []), value)
+            refs = [{**ref, "period": ref.get("period", period)}
+                    for ref in (row.get("value_sources") or {}).get(period, [])]
+            formula = source_tabs.formula(refs, value)
             if formula:
                 ws.cell(r, 6 + j).value = formula
 
@@ -551,7 +648,7 @@ def _client_total(masters: list[dict], kind: str, period: str):
     return next((m for m in rows if period in (m.get("values") or {})), None)
 
 
-def _write_tallies(state, wb, source_tabs, periods, report):
+def _write_tallies(state, wb, source_tabs, periods, report, closing_key=None):
     """Add checks to the explicitly blank GT cells and record their outcomes in deal state."""
     from ppa.intake import fsa
     fin = state.financials
@@ -575,7 +672,11 @@ def _write_tallies(state, wb, source_tabs, periods, report):
             check_row = ws.max_row + 1
             ws.cell(check_row, 2, row_label)
         for p in periods:
-            pcol = _period_columns(ws, 10, list(periods), [], report).get(p)
+            pcol = _period_columns(ws, 10, [x for x in periods if not str(x).startswith("I:")], [], report).get(p)
+            if stmt == "bs" and p == closing_key:
+                pcol = next((c for c in range(2, min(ws.max_column, 80) + 1)
+                             if isinstance(ws.cell(10, c).value, str)
+                             and re.search(r"\b(ytd\s+bs|ytd.*period)\b", ws.cell(10, c).value, re.I)), None)
             client = _client_total(fin.master_rows or [], client_key, p)
             if client is None or not fsa_row or not pcol or not check_row:
                 results.append({"check": key, "period": p, "fsa": None, "client": None, "diff": None,
@@ -585,7 +686,8 @@ def _write_tallies(state, wb, source_tabs, periods, report):
             if key == "pat" and cell.value is not None:
                 # Template inputs are allowed only when blank; preserve any GT content.
                 continue
-            refs = client.get("value_sources", {}).get(p, [])
+            refs = [{**ref, "period": ref.get("period", p)}
+                    for ref in client.get("value_sources", {}).get(p, [])]
             client_formula = source_tabs.formula(refs, client["values"][p])
             if not client_formula:
                 results.append({"check": key, "period": p, "fsa": None, "client": client["values"][p],
@@ -597,10 +699,21 @@ def _write_tallies(state, wb, source_tabs, periods, report):
             cell.number_format = NUM_FMT
             client_loc = source_tabs.statement_cells.get((refs[0].get("file") if refs else None,
                          refs[0].get("sheet") if refs else None, refs[0].get("page") if refs else None,
-                         refs[0].get("cell") if refs else None))
-            client_cell = f"{client_loc[0].title}!{client_loc[0].cell(client_loc[1], client_loc[2]).coordinate}" if client_loc else ""
-            calc = fsa.compute_subtotals({fid: value.value for fid, val in fin.historicals.items()
-                                          if (value := val.get(p)) is not None})
+                         refs[0].get("cell") if refs else None, refs[0].get("period") if refs else None))
+            if client_loc:
+                client_cell = f"{client_loc[0].title}!{client_loc[0].cell(client_loc[1], client_loc[2]).coordinate}"
+            else:
+                copied = source_tabs.copies.get((refs[0].get("file"), refs[0].get("sheet"))) if refs else None
+                client_cell = f"{copied.title}!{refs[0].get('cell')}" if copied and refs[0].get("cell") else ""
+            if str(p).startswith("I:"):
+                raw = defaultdict(float)
+                for mr in fin.master_rows or []:
+                    if mr.get("role") == "input" and mr.get("fsa_id") and p in (mr.get("values") or {}):
+                        raw[mr["fsa_id"]] += mr["values"][p]
+                calc = fsa.compute_subtotals(dict(raw))
+            else:
+                calc = fsa.compute_subtotals({fid: value.value for fid, val in fin.historicals.items()
+                                              if (value := val.get(p)) is not None})
             fsa_value = calc.get(fsa_id)
             client_value = client["values"][p]
             diff = None if fsa_value is None else fsa_value - client_value
@@ -702,6 +815,10 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
 
 
 def _fy_head(p: str) -> str:
+    if str(p).startswith("I:"):
+        from datetime import date
+        d = date.fromisoformat(p[2:])
+        return d.strftime("%-d %b %Y") if __import__("os").name != "nt" else d.strftime("%d %b %Y").lstrip("0")
     return f"FY{p[2:4]} " + ("Actual" if p.endswith("A") else "Projected")
 
 

@@ -520,7 +520,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                 if self.cell is not None: self.cell += data
             def handle_endtag(self, tag):
                 if tag in ("td", "th") and self.row is not None and self.cell is not None:
-                    self.row.append(re.sub(r"\\s+", " ", self.cell).strip()); self.cell = None
+                    self.row.append(re.sub(r"\s+", " ", self.cell).strip()); self.cell = None
                 elif tag == "tr" and self.table is not None and self.row is not None:
                     self.table.append(self.row); self.row = None
                 elif tag == "table" and self.table is not None:
