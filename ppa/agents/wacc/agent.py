@@ -108,25 +108,27 @@ class WaccAgent(Agent):
         from ppa.state.dates import effective_valuation_date
         date_text, provisional = effective_valuation_date(state)
         as_of = _date(date_text)
-        if as_of is None:
-            questions = [] if any(q.field_path == "deal.valuation_date" for q in state.questions) else [_q(
-                "deal:valuation_date", "deal.valuation_date", "The valuation date is not set, so no market rate can be chosen.")]
-            return AgentResult(questions=questions, notes=["No valuation date."])
+        missing_date = as_of is None
         cfg = load_yaml("wacc")
         policy_cfg = (load_yaml("gt_policy").get("discount_rates") or {})
         answered = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
+        if missing_date:
+            if not any(q.field_path == "deal.valuation_date" and not q.answer for q in state.questions):
+                questions.append(_q("deal:valuation_date", "deal.valuation_date",
+                                    "The valuation date is not set, so dated market rates cannot be chosen."))
+            notes.append("Valuation date is missing; dated market rates remain open.")
         if provisional:
             notes.append(f"The valuation date {date_text} is provisional.")
         checks: list[dict] = []
         root = self._pack(questions, notes)
 
-        rf, tenors = self._yields(root, as_of, cfg, questions, notes)
-        erp, erp_ref = self._erp(root, as_of, questions, notes)
+        rf, tenors = self._yields(root, as_of, cfg, questions, notes) if as_of else (None, {})
+        erp, erp_ref = self._erp(root, as_of, questions, notes) if as_of else (None, {})
         billing, countries = self._billing(state, ctx, cfg, as_of, answered, questions, notes, checks)
-        crp = self._crp(root, as_of, cfg, countries, state, questions, notes)
-        irp = self._irp(root, as_of, cfg, countries, state.deal.currency, answered, questions, notes)
+        crp = self._crp(root, as_of, cfg, countries, state, questions, notes) if as_of else None
+        irp = self._irp(root, as_of, cfg, countries, state.deal.currency, answered, questions, notes) if as_of else None
         size = self._choice("wacc:size_premium", "wacc.size_premium", answered, questions,
                             cfg.get("size_premium_options") or [],
                             "What size premium should be added to the cost of equity?",
@@ -263,7 +265,10 @@ class WaccAgent(Agent):
                 return billing, countries
             rows = [row for read in reads for row in read.rows]
             years = sorted({y for row in rows for y in row.values})
-            year = billing_mod.last_full_year(as_of, state.deal.fiscal_year_end, years)
+            year = (billing_mod.last_full_year(as_of, state.deal.fiscal_year_end, years)
+                    if as_of is not None else max(years, default=None))
+            if as_of is None and year is not None:
+                notes.append(f"Billing was totalled for the latest available year, {year}; the valuation date is missing.")
             if year is None:
                 questions.append(_q(
                     "wacc:billing_year", "wacc.billing",

@@ -314,7 +314,7 @@ class CustomerContractsAgent(Agent):
                 self._ask(questions, self._unit_question("No unit is written on the order book."))
             else:
                 benchmark = stub_benchmark(_last_revenue(state), stub_window(
-                    _as_date(state.deal.valuation_date), state.deal.fiscal_year_end), state.deal.fiscal_year_end)
+                    _as_date(valuation_text), state.deal.fiscal_year_end), state.deal.fiscal_year_end)
                 label = LABELS.get(base_unit, base_unit)
                 if benchmark is None:
                     unit = None

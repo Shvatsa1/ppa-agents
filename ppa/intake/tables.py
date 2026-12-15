@@ -66,6 +66,7 @@ class SourceTable:
     unit_evidence: str | None
     periods: list[str]                    # GT labels, in source order
     interim: dict[str, str] = field(default_factory=dict)  # I:date -> exact statement date
+    period_dates: dict[str, str] = field(default_factory=dict)  # dated annual label -> printed date
     rows: list[SourceRow] = field(default_factory=list)
     classification: str = "other"
     classification_confidence: str = "low"
@@ -322,7 +323,7 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
     for c in sorted(pcols):
         p = pcols[c]
         full_date = _full_date(grid[h][c])
-        if full_date:
+        if full_date and not full_date.endswith("-03-31"):
             dated_columns[c] = full_date
             by_label[f"I:{full_date}"] = [c]
             continue
@@ -423,6 +424,8 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
     return SourceTable(file=file, sheet=sheet, page=page, orientation="columns", unit=unit,
                        unit_evidence=unit_ev, periods=list(labels.values()),
                        interim={lab: lab[2:] for lab in labels.values() if lab.startswith("I:")},
+                       period_dates={lab: _full_date(grid[h][c]) for c, lab in labels.items()
+                                     if _full_date(grid[h][c]) and not lab.startswith("I:")},
                        rows=rows, title=title,
                        footnotes=[x for x in trailing if len(x) > 12], remarks=remarks,
                        heads="; ".join(f"{lab}: {heads[c]}" for c, lab in labels.items()),

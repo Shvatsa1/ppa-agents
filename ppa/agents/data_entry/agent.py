@@ -757,6 +757,21 @@ class DataEntryAgent(Agent):
             month, day = 3, 31
         for table in tables:
             interim = dict(getattr(table, "interim", {}) or {})
+            for key, iso in dict(getattr(table, "period_dates", {}) or {}).items():
+                try:
+                    dated = date.fromisoformat(iso)
+                    annual = (dated.month, dated.day) == (month, day)
+                except ValueError:
+                    annual = False
+                if annual:
+                    continue
+                interim_key = f"I:{iso}"
+                for row in table.rows:
+                    if key in row.values:
+                        row.values[interim_key] = row.values.pop(key)
+                        row.cells[interim_key] = row.cells.pop(key, "")
+                table.periods = [interim_key if p == key else p for p in table.periods]
+                interim[interim_key] = iso
             for key, iso in list(interim.items()):
                 try:
                     dated = date.fromisoformat(iso)
@@ -1705,7 +1720,9 @@ class DataEntryAgent(Agent):
                           for li in allowed)
         # Answers are isolated by client and by every item of source/catalogue/prompt context that can
         # affect the decision. Client choices are applied earlier in _map and therefore always win.
-        client = re.sub(r"[^A-Za-z0-9._-]+", "_", state.deal.client or state.deal.id).strip("._-") or state.deal.id
+        client_identity = state.deal.client or state.deal.id
+        client_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", client_identity).strip("._-") or "client"
+        client = f"{client_slug}-{hashlib.sha256(client_identity.casefold().encode('utf-8')).hexdigest()[:12]}"
         store_path = config.DATA_DIR / "clients" / client / "mapping_answers.json"
         try:
             saved = json.loads(store_path.read_text(encoding="utf-8")) if store_path.exists() else {}

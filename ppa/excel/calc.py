@@ -565,11 +565,16 @@ def _strong_components(graph):
     return out
 
 
-def recalculate(wb) -> Results:
-    """Evaluate every formula cell in every sheet. Values are keyed by (sheet, row, column)."""
+def _recalculate(wb, previous: Results | None = None, affected: set | None = None,
+                 dependencies: dict | None = None) -> Results:
     calc = Calc(wb)
-    values = {}
-    unsettled = []
+    values = dict(previous.values) if previous is not None else {}
+    if previous is not None:
+        for key, value in previous.values.items():
+            calc.cache[key] = XlError(value) if isinstance(value, str) and value in {
+                "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!"} else value
+    unsettled = [item for item in (previous.unsettled if previous else [])
+                 if affected is None or not (set(item.get("cells", [])) & affected)]
     order = {name: i for i, name in enumerate(wb.sheetnames)}
     formula_cells = []
     for ws in wb:
@@ -577,9 +582,15 @@ def recalculate(wb) -> Results:
             if isinstance(cell.value, str) and cell.value.startswith("="):
                 formula_cells.append((ws.title, row, col))
     formula_cells.sort(key=lambda k: (order[k[0]], k[1], k[2]))
-    dependencies = _formula_dependencies(wb, formula_cells)
+    dependencies = dependencies or _formula_dependencies(wb, formula_cells)
+    todo = formula_cells if affected is None else [key for key in formula_cells if key in affected]
+    if affected is not None:
+        for key in todo:
+            values.pop(key, None)
+            calc.cache.pop(key, None)
     cycles = [part for part in _strong_components(dependencies)
-              if len(part) > 1 or (part and part[0] in dependencies[part[0]])]
+              if (len(part) > 1 or (part and part[0] in dependencies[part[0]]))
+              and (affected is None or set(part) & affected)]
     cyclic = set()
     max_iter = int(getattr(wb.calculation, "iterateCount", 100) or 100)
     delta = float(getattr(wb.calculation, "iterateDelta", 0.0001) or 0.0001)
@@ -598,8 +609,7 @@ def recalculate(wb) -> Results:
                 try:
                     after = calc.formula(sheet, cell.value)
                     if isinstance(after, (int, float)) and not isinstance(after, bool):
-                        change = abs(float(after) - float(before))
-                        largest = max(largest, change)
+                        largest = max(largest, abs(float(after) - float(before)))
                     elif after != before:
                         largest = float("inf")
                     calc.cache[key] = after
@@ -615,15 +625,10 @@ def recalculate(wb) -> Results:
         if not settled:
             unsettled.append({"cells": members, "reason": "cycle did not settle"})
             for key in members: calc.cache[key] = "#UNSETTLED!"
-    for key in formula_cells:
+    for key in todo:
         if key in cyclic and key in calc.cache:
-            v = calc.cache[key]
-            if isinstance(v, XlError):
-                values[key] = v.code
-            elif isinstance(v, Unsupported):
-                values[key] = "#UNSETTLED!"
-            else:
-                values[key] = v
+            value = calc.cache[key]
+            values[key] = value.code if isinstance(value, XlError) else "#UNSETTLED!" if isinstance(value, Unsupported) else value
             continue
         try:
             values[key] = calc.value(*key)
@@ -631,13 +636,32 @@ def recalculate(wb) -> Results:
             values[key] = exc.code
         except Unsupported:
             calc.cache[key] = Unsupported("unsupported formula")
-    skipped = sum(1 for key in formula_cells if key not in values)
+    skipped = (previous.skipped if previous and affected is not None else 0) + sum(1 for key in todo if key not in values)
     return Results(values=values, unsettled=unsettled, skipped=skipped)
 
 
+def recalculate(wb) -> Results:
+    """Evaluate every formula cell in every sheet. Values are keyed by (sheet, row, column)."""
+    return _recalculate(wb)
+
+
 def recalculate_after(wb, results: Results, changed: set[tuple[str, int, int]]) -> Results:
-    """Recalculate after inputs change. Full recalculation keeps dependent ranges and cycles exact."""
-    return recalculate(wb)
+    """Recalculate formulas that depend on changed inputs, including range references and cycles."""
+    formula_cells = [(ws.title, row, col) for ws in wb for (row, col), cell in ws._cells.items()
+                     if isinstance(cell.value, str) and cell.value.startswith("=")]
+    dependencies = _formula_dependencies(wb, formula_cells)
+    reverse = {key: set() for key in dependencies}
+    for formula, refs in dependencies.items():
+        for ref in refs:
+            reverse.setdefault(ref, set()).add(formula)
+    affected, stack = set(), list(changed)
+    while stack:
+        key = stack.pop()
+        for dependent in reverse.get(key, ()):
+            if dependent not in affected:
+                affected.add(dependent)
+                stack.append(dependent)
+    return _recalculate(wb, results, affected, dependencies)
 
 
 def cache_values(path: Path, wb, sheets: list[str] | None = None) -> dict:

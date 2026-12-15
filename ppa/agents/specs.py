@@ -216,7 +216,7 @@ SPECS: list[AgentSpec] = [
     AgentSpec(
         name="spa_reader", title="SPA Reader", phase=1,
         reads=["files", "deal.base_unit"],
-        writes=["consideration", "deal.valuation_date", "deal.target", "deal.acquirer", "deal.sellers",
+        writes=["consideration", "deal.target", "deal.acquirer", "deal.sellers",
                 "deal.pct_acquired", "deal.deal_structure", "deal.prefilled"], required=["files"],
         purpose="Extract the consideration and key deal terms from the SPA and deal documents, every item "
                 "with clause, page and a verified quote.",
@@ -266,7 +266,6 @@ SPECS: list[AgentSpec] = [
             Out("Price adjustments", "consideration.adjustments", "list[{kind, description, source}]",
                 "Reco for excess"),
             Out("Non-compete covenants", "consideration.non_compete", "{covenants: [{who, duration, scope}]}"),
-            Out("Suggested valuation date", "deal.valuation_date", "ISO date", "Inputs - valuation date"),
             Out("Deal structure and price currency", "consideration.deal_structure",
                 "Val[str] (+ consideration.currency Val[str] ISO code)", "Inputs header"),
             Out("Earn-out terms", "consideration.earn_out_terms",
@@ -478,7 +477,7 @@ SPECS: list[AgentSpec] = [
         inputs=[
             In("Unlevered beta, D/E", "agent:comparables", "comparables", "summary", False),
             In("Rf, ERP, size premium, CRP, IRP tables", "upload:market_data", "files", ".xlsx/.csv/.pdf", False),
-            In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", False,
+            In("Valuation date", "deal", "deal.valuation_date", "ISO date", False,
                "Analyst override wins."),
             In("Revenue split by geography; tax rate", "agent:data_entry", "financials", "FSA grids", True,
                "Geography split usually a question."),

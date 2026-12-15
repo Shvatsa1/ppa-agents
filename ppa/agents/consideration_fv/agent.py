@@ -36,11 +36,7 @@ class ConsiderationFvAgent(Agent):
     def run(self, state: DealState, ctx: RunContext) -> AgentResult:
         from ppa.state.dates import effective_valuation_date
         date_text, provisional = effective_valuation_date(state)
-        if not date_text:
-            questions = [] if any(q.field_path == "deal.valuation_date" for q in state.questions) else [Question(
-                id="deal:valuation_date", agent=self.name, field_path="deal.valuation_date",
-                blocking=True, text="A valuation date is needed to value consideration.")]
-            return AgentResult(questions=questions, notes=["Valuation date is missing."])
+        missing_date = date_text is None
         settings = load_settings()
         kd_rates = _answered_rates(state)
         part_a = build_part_a(state, kd_rates, _rf_rates(state), settings, ust_hint(date_text))
@@ -78,6 +74,12 @@ class ConsiderationFvAgent(Agent):
         }
         questions = part_a["questions"] + part_b["questions"]
         notes = part_a["notes"] + part_b["notes"]
+        if missing_date:
+            notes.append("Valuation date is missing; date-dependent discounts remain open.")
+            if not any(q.field_path == "deal.valuation_date" and not q.answer for q in state.questions):
+                questions.append(Question(id="deal:valuation_date", agent=self.name,
+                                          field_path="deal.valuation_date", blocking=True,
+                                          text="A valuation date is needed to value consideration."))
         if provisional:
             notes.append(f"The valuation date {date_text} is provisional.")
         if compared["status"] == "fail":

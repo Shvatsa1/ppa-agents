@@ -145,7 +145,8 @@ def build_part_a(state, kd_rates: list[float | None], rf_rates: list[float | Non
     day_count = settings["day_count"]
     base = state.deal.base_unit or "INR_mn"
     currency = state.deal.currency or "INR"
-    valuation = _as_date(state.deal.valuation_date)
+    from ppa.state.dates import effective_valuation_date
+    valuation = _as_date(effective_valuation_date(state)[0])
     con = state.consideration
     items = list(con.items or [])
 

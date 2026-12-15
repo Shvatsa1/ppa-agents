@@ -55,11 +55,11 @@ class ComparablesAgent(Agent):
         valuation_text, provisional = effective_valuation_date(state)
         valuation = _parse_date(valuation_text)
         if valuation is None:
-            if not any(q.field_path == "deal.valuation_date" for q in state.questions):
+            if not any(q.field_path == "deal.valuation_date" and not q.answer for q in state.questions):
                 questions.append(_question("deal:valuation_date", "deal.valuation_date", True,
                                            "What is the valuation date? Enter it as YYYY-MM-DD."))
-            return AgentResult(questions=questions, notes=["Valuation date is missing."])
-        if provisional:
+            notes.append("Valuation date is missing; date-dependent peer measures are pending.")
+        elif provisional:
             notes.append(f"The valuation date {valuation.isoformat()} is provisional.")
 
         reader = self.reader or PackReader()
@@ -73,7 +73,7 @@ class ComparablesAgent(Agent):
                 "Install it before peer betas can be computed."))
             return AgentResult(questions=questions, notes=[str(exc)])
         end = coverage_end(coverage)
-        if end is not None and end < valuation:
+        if valuation is not None and end is not None and end < valuation:
             questions.append(_question(
                 "pack", "comparables", True,
                 f"Prices in the market data package end on {end.isoformat()}, "
@@ -94,9 +94,14 @@ class ComparablesAgent(Agent):
 
         export_rows = _read_exports(state, ctx, reader, notes)
         discover = bool((ctx.options or {}).get("discover"))
-        candidates = self._universe(
-            ctx, reader, screener, profile, export_rows, discover, valuation, notes, prev, collected["digest"],
-            state.deal.target or "")
+        if valuation is None:
+            candidates = [_shell(symbol, _security_name(reader, symbol), "typed") for symbol in _typed_symbols(ctx)]
+            candidates.extend(_shell(row["mapped_symbol"], row.get("company") or row["mapped_symbol"], "export")
+                              for row in export_rows if row.get("mapped_symbol"))
+        else:
+            candidates = self._universe(
+                ctx, reader, screener, profile, export_rows, discover, valuation, notes, prev, collected["digest"],
+                state.deal.target or "")
         _apply_edits(candidates, _texts(state, "peers"), reader)
         self._describe_pages(candidates, screener, notes)
         if not (export_rows and not discover):
@@ -111,7 +116,8 @@ class ComparablesAgent(Agent):
                 "Answer Reviewed after choosing the peers by hand, or run again.",
                 ["Reviewed"], lambda text: (text or "").strip().casefold() == "reviewed"))
 
-        pack_error = _measure(candidates, reader, screener, settings, profile, valuation, state, notes)
+        pack_error = (_measure(candidates, reader, screener, settings, profile, valuation, state, notes)
+                      if valuation is not None else None)
         if pack_error is not None:
             questions.append(_question(
                 "pack", "comparables", True,

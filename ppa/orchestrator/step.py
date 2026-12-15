@@ -203,7 +203,20 @@ def fold(target: DealState, before: DealState, after: DealState, agent: Agent) -
         target.agents[agent.name] = after.agents[agent.name].model_copy(deep=True)
     answered = {q.id for q in target.questions if q.answer}
     mine = [q.model_copy(deep=True) for q in after.questions if q.agent == agent.name and q.id not in answered]
+    existing_date_q = next((q for q in target.questions if q.field_path == "deal.valuation_date" and not q.answer), None)
+    if existing_date_q is not None:
+        mine = [q for q in mine if q.field_path != "deal.valuation_date"]
     target.questions = [q for q in target.questions if q.agent != agent.name or q.answer] + mine
+    # Keep one valuation-date question even when older saved state already contains duplicates.
+    seen_date = False
+    kept = []
+    for q in target.questions:
+        if q.field_path == "deal.valuation_date" and not q.answer:
+            if seen_date:
+                continue
+            seen_date = True
+        kept.append(q)
+    target.questions = kept
 
 
 def _put(state: DealState, path: str, value: Any) -> None:

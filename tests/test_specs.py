@@ -45,7 +45,7 @@ def test_every_internal_read_has_a_producer_and_no_double_writers():
     agents = all_agents()
     for a in agents:
         for r in a.reads:
-            if r.split(".")[0] in EXTERNAL and r != "deal.valuation_date":
+            if r.split(".")[0] in EXTERNAL:
                 continue
             assert any(paths_overlap(r, w) for b in agents if b is not a for w in b.writes), (a.name, r)
     writes = [(a.name, w) for a in agents for w in a.writes]

@@ -48,13 +48,12 @@ def test_interim_dates_stay_separate_and_only_fiscal_year_end_is_promoted():
          ["Revenue", 90, 120], ["Costs", 40, 50], ["Profit", 50, 70]],
         "sample.xlsx", "P&L", None, lambda row, col: f"{chr(65 + col)}{row + 1}")
     assert table is not None
-    assert table.interim == {"I:2025-09-30": "2025-09-30", "I:2025-03-31": "2025-03-31"}
+    assert table.interim == {"I:2025-09-30": "2025-09-30"}
     state = _state(fiscal_year_end="03-31")
     notes = []
     from ppa.agents.data_entry.agent import DataEntryAgent
     DataEntryAgent._at_year_end([table], state.deal, notes)
     assert "FY25A" in table.periods and "I:2025-09-30" in table.periods
-    assert "I:2025-03-31" not in table.interim
     assert table.rows[0].values == {"I:2025-09-30": 90.0, "FY25A": 120.0}
     assert parse_period("I:2025-09-30") is None
 

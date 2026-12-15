@@ -67,7 +67,7 @@ class SpaReaderAgent(Agent):
     title = "SPA reader"
     phase = 1
     reads = ["files", "deal.base_unit"]
-    writes = ["consideration", "deal.valuation_date", "deal.target", "deal.acquirer", "deal.sellers",
+    writes = ["consideration", "deal.target", "deal.acquirer", "deal.sellers",
               "deal.pct_acquired", "deal.deal_structure", "deal.prefilled"]
     description = ("Consideration components, payment dates and deal terms from the SPA and deal documents, "
                    "each with clause, page and quote.")
@@ -293,14 +293,9 @@ class SpaReaderAgent(Agent):
                    "model_cost_usd": res.total_cost_usd})
         updates: dict = {"consideration": con}
 
-        # valuation date: suggest the closing date unless the analyst has set one
+        # The SPA closing date remains in consideration.closing_date. It is a provisional valuation
+        # date until the consultant enters one, so it is never copied into deal.valuation_date.
         cd = con.closing_date.value if con.closing_date else None
-        prev_suggested = (state.consideration.closing_date.value
-                          if state.consideration.closing_date else None)
-        if cd and (not state.deal.valuation_date or state.deal.valuation_date == prev_suggested):
-            updates["deal.valuation_date"] = cd
-            notes.append(f"Valuation date suggested as the closing date {cd} (clause "
-                         f"{con.closing_date.sources[0].clause if con.closing_date.sources else '?'}).")
 
         # deal set-up fields: fill only what the analyst left empty (or what this agent filled before)
         filled = _deal_fields(state, self.name, {
@@ -361,9 +356,12 @@ class SpaReaderAgent(Agent):
                     text=f"The price is adjusted for {kinds} under completion accounts. Has the final adjustment "
                          "been agreed? If so, enter the amount; otherwise the unadjusted price is used for now.",
                     options=["Final adjustment agreed (I will enter it)", "Not yet — use the unadjusted price"]))
-        if not cd:
-            questions.append(Question(id=_qid("closing_date"), agent=self.name, field_path="deal.valuation_date",
-                                      text="No specific closing date was found. What is the acquisition (valuation) date?"))
+        if not state.deal.valuation_date:
+            if cd:
+                notes.append(f"The valuation date {cd} is provisional.")
+            if not any(q.field_path == "deal.valuation_date" and not q.answer for q in state.questions):
+                questions.append(Question(id="deal:valuation_date", agent=self.name, field_path="deal.valuation_date",
+                                          text="What is the valuation date? Enter it as YYYY-MM-DD."))
         for k, p in enumerate(x.open_points[:5]):
             questions.append(Question(id=_qid("open", str(k)), agent=self.name, field_path="consideration.terms",
                                       text=f"From the SPA: {p}"))

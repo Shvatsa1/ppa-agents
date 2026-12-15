@@ -25,7 +25,9 @@ def test_spa_extraction_verified_and_summed_in_python(recorded_llm):
     assert all(i.amount.confidence == "high" for i in c.items)               # every quote found verbatim
     assert c.total_excl_contingent.value == 1400.0                           # escrow and earn-out not added
     assert c.contingent_max.value == 200.0 and by["contingent_earnout"].needs_fair_value
-    assert s.deal.valuation_date == "2024-07-15"
+    from ppa.state.dates import effective_valuation_date
+    assert s.deal.valuation_date is None
+    assert effective_valuation_date(s) == ("2024-07-15", True)
     ids = {q.id.split(":")[1] for q in s.questions}
     assert {"earnout_fv", "deferred_pv", "adjustments"} <= ids
     req = recorded_llm.calls[0]
