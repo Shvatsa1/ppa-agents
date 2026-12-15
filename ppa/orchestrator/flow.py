@@ -1,9 +1,14 @@
 """The run as a LangGraph graph (CLAUDE.md section 6).
 
-    START → load → <one node per built agent, in reads/writes order> → export → ask → END
-                ↑                                                              │
-                └──────────── resumed with the consultant's answers ───────────┘
+    START → load → <one node per built agent, each after the agents it reads from> → export → ask → END
+                ↑                                                                             │
+                └─────────────────── resumed with the consultant's answers ───────────────────┘
 
+* An agent starts when every agent it reads from has finished; agents that do not read from each other run side
+  by side, up to PPA_PARALLEL_AGENTS at a time (default 3; 1 = one after another).
+* Each node hands back only its own part of the deal. `merge_deal` folds the parts together in the graph state,
+  and `step.fold` folds each into the saved deal, so agents finishing together never overwrite each other and
+  an edit made in the app during a run is kept.
 * Nodes come from the active agents in `topo_order`; an agent that is not built gets no node.
 * The graph state is the deal: `deal` holds `DealState` as JSON, beside the run's bookkeeping (`run_ts`, `only`).
 * Each agent node calls `step.run_step`: the write guard (`WriteViolation`) and the override-preserving merge
@@ -21,9 +26,10 @@ No model calls happen here: agents reach a model through `ctx.llm` (ppa.llm.port
 from __future__ import annotations
 
 import json
+import threading
 import traceback
 from datetime import datetime, timezone
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -31,16 +37,41 @@ from langgraph.types import Command, interrupt
 from ppa.agents.base import Agent, RunContext
 from ppa.orchestrator import checkpoints
 from ppa.orchestrator.graph import build_graph, downstream, readers_of, topo_order
-from ppa.orchestrator.step import apply_answer, ensure_fiscal_year_end, run_step
+from ppa.orchestrator.step import apply_answer, ensure_fiscal_year_end, fold, run_step
 from ppa.state import store
 from ppa.state.models import AgentState, DealState, RunEvent
+
+
+PART = "__agent__"               # marks an update that carries one agent's part, not the whole deal
+
+
+def merge_deal(current: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+    """Reducer for the `deal` channel. A whole deal replaces what is there; an agent's part
+    ({PART: name, "writes": [...], "deal": {...}}) replaces only its write paths, board entry and questions."""
+    if PART not in update:
+        return update
+    name, new = update[PART], update["deal"]
+    out = dict(current)
+    for path in update["writes"]:
+        *head, last = path.split(".")
+        src, dst = new, out
+        for p in head:
+            src = (src or {}).get(p) or {}
+            dst[p] = dict(dst.get(p) or {})            # copy on the way down: `current` is never changed
+            dst = dst[p]
+        if last in src:
+            dst[last] = src[last]
+    out["agents"] = {**(out.get("agents") or {}), name: new["agents"][name]}
+    out["questions"] = ([q for q in out.get("questions") or [] if q["agent"] != name]
+                        + [q for q in new["questions"] if q["agent"] == name])
+    return out
 
 
 class FlowState(TypedDict, total=False):
     deal_id: str
     run_ts: str
     only: list[str] | None       # agents to run; None = all
-    deal: dict[str, Any]         # DealState as JSON
+    deal: Annotated[dict[str, Any], merge_deal]         # DealState as JSON
 
 
 def new_run_ts() -> str:
@@ -100,30 +131,36 @@ def build(agents: list[Agent]) -> StateGraph:
             only = state.get("only")
             if only is not None and name not in only:
                 return {}
-            deal = DealState.model_validate(state["deal"])
-            ctx = _context(state["deal_id"], state["run_ts"], deal)
+            deal_id, agent = state["deal_id"], by_name[name]
+            before = DealState.model_validate(state["deal"])
+            deal = before.model_copy(deep=True)
+            ctx = _context(deal_id, state["run_ts"], deal)
 
             def on_event(event: RunEvent, save: bool) -> None:
                 store.log_event(deal, event)
-                if save:
-                    store.save(deal, snapshot_dir=ctx.run_dir if event.kind == "agent_blocked" else None)
+                if save:                               # the board: this agent's status only
+                    with store.edit(deal_id) as saved:
+                        saved.agents[name] = deal.agents[name].model_copy(deep=True)
 
-            run_step(deal, by_name[name], ctx, deps, by_name, on_event)
-            store.save(deal, snapshot_dir=ctx.run_dir)
+            run_step(deal, agent, ctx, deps, by_name, on_event)
+            with store.edit(deal_id, snapshot_dir=ctx.run_dir) as saved:
+                fold(saved, before, deal, agent)
             from ppa.config import flag
-            if flag("EXPORT_EACH_STEP", True):
-                export_model(deal, ctx)
-                store.save(deal, snapshot_dir=ctx.run_dir)
-            return {"deal": _dump(deal)}
+            if flag("EXPORT_EACH_STEP", True) and _export_lock.acquire(blocking=False):
+                # an interim model to open during the run; skipped while another is being written (the run
+                # ends with a full one)
+                try:
+                    _save_export(deal_id, ctx, export_model)
+                finally:
+                    _export_lock.release()
+            return {"deal": {PART: name, "writes": agent.writes, "deal": _dump(deal)}}
         return run
 
     def export(state: FlowState) -> dict:
-        deal = DealState.model_validate(state["deal"])
-        ctx = _context(state["deal_id"], state["run_ts"], deal)
-        export_workbook(deal, ctx)
-        export_model(deal, ctx)
+        ctx = _context(state["deal_id"], state["run_ts"], store.load(state["deal_id"]))
+        with _export_lock:
+            deal = _save_export(state["deal_id"], ctx, export_workbook, export_model)
         store.log_event(deal, RunEvent(kind="run_end", message=f"run {state['run_ts']}"))
-        store.save(deal, snapshot_dir=ctx.run_dir)
         return {"deal": _dump(deal)}
 
     def ask(state: FlowState) -> Command:
@@ -157,11 +194,24 @@ def build(agents: list[Agent]) -> StateGraph:
         g.add_node(node_name(name), agent_node(name))
     g.add_node("export", export)
     g.add_node("ask", ask, destinations=("load", END))
-    chain = ["load", *[node_name(n) for n in order], "export", "ask"]
     g.add_edge(START, "load")
-    for a, b in zip(chain, chain[1:]):
-        g.add_edge(a, b)
+    feeds: set[str] = set()                            # agents another agent waits for
+    for name in order:
+        ups = [u for u in order if u in deps[name]]
+        feeds.update(ups)
+        g.add_edge([node_name(u) for u in ups] or "load", node_name(name))
+    last = [node_name(n) for n in order if n not in feeds]
+    g.add_edge(last or "load", "export")
+    g.add_edge("export", "ask")
     return g
+
+
+def parallel_agents() -> int:
+    from ppa.config import setting
+    try:
+        return max(1, int(setting("PPA_PARALLEL_AGENTS", "3") or 3))
+    except ValueError:
+        return 3
 
 
 # --------------------------------------------------------------------------- running it
@@ -214,7 +264,8 @@ def run(deal_id: str, only: set[str] | None, agents: list[Agent], resume: dict |
                 only = downstream(agents, askers | readers_of(agents, changed))
         thread = f"{deal_id}:{new_run_ts()}"
         arg = {"deal_id": deal_id, "only": sorted(only) if only is not None else None, "run_ts": "", "deal": {}}
-    cfg = {"configurable": {"thread_id": thread}, "recursion_limit": 100}
+    cfg = {"configurable": {"thread_id": thread}, "recursion_limit": 100,
+           "max_concurrency": parallel_agents()}
     graph.invoke(arg, cfg)
     waiting = "ask" in (graph.get_state(cfg).next or ())
     _pointer(deal_id).parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +286,19 @@ def _context(deal_id: str, run_ts: str, deal: DealState) -> RunContext:
     ctx.llm = LazyLLM(lambda rec: store.log_event(deal, RunEvent(
         kind="llm_call", agent=rec.get("agent"), message=rec.get("purpose", ""), data=rec)))
     return ctx
+
+
+_export_lock = threading.Lock()        # one workbook write at a time (they share the run's files)
+
+
+def _save_export(deal_id: str, ctx: RunContext, *writers) -> DealState:
+    """Write workbooks from the deal as saved now, and record only what the export reports."""
+    deal = store.load(deal_id)
+    for write in writers:
+        write(deal, ctx)
+    with store.edit(deal_id, snapshot_dir=ctx.run_dir) as saved:
+        saved.output_workbook, saved.output_report = deal.output_workbook, deal.output_report
+    return store.load(deal_id)
 
 
 def export_workbook(state: DealState, ctx: RunContext) -> None:

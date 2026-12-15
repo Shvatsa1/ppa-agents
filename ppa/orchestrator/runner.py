@@ -2,7 +2,7 @@
 
 * run_all / run_agent / rerun_downstream / resume. One run at a time per deal, in a background thread
   (start_run) so the web UI stays responsive and polls the agent board.
-* Agents run in dependency order, one graph node each. An agent is `blocked` if one of its `required` paths is
+* Agents run in dependency order, one graph node each; those that do not depend on each other run together. An agent is `blocked` if one of its `required` paths is
   empty, the agent producing a required path errored, or its precheck fails. Questions never block: the agent
   runs on what is there and the asked-about input stays a placeholder in the model. Optional upstream agents (producing only non-required reads) never block it: it runs with what is
   there and leaves placeholders / questions. Other branches always continue.

@@ -73,9 +73,17 @@ def read_by_ocr(path: Path) -> bool:
 def pages_of(path: Path, allow_ocr: bool = True) -> list[tuple[int, str]]:
     ext = path.suffix.lower()
     if ext == ".pdf":
-        import pdfplumber
-        with pdfplumber.open(str(path)) as pdf:
-            pages = [(i, page.extract_text() or "") for i, page in enumerate(pdf.pages, 1)]
+        from ppa.intake import pdf_cache
+
+        def read() -> list:
+            import pdfplumber
+            with pdfplumber.open(str(path)) as pdf:
+                out = []
+                for i, page in enumerate(pdf.pages, 1):
+                    out.append([i, page.extract_text() or ""])
+                    page.close()                       # else every parsed page stays in memory
+                return out
+        pages = [(int(i), t) for i, t in pdf_cache.cached("text", path, "", (__file__,), read)]
         from ppa.intake import ocr
         if allow_ocr and len(full_text(pages).strip()) < ocr.MIN_CHARS and ocr.enabled() and ocr.available():
             return ocr.ocr_pdf(path)

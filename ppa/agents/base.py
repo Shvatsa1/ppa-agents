@@ -23,6 +23,7 @@ class AgentResult(BaseModel):
     updates: dict[str, Any] = {}       # dotted path -> value; must sit under one of agent.writes
     questions: list[Question] = []
     notes: list[str] = []
+    stopped: bool = False        # it could not do its job (model down, nothing usable read): never shown as done
 
 
 @dataclass

@@ -309,7 +309,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
         if t:
             tables.append(_classify(t, None))
     elif ext == ".pdf":
-        tables.extend(_statements_only(_tables_from_pdf(path, display_name), display_name, notes))
+        tables.extend(_statements_only(pdf_tables(path, display_name), display_name, notes))
     _unit_from_document(tables)
     return tables, notes
 
@@ -584,6 +584,15 @@ def _spread_halves(page) -> list[tuple[str, Any]]:
     return [("L", left), ("R", right)]
 
 
+def _parts(pdf):
+    """(page number, side, page or half) one at a time. A parsed page is dropped before the next is read: kept
+    to the end, one annual report took 3.9 GB."""
+    for pno, page in enumerate(pdf.pages, 1):
+        for side, half in _spread_halves(page):
+            yield pno, side, half
+        page.close()
+
+
 _SIDE = {"": "", "L": "left", "R": "right"}
 
 
@@ -639,6 +648,50 @@ def _same_entity_scope(a: str, b: str) -> bool:
     return not (sa and sb and sa != sb)
 
 
+def _reader_code() -> tuple[str, ...]:
+    """The modules that decide what a PDF page reads as: a change in any of them makes the cache stale."""
+    here = Path(__file__).resolve().parent
+    return tuple(str(p) for p in sorted(here.glob("*.py")) if p.name in READER_MODULES)
+
+
+READER_MODULES = {"tables.py", "periods.py", "profiler.py", "units.py", "normaliser.py", "notes.py", "classifier.py"}
+
+
+def pdf_tables(path: Path, display_name: str) -> list[SourceTable]:
+    """Every table of a PDF, read once per document (pdf_cache)."""
+    from dataclasses import asdict
+
+    from ppa.intake import pdf_cache
+    data = pdf_cache.cached("tables", path, display_name, _reader_code(),
+                            lambda: [asdict(t) for t in _tables_from_pdf(path, display_name)])
+    return [SourceTable(**{**t, "rows": [SourceRow(**r) for r in t["rows"]]}) for t in data]
+
+
+def _read_one(args: tuple[str, str, str]) -> None:
+    path, name, data_dir = args
+    from ppa import config
+    config.DATA_DIR = Path(data_dir)
+    pdf_tables(Path(path), name)
+
+
+def read_ahead(files: list[tuple[Path, str]], min_bytes: int = 1_000_000) -> None:
+    """Read several large PDFs side by side, each in its own process, into the cache. Only a head start: any
+    failure is ignored and the caller reads the document itself. Two at a time (memory on a laptop)."""
+    from ppa import config
+    from ppa.intake import pdf_cache
+    todo = [(str(p), n, str(config.DATA_DIR)) for p, n in files
+            if p.suffix.lower() == ".pdf" and p.exists() and p.stat().st_size >= min_bytes
+            and not pdf_cache.has("tables", p, n, _reader_code())]
+    if len(todo) < 2:
+        return
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=2) as pool:
+            list(pool.map(_read_one, todo))
+    except Exception:
+        return
+
+
 def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     import pdfplumber
     out = []
@@ -650,8 +703,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     # there (signatures / "see accompanying notes" / its closing total): a statement that did not end runs on
     prev: dict[str, Any] | None = None
     with pdfplumber.open(str(path)) as pdf:
-        parts = [(pno, side, half) for pno, page in enumerate(pdf.pages, 1) for side, half in _spread_halves(page)]
-        for part_i, (pno, side, page) in enumerate(parts):
+        for part_i, (pno, side, page) in enumerate(_parts(pdf)):
             pk = f"p{pno}{side}"                         # row keys: unique per half of a spread
             pc = f"p{pno}" + (f" {_SIDE[side]}" if side else "")    # what a reviewer reads: "p1 right line 9"
             lines = _page_text(page).splitlines()

@@ -186,7 +186,7 @@ def test_the_agent_asks_before_it_writes_grades(tmp_path, monkeypatch):
     assert sum(grades[str(g)]["headcount"]["value"] for g in range(1, 5)) == 15
     assert model_writes(state) == []
     asked = {q.id: q for q in result.questions}
-    assert asked["contributory_assets:grade_map"].blocking
+    assert not asked["contributory_assets:grade_map"].blocking          # asked, but nothing waits for it
     assert "Director" in asked["contributory_assets:grade_map"].text
     assert asked["contributory_assets:parameters"].blocking is False
     assert asked["contributory_assets:contractors"].blocking is False

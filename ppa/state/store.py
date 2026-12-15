@@ -77,12 +77,12 @@ def save(state: DealState, snapshot_dir: Path | None = None) -> None:
 
 
 @contextmanager
-def edit(deal_id: str) -> Iterator[DealState]:
+def edit(deal_id: str, snapshot_dir: Path | None = None) -> Iterator[DealState]:
     """Load, let the caller mutate, save — under the store lock."""
     with _lock:
         state = load(deal_id)
         yield state
-        save(state)
+        save(state, snapshot_dir)
 
 
 def log_event(state: DealState, event: RunEvent) -> None:

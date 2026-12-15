@@ -271,7 +271,9 @@ def page_png(state: DealState, path: Path, page_no: int) -> Path | None:
         if not 1 <= page_no <= len(pdf.pages):
             return None
         cache.mkdir(parents=True, exist_ok=True)
-        pdf.pages[page_no - 1].to_image(resolution=PNG_DPI).original.save(out, format="PNG")
+        from ppa.intake.pdf_cache import PDFIUM_LOCK
+        with PDFIUM_LOCK:
+            pdf.pages[page_no - 1].to_image(resolution=PNG_DPI).original.save(out, format="PNG")
     return out
 
 

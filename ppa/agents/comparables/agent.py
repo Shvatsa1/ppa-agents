@@ -369,6 +369,20 @@ class ComparablesAgent(Agent):
                     candidate["reason"] = "similarity was not judged"
                 continue
             by_symbol = {item.symbol.strip().upper(): item for item in reply.peers}
+            # a good peer must not be lost to a misquote: those whose quote is not in the text are asked once more
+            def misquoted(c) -> bool:
+                item = by_symbol.get(c["symbol"])
+                return (item is not None and int(item.similarity) >= 3
+                        and not quote_in(item.quote, c.get("about") or ""))
+            again = [c for c in batch if misquoted(c)]
+            if again:
+                try:
+                    second = _model(ctx, "similarity", "judgement", _similarity_prompt(profile, again), PeerBatch)
+                    asked = {c["symbol"] for c in again}
+                    by_symbol.update({i.symbol.strip().upper(): i for i in second.peers
+                                      if i.symbol.strip().upper() in asked})
+                except Exception as exc:
+                    notes.append(f"Similarity judgement was not read: {exc}")
             for candidate in batch:
                 item = by_symbol.get(candidate["symbol"])
                 if item is None:
@@ -380,6 +394,9 @@ class ComparablesAgent(Agent):
                 data = item.model_dump()
                 if not quote_in(data.get("quote"), candidate.get("about") or ""):
                     data["verified"] = False
+                    if int(data["similarity"]) >= 3:
+                        # excluded for want of evidence: never shown with a reason that says it is comparable
+                        data["reason"], data["include"] = "similarity was not judged", False
                     data["similarity"] = min(int(data["similarity"]), 2)
                     data["verify_note"] = "quote was not found in the about text"
                 else:

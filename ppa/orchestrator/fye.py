@@ -7,6 +7,7 @@ headings actually show (a date, or "year ended 31 March 2024") is stored.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
@@ -29,7 +30,10 @@ _YMD = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
 _ROLES = {"client_data", "other"}
 # A statement heading names the year-end: "for the year ended 31st March, 2025", "Year Ended March 31, 2025".
 # "As at" is left out: equity statements also show opening dates ("As at April 01, 2024").
-_ENDED = re.compile(r"\b(?:year|period|twelve months|12 months)\s+ended\b[\s:,-]*(.{0,40})", re.I)
+# Interim results ("half year ended 30 September", "quarter ended ...") never name it. "Period ended" may be
+# either, so it counts only when nothing else shows the year-end.
+_ENDED = re.compile(r"(?<!half )(?<!half-)\b(?:year|twelve months|12 months)\s+ended\b[\s:,-]*(.{0,40})", re.I)
+_PERIOD_ENDED = re.compile(r"\bperiod\s+ended\b[\s:,-]*(.{0,40})", re.I)
 _PDF_PAGE_CAP = 400      # an annual report's statements sit past page 100; stop at the first page that names one
 
 
@@ -46,6 +50,7 @@ def year_end_from_uploads(state: DealState) -> str | None:
     folder = store.upload_dir(state.deal.id)
     ended: list[str] = []
     headers: list[str] = []
+    weak: list[str] = []
     for record in state.files:
         if record.role not in _ROLES:
             continue
@@ -57,11 +62,14 @@ def year_end_from_uploads(state: DealState) -> str | None:
             ended.extend(e)
             headers.extend(h)
         elif record.kind in ("pdf", "word"):
-            ended.extend(year_ends_in_document(path))
-    for found in (ended, headers):
+            strong, period = _document_evidence(path)
+            ended.extend(strong)
+            weak.extend(period)
+    for found in (ended, headers, weak):
         if found:
-            unique = set(found)
-            return unique.pop() if len(unique) == 1 else None
+            # an interim filing beside the annual reports can show its own date: most documents decide, a tie asks
+            top = Counter(found).most_common(2)
+            return top[0][0] if len(top) == 1 or top[0][1] > top[1][1] else None
     return None
 
 
@@ -85,30 +93,50 @@ def _workbook_evidence(path: Path) -> tuple[list[str], list[str]]:
 
 
 def year_ends_in_document(path: Path) -> list[str]:
-    """Year-ends named by "year ended <date>" headings, from the first page that has one."""
+    """Year-ends named by "year ended <date>" headings, else by "period ended <date>"."""
+    strong, weak = _document_evidence(path)
+    return strong or weak
+
+
+def _document_evidence(path: Path) -> tuple[list[str], list[str]]:
+    """(from "year ended", from "period ended"), each from the first page that has one."""
+    weak: list[str] = []
     try:
         if path.suffix.lower() == ".pdf":
-            import pdfplumber
-            with pdfplumber.open(str(path)) as pdf:
-                for page in pdf.pages[:_PDF_PAGE_CAP]:
-                    found = year_ends_in_text(page.extract_text() or "")
-                    if found:
-                        return found
-            return []
+            # pdfium reads a page's text in milliseconds; pdfplumber took minutes to reach the statements
+            import pypdfium2 as pdfium
+            from ppa.intake.pdf_cache import PDFIUM_LOCK
+            with PDFIUM_LOCK:
+                doc = pdfium.PdfDocument(str(path))
+                try:
+                    for i in range(min(len(doc), _PDF_PAGE_CAP)):
+                        text = doc[i].get_textpage().get_text_range().replace("\r\n", "\n")
+                        found = _most_frequent(_ENDED, text)
+                        if found:
+                            return found, weak
+                        weak = weak or _most_frequent(_PERIOD_ENDED, text)
+                finally:
+                    doc.close()
+            return [], weak
         from ppa.intake.doc_text import pages_of
         for _, text in pages_of(path, allow_ocr=False):
-            found = year_ends_in_text(text)
+            found = _most_frequent(_ENDED, text)
             if found:
-                return found
+                return found, weak
+            weak = weak or _most_frequent(_PERIOD_ENDED, text)
     except Exception:
-        return []
-    return []
+        return [], weak
+    return [], weak
 
 
 def year_ends_in_text(text: str) -> list[str]:
-    """The most frequent MM-DD after "year ended" in this text, or [] when none."""
+    """The most frequent MM-DD after "year ended" in this text, else after "period ended", or []."""
+    return _most_frequent(_ENDED, text) or _most_frequent(_PERIOD_ENDED, text)
+
+
+def _most_frequent(pattern: re.Pattern, text: str) -> list[str]:
     counts: dict[str, int] = {}
-    for match in _ENDED.finditer(text):
+    for match in pattern.finditer(text):
         mmdd = _mmdd(match.group(1))
         if mmdd:
             counts[mmdd] = counts.get(mmdd, 0) + 1

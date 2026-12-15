@@ -13,6 +13,7 @@ Events are handed to an `on_event(event, save)` callback so the caller decides w
 """
 from __future__ import annotations
 
+import copy
 import re
 import traceback
 from dataclasses import dataclass, field
@@ -84,7 +85,7 @@ def run_step(state: DealState, agent: Agent, ctx: RunContext, deps: dict[str, se
         # does not hold up other agents (they are gated on the data, not on the status).
         open_q = [q for q in result.questions if not q.answer and q.id not in answered_ids]
         produced = any(not is_empty(get_path(state, w)) for w in agent.writes)
-        st.status = "blocked" if open_q and not produced else "done"
+        st.status = "blocked" if result.stopped or (open_q and not produced) else "done"
         st.notes = result.notes
         outcome = StepOutcome(st.status, st.notes, open_blocking=0)
         on_event(RunEvent(kind="agent_end", agent=name, message=st.status,
@@ -173,7 +174,9 @@ def apply_result(state: DealState, agent: Agent, result: AgentResult) -> None:
 
     # Questions: keep answered ones; replace this agent's unanswered ones with the new set.
     answered = {q.id: q for q in state.questions if q.answer}
-    kept = [q for q in state.questions if q.agent != agent.name or q.answer]
+    # (the fiscal year-end is asked in data_entry's name by the run itself, so data_entry does not clear it)
+    kept = [q for q in state.questions if q.agent != agent.name or q.answer
+            or q.field_path == "deal.fiscal_year_end"]
     for q in result.questions:
         q.agent = agent.name
         q.blocking = False                 # questions never pause the run (see run_step)
@@ -181,6 +184,38 @@ def apply_result(state: DealState, agent: Agent, result: AgentResult) -> None:
             continue
         kept.append(q)
     state.questions = kept
+
+
+def fold(target: DealState, before: DealState, after: DealState, agent: Agent) -> None:
+    """Bring one agent's finished step into `target`, the deal as saved now. Agents run side by side and the
+    analyst may edit during a run, so only what this agent changed (`before` -> `after`) is carried over: its
+    own write paths, its board entry and its questions. An answer given meanwhile is kept."""
+    for path in agent.writes:
+        old, new = get_path(before, path), get_path(after, path)
+        if old == new:
+            continue
+        new = copy.deepcopy(new)
+        if get_path(target, path) == old:
+            _put(target, path, new)                    # untouched since the step began: overrides already merged
+        else:
+            set_path(target, path, new)                # edited meanwhile: the analyst's value wins
+    if agent.name in after.agents:
+        target.agents[agent.name] = after.agents[agent.name].model_copy(deep=True)
+    answered = {q.id for q in target.questions if q.answer}
+    mine = [q.model_copy(deep=True) for q in after.questions if q.agent == agent.name and q.id not in answered]
+    target.questions = [q for q in target.questions if q.agent != agent.name or q.answer] + mine
+
+
+def _put(state: DealState, path: str, value: Any) -> None:
+    obj: Any = state
+    *head, last = path.split(".")
+    for p in head:
+        nxt = obj.get(p) if isinstance(obj, dict) else getattr(obj, p)
+        if nxt is None:
+            nxt = {}
+            _assign(obj, p, nxt)
+        obj = nxt
+    _assign(obj, last, value)
 
 
 def unsourced(value: Any, where: str = "") -> list[str]:

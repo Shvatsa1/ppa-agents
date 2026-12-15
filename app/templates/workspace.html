@@ -11,13 +11,16 @@
       {% if deal.acquirer %}<span class="fact"><b>Acquirer</b>{{ deal.acquirer }}</span>{% endif %}
       <span class="fact"><b>Standard</b>{{ {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}.get(deal.standard, deal.standard) }}</span>
       <span class="fact"><b>FSA unit</b>{{ base_label }}</span>
-      {% if deal.valuation_date %}<span class="fact"><b>Valuation date</b>{{ deal.valuation_date }}</span>{% endif %}
+      <form class="fact" method="post" action="/deals/{{ deal.id }}/valuation-date">
+        <label><b>Valuation date</b><input type="date" name="valuation_date" value="{{ deal.valuation_date or '' }}" required
+          {% if running %}disabled{% endif %} onchange="if (this.value &gt;= '1990-01-01') this.form.submit()"></label>
+      </form>
     </div>
   </div>
   <span class="sp"></span>
   <div class="actions">
     <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
-      <button class="btn primary" type="submit" {% if running %}disabled{% endif %}>▶&nbsp; Run Data Entry</button>
+      <button class="btn primary" type="submit" {% if running %}disabled{% endif %}>▶&nbsp; Run all agents</button>
     </form>
     {% if state.output_workbook %}<a class="btn" href="/deals/{{ deal.id }}/download">⬇&nbsp; Download workbook</a>{% endif %}
   </div>

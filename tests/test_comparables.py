@@ -281,6 +281,29 @@ def test_an_unverified_quote_drops_the_peer(tmp_path):
     assert dropped["status"] == "excluded"
     assert dropped["similarity"] == 2
     assert dropped["judgement"]["verified"] is False
+    assert "same valves" not in dropped["exclusion_reason"]      # no exclusion that argues for the peer
+
+
+def test_a_misquoted_peer_is_asked_once_more_and_kept(tmp_path):
+    dates, index, stock = _market()
+    agent = ComparablesAgent()
+    agent.reader = FakeReader(dates, index, stock)
+    from ppa.llm.provider import LLMResult
+    calls = []
+
+    class Twice:
+        def complete(self, req):
+            calls.append(req)
+            quote = "valves for plants" if len(calls) > 1 else "valves in plants"
+            data = req.schema.model_validate({"peers": [{
+                "symbol": "P009", "similarity": "4", "include": True, "reason": "Same valves.", "quote": quote}]})
+            return LLMResult(data=data, raw=None, attempts=1, total_cost_usd=0.0)
+    ctx = _ctx(tmp_path, MockProvider({}))
+    ctx.llm = Twice()
+    peer = {"symbol": "P009", "source": "industry", "about": "Builds valves for plants.",
+            "about_excerpt": "Builds valves for plants.", "about_hash": "h"}
+    agent._judge(ctx, [peer], PROFILE, {}, [])
+    assert len(calls) == 2 and peer["similarity"] == 4 and peer["include"] is True
 
 
 def test_missing_pack_asks_instead_of_guessing(tmp_path):

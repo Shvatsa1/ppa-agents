@@ -36,8 +36,19 @@ _CONTENT_RULES: dict[str, list[str]] = {
 }
 
 
+# work not yet won: a sales pipeline lists the same columns as an order book and is not one
+_NOT_FIRM = re.compile(r"\b(pipeline|unsigned|prospects?|proposals?|opportunit(?:y|ies)|leads)\b", re.I)
+
+
 def classify_sheet(name: str, first_col: list[str], texts: list[str]) -> tuple[str, str]:
     """Return (classification, confidence)."""
+    found, confidence = _classify(name, first_col, texts)
+    if found == "order_book" and _NOT_FIRM.search(name.replace("_", " ")):
+        return "other", "medium"
+    return found, confidence
+
+
+def _classify(name: str, first_col: list[str], texts: list[str]) -> tuple[str, str]:
     lname = name.lower()
     by_name = next((cls for pat, cls in _NAME_RULES if re.search(pat, lname)), None)
 

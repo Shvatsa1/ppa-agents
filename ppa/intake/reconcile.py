@@ -45,11 +45,13 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
     wide: list = []               # since the previous total, across sub-headings ("(e) Financial assets")
     last_heading = None
     totals: list = []             # earlier total rows: a grand total adds them (Total equity + liabilities)
+    result = None                 # the last profit line: "Total comprehensive income" adds it to the lines since
     for row in table.rows:
         if row.heading != last_heading:
             block, last_heading = [], row.heading
         if RESULT_LABEL.match(row.label):
             block, wide = [], []  # profit lines are results, not addends; start a fresh block
+            result = row
             continue
         if TOTAL_LABEL.match(row.label):
             if len(block) >= 2 or len(wide) >= 2:
@@ -67,6 +69,8 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                             continue      # adds up once sub-headings are ignored
                     if not ok and _adds_with_earlier_totals(totals, wide, period, total, abs_tol):
                         continue          # a grand total: the totals just before it, plus the lines since
+                    if not ok and _adds_with_result(result, wide, period, total, abs_tol):
+                        continue          # the profit line printed higher up, plus the lines since
                     if not ok:
                         out.append(CheckResult(
                             id=f"src:{row.key}:{period}", name="Client total adds up",
@@ -89,6 +93,16 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
         block.append(row)
         wide.append(row)
     return out
+
+
+def _adds_with_result(result, lines: list, period: str, total: float, abs_tol: float) -> bool:
+    """'Total comprehensive income' = 'Profit for the year' + the lines since it, or + the sub-total of those
+    lines printed just above ('Other comprehensive income, net of tax')."""
+    profit = result.values.get(period) if result is not None else None
+    since = [r.values.get(period) for r in lines]
+    if profit is None or not since or None in since:
+        return False
+    return close(total, profit + sum(since), abs_tol) or close(total, profit + since[-1], abs_tol)
 
 
 def _adds_with_earlier_totals(totals: list, lines: list, period: str, total: float, abs_tol: float) -> bool:

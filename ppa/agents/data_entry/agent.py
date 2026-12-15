@@ -25,7 +25,7 @@ from ppa.agents.data_entry.schema import MappingBatch
 from ppa.intake.classifier import SUPPORTING_TYPES
 from ppa.intake import segments
 from ppa.intake import fsa, mapper, notes as notes_mod, reconcile, units
-from ppa.intake.tables import SECTION_HEAD, SourceRow, SourceTable, tables_from_file
+from ppa.intake.tables import SECTION_HEAD, SourceRow, SourceTable, read_ahead, tables_from_file
 from ppa.state.models import (DealState, Financials, MappingDecision, Question, SourceRef, Val)
 
 PROMPT = Path(__file__).with_name("prompt.md")
@@ -90,6 +90,8 @@ class DataEntryAgent(Agent):
         # 1. tables
         tables: list[SourceTable] = []
         seen_hashes: dict[str, str] = {}
+        read_ahead([(ctx.inputs.path(f.name), f.original_name) for f in state.files
+                    if f.role == "client_data" and f.kind == "pdf"])
         for f in state.files:
             if f.role != "client_data" or f.kind not in ("excel", "csv", "pdf"):
                 continue
@@ -384,7 +386,8 @@ class DataEntryAgent(Agent):
         if self._model_failures:
             return self._stopped_on_model_failure(ctx, fin, decisions, supporting, questions, notes)
         return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
-                           questions=questions, notes=notes)
+                           questions=questions, notes=notes,
+                           stopped=bool(questions) and not (fin.historicals or fin.projections))
 
     def _stopped_on_model_failure(self, ctx, fin, decisions, supporting, questions, notes) -> AgentResult:
         """A mapping call that failed (usage limit, authentication, network) leaves rows unmapped, so every
@@ -406,7 +409,7 @@ class DataEntryAgent(Agent):
                   "stopped without writing figures. Re-run once the model is available."),
             options=["Re-run now"]))
         return AgentResult(updates={"financials": empty, "mapping_log": decisions, "supporting": supporting},
-                           questions=kept, notes=[stop] + notes)
+                           questions=kept, notes=[stop] + notes, stopped=True)
 
     @staticmethod
     def _one_figure_per_document(by_table, statement_groups, fid, period, picks) -> list:

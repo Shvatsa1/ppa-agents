@@ -1,11 +1,15 @@
 """Deals list, deal workspace, panels, runs, run log and downloads."""
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.web import templates, workspace_context
+from ppa.agents.registry import active_agents
 from ppa.orchestrator import runner
+from ppa.orchestrator.graph import downstream, readers_of
 from ppa.state import store
 from ppa.state.models import DealMeta, RunEvent
 
@@ -120,6 +124,29 @@ def run(request: Request, deal_id: str, agent: str = Form("")):
     resp = templates.TemplateResponse(request, "partials/agents.html", ctx)
     resp.headers["HX-Trigger-After-Settle"] = "run-started"   # summary strip starts polling
     return resp
+
+
+@router.post("/deals/{deal_id}/valuation-date")
+def set_valuation_date(deal_id: str, valuation_date: str = Form(...)):
+    """The analyst's valuation date. The SPA reader fills it from the closing date when it is empty, and leaves
+    a date set here alone. Agents that use the date and have already run are run again."""
+    try:
+        new = date.fromisoformat(valuation_date.strip()).isoformat()
+    except ValueError:
+        raise HTTPException(400, "valuation date must be YYYY-MM-DD")
+    state = _load(deal_id)
+    if runner.is_running(deal_id):
+        raise HTTPException(409, "a run is in progress")
+    if new != state.deal.valuation_date:
+        with store.edit(deal_id) as saved:
+            store.log_event(saved, RunEvent(kind="override", message=f"valuation date {new}"))
+            saved.deal.valuation_date = new
+            ran = {n for n, a in saved.agents.items() if a.last_run}
+        agents = active_agents()
+        again = downstream(agents, readers_of(agents, ["deal.valuation_date"]))
+        if ran & again:
+            runner.start_run(deal_id, again)
+    return RedirectResponse(f"/deals/{deal_id}", status_code=303)
 
 
 @router.get("/deals/{deal_id}/log", response_class=HTMLResponse)
