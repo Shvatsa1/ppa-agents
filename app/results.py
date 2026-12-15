@@ -306,8 +306,13 @@ def dcf(state) -> dict | None:
     d = state.dcf or {}
     if not d:
         return None
-    figures = _figs(_fig("IRR", d.get("irr"), "decimal", "dcf.irr"), _fig("Tax rate", d.get("tax_rate"), path="dcf.tax_rate"),
-                    _fig("Opening tax loss", d.get("opening_tax_loss"), path="dcf.opening_tax_loss"))
+    irr = d.get("irr")
+    irr_fig = _fig("IRR", irr, "decimal", "dcf.irr")
+    if irr_fig is None:
+        irr_fig = {"label": "IRR", "text": "Not set", "unit": "", "path": "dcf.irr",
+                   "tip": "", "status": None, "confidence": None}
+    figures = [irr_fig, *_figs(_fig("Tax rate", d.get("tax_rate"), path="dcf.tax_rate"),
+                    _fig("Opening tax loss", d.get("opening_tax_loss"), path="dcf.opening_tax_loss"))]
     rb = d.get("readback") or {}
     named = {k: v for k, v in (rb.items() if isinstance(rb, dict) else []) if k in _DCF_CELLS}
     rows = _readback_rows({_DCF_CELLS[k]: v for k, v in named.items()})
