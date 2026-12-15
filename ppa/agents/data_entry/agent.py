@@ -464,8 +464,15 @@ class DataEntryAgent(Agent):
 
     @staticmethod
     def _table_record(t: SourceTable, version: int) -> dict:
+        note_number, note_title = None, None
+        for row in t.rows:
+            m = re.match(r"\s*(?:note|schedule)?\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2}){0,3})\s*[:.)\-–]?\s+(.+)",
+                         row.heading or "", re.I)
+            if m:
+                note_number, note_title = m.group(1), m.group(2).strip()
+                break
         return {"file": t.file, "sheet": t.sheet, "page": t.page, "kind": t.classification,
-                "title": t.title, "note_number": None, "note_title": None, "unit": t.unit,
+                "title": t.title, "note_number": note_number, "note_title": note_title, "unit": t.unit,
                 "periods": list(t.periods), "version": version,
                 "rows": [{"label": r.label, "heading": r.heading, "note": r.note,
                           "values": dict(r.values), "cells": dict(r.cells)} for r in t.rows]}
@@ -1486,7 +1493,7 @@ class DataEntryAgent(Agent):
             if mismatch and answers.get(qid, "").startswith("Use the note"):
                 ok |= set(mismatch)
                 mismatch = {}
-            if mismatch and not ok and all(abs(a - b) > 0.1 * abs(b) for a, b in mismatch.values()):
+            if mismatch and not ok and not row.note and all(abs(a - b) > 0.1 * abs(b) for a, b in mismatch.values()):
                 # nowhere near the face amount in any year (16 against 2,144): this is another table of the
                 # note (a reconciliation, a sub-analysis), not the breakdown of this line. The face amount is
                 # used, as for any unsplit line, without a flag that would send a reviewer to the wrong table.
@@ -1505,9 +1512,11 @@ class DataEntryAgent(Agent):
             views.append({
                 "face_key": key, "review": review,
                 "face_label": row.label, "face_fsa": li.id, "face_fsa_label": li.label, "face_where": t.where,
+                "face_file": t.file, "face_page": t.page,
                 "note_ref": blk.ref, "note_title": blk.title, "note_where": blk.table.where,
                 "status": "split" if ok and not mismatch else ("partial" if ok else "kept"),
                 "split_periods": sorted(ok), "kept_periods": sorted(mismatch),
+                "gap_values": {p: {"note": a, "face": b} for p, (a, b) in mismatch.items()},
                 "lines": [{"label": s.label, "fsa_id": sd.fsa_id, "fsa_label": fsa.by_id()[sd.fsa_id].label,
                            "method": sd.method, "confidence": sd.confidence,
                            "values": {p: round(units.convert(v, note_unit, base_unit), 4) for p, v in s.values.items()}}
