@@ -100,9 +100,9 @@ def build_case(deal_id: str):
 
 
 @router.get("/deals/{deal_id}/old", response_class=HTMLResponse)
-def old_case(request: Request, deal_id: str):
+def old_case(request: Request, deal_id: str, fid: str = "", period: str = "", mid: str = ""):
     from app.routes.deals import workspace
-    return workspace(request, deal_id)
+    return workspace(request, deal_id, fid=fid, period=period, mid=mid)
 
 
 @router.post("/deals/{deal_id}/mappings/{mid}/confirm")

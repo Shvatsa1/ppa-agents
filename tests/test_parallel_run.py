@@ -148,7 +148,7 @@ def test_the_valuation_date_is_set_on_the_deal_page(monkeypatch):
     started = []
     monkeypatch.setattr(runner, "start_run", lambda d, only=None: started.append(only) or True)
     c = TestClient(app)
-    page = c.get("/deals/vd").text
+    page = c.get("/deals/vd/old").text
     assert 'action="/deals/vd/valuation-date"' in page and "Run all agents" in page
     c.post("/deals/vd/valuation-date", data={"valuation_date": "2026-09-30"})
     assert store.load("vd").deal.valuation_date == "2026-09-30" and not started      # nothing has run yet
