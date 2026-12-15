@@ -81,8 +81,8 @@ def test_an_edit_and_an_answer_made_during_the_run_survive_it():
 def test_the_real_agents_start_as_soon_as_what_they_read_is_ready():
     edges = {(e.source, e.target) for e in flow.compiled(active_agents()).get_graph().edges}
     first = {t for s, t in edges if s == "load"}
-    assert first == {"agent_data_entry", "agent_spa_reader"}
-    assert ("agent_comparables", "agent_customer_relationships") not in edges
+    assert first == {"agent_data_entry", "agent_spa_reader", "agent_customer_relationships"}
+    assert {s for s, t in edges if t == "agent_comparables"} == {"agent_spa_reader"}      # the valuation date
     assert ("agent_comparables", "agent_wacc") in edges
 
 

@@ -240,6 +240,19 @@ def mark_target(peers: list[dict], target_names: list[str]) -> None:
     for peer in peers:
         if _company_key(peer.get("symbol")) in names or _company_key(peer.get("name")) in names:
             peer["is_target"] = True
+    if any(p.get("is_target") for p in peers):
+        return
+    # a deal often gives a short name ("Acme" for Acme Components Limited): the one company whose name starts
+    # with it is the target. Two or more could be group companies, so none is picked.
+    for name in target_names:
+        want = _SUFFIXES.sub(" ", re.sub(r"[^a-z0-9 ]+", " ", (name or "").casefold())).split()
+        if len("".join(want)) < 4:
+            continue
+        hits = [p for p in peers
+                if re.sub(r"[^a-z0-9 ]+", " ", (p.get("name") or "").casefold()).split()[:len(want)] == want]
+        if len(hits) == 1:
+            hits[0]["is_target"] = True
+            return
 
 
 def apply_filters(peers: list[dict], settings: dict) -> None:
@@ -294,9 +307,9 @@ def _cap(peers: list[dict], settings: dict) -> None:
 
 
 def trim_candidates(candidates: list[dict], settings: dict) -> list[dict]:
-    """Keep every typed and export name, then fill up to max_candidates by market cap."""
-    protected = [c for c in candidates if c.get("source") in ("typed", "export")]
-    rest = [c for c in candidates if c.get("source") not in ("typed", "export")]
+    """Keep every typed, export and web-search name, then fill up to max_candidates by market cap."""
+    protected = [c for c in candidates if c.get("source") in ("typed", "export", "web")]
+    rest = [c for c in candidates if c.get("source") not in ("typed", "export", "web")]
     rest.sort(key=lambda c: (-(c.get("market_cap_cr") or 0), c.get("symbol") or ""))
     room = max(0, int(settings["max_candidates"]) - len(protected))
     if len(protected) >= int(settings["max_candidates"]):
@@ -305,7 +318,7 @@ def trim_candidates(candidates: list[dict], settings: dict) -> list[dict]:
 
 
 def dedupe(candidates: list[dict]) -> list[dict]:
-    rank = {"typed": 0, "export": 1, "industry": 2, "screener_peer": 3}
+    rank = {"typed": 0, "export": 1, "web": 2, "industry": 3, "screener_peer": 4}
     best: dict[str, dict] = {}
     for candidate in candidates:
         symbol = candidate.get("symbol")

@@ -49,6 +49,59 @@ def test_unit_not_guessed_when_nothing_fits():
     assert infer_unit({2021: 123.0}, {2021: 1000.0}, "INR_mn") == (None, None)
 
 
+def _mixed_currency_file(tmp_path, rate=80):
+    """One sheet per stage: a single year named only in its header, then two years side by side, each with a
+    billed amount and an empty converted column, a currency per row, and the company's own revenue below."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    a = wb.active
+    a.title = "Latest"
+    b = wb.create_sheet("Middle")
+    top = "INR per 1 USD" if rate else "Rates to follow"
+    a.append(["Extract, INR million"])
+    a.append([top, None, None, rate])
+    a.append(["Account (as exported)", "Geo", "CCY", "Mar-26 amount (native ccy)", "INR mn @ sheet rate (FY26)"])
+    for r in (["Alder Pvt Ltd", "A", "INR", 100], ["Birch Inc", "A", "USD", 2], ["Subtotal A", None, None, 102],
+              ["Reported revenue from operations, INR million", None, None, None, 270]):
+        a.append(r)
+    b.append(["Extract"])
+    b.append([top, None, None, rate, None, rate and rate + 5])
+    b.append(["Account (as exported)", "Geo", "CCY", "FY24 amount", "INR mn @ sheet rate (FY24)", "CY2025 amount",
+              "INR mn @ sheet rate (FY25)"])
+    for r in (["Alder Ltd", "A", "INR", 90, None, 95], ["Birch (US)", "A", "USD", 1, None, 2],
+              ["Reported revenue from operations, INR million", None, None, None, 180, None, 280]):
+        b.append(r)
+    wb.save(tmp_path / "mixed.xlsx")
+    return tmp_path / "mixed.xlsx"
+
+
+def test_currency_column_converted_columns_and_header_years(tmp_path):
+    r = read_customer_file(_mixed_currency_file(tmp_path))
+    tot = {y: sum(c.values.get(y, 0.0) for c in r.rows) for y in r.years}
+    assert tot == {2024: 90 + 80, 2025: 95 + 2 * 85, 2026: 100 + 2 * 80} and not r.no_rate
+    assert {c.name for c in r.rows} == {"Alder Pvt Ltd", "Birch Inc", "Alder Ltd", "Birch (US)"}
+
+
+def test_a_currency_without_a_rate_is_never_added_as_rupees(tmp_path):
+    p = _mixed_currency_file(tmp_path, rate=None)
+    r = read_customer_file(p)
+    assert r.no_rate == ["USD"] and sum(c.values.get(2026, 0.0) for c in r.rows) == 100
+    r = read_customer_file(p, fx=80)                                   # the consultant's rate
+    assert not r.no_rate and sum(c.values.get(2026, 0.0) for c in r.rows) == 260
+
+
+def test_names_that_change_form_or_country_between_years():
+    from ppa.intake.names import same_over_time
+    one = same_over_time([("A.B.C. Ltd (Germany)", {2024: 5.0}), ("ABC GmbH", {2025: 6.0}), ("ABC Ltd", {2023: 4.0}),
+                          ("Others", {2023: 1.0}), ("Sundry", {2024: 1.0}), ("(acquired - see ABC)", {2024: 2.0})])
+    assert len({one[n].replace(" ", "") for n in ("A.B.C. Ltd (Germany)", "ABC GmbH", "ABC Ltd",
+                                                  "(acquired - see ABC)")}) == 1
+    assert one["Others"] == one["Sundry"] != one["ABC Ltd"]
+    # billed in the same year: two companies of one group, kept apart
+    assert not same_over_time([("Bolt Ltd", {2023: 1.0, 2024: 1.0}), ("Bolt GmbH", {2024: 2.0})])
+    assert not same_over_time([("Bolt Tools", {2023: 1.0}), ("Bolt Pumps", {2024: 2.0})])
+
+
 def test_parse_number():
     assert parse_number("1,23,456.5") == 123456.5
     assert parse_number("(1,200)") == -1200

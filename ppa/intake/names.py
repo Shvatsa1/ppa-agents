@@ -112,6 +112,70 @@ def compact(key: str) -> str:
     return key.replace(" ", "")
 
 
+# countries and regions a customer name can end with ("X (UK)", "X India"); not words such as Global or North
+_COUNTRY = GEO - {"global", "intl", "international", "middle", "east", "north", "south", "west"} | {
+    "italy", "spain", "portugal", "belgium", "switzerland", "austria", "sweden", "norway", "denmark", "finland",
+    "poland", "czechia", "hungary", "romania", "greece", "turkey", "ireland", "scotland", "russia", "ukraine",
+    "israel", "egypt", "kenya", "nigeria", "ghana", "tanzania", "uganda", "ethiopia", "morocco", "saudi", "ksa",
+    "qatar", "kuwait", "oman", "bahrain", "jordan", "pakistan", "bhutan", "maldives", "myanmar", "thailand",
+    "malaysia", "indonesia", "vietnam", "philippines", "taiwan", "korea", "mexico", "brazil", "argentina", "chile",
+    "colombia", "peru", "zealand"}
+# a two-letter country code, only when it is set off at the end: "X (BD)", "X - SG"
+_CODE_END = re.compile(r"\s*(?:\(\s*[A-Z]{2}\s*\)|\s[-–—]\s*[A-Z]{2})\s*$")
+# whole names that mean "everyone else", written differently from year to year
+_BUCKET = {"other", "others", "sundry", "sundries", "misc", "miscellaneous", "unassigned", "unallocated",
+           "other customers", "others customers", "all other", "all others", "sundry customers", "sundry debtors"}
+# a label that names no customer of its own but says whose revenue it now is: "(acquired - see X)"
+_POINTER = re.compile(r"^\W*(?:acquired|merged|amalgamated|taken over|now)\b.*?\b(?:see|by|into|with|part of)\s+(.+)$",
+                      re.I)
+
+
+def stem(name: str) -> str:
+    """The name without its company form or country at the end: "X Ltd", "X (UK)" and "X GmbH" give "x"."""
+    cut = _CODE_END.sub("", str(name or ""))
+    toks = tokens(cut) or tokens(name)
+    drop = _COUNTRY | set(JURIS.values())
+    while len(toks) > 1 and toks[-1] in drop:
+        toks.pop()
+    s = " ".join(toks)
+    return "others" if s in _BUCKET else s
+
+
+def points_to(name: str) -> str | None:
+    m = _POINTER.match(re.sub(r"\s+", " ", str(name or "")).strip())
+    return m.group(1).strip(" .)]") if m else None
+
+
+def same_over_time(labels: list[tuple[str, dict[int, float]]]) -> dict[str, str]:
+    """{label: key} for customers whose name changes between years only in company form or country, and whose
+    variants are never billed in the same year ("X Ltd" to FY23, "X (UK)" from FY24). Variants billed in the
+    same year are separate companies and stay apart. A pointer label takes the key of the name it points to."""
+    groups: dict[str, dict[str, set[int]]] = {}
+    names_of: dict[str, set[str]] = {}
+    for label, values in labels:
+        if points_to(label):
+            continue
+        s = compact(stem(label))
+        if not s:
+            continue
+        years = groups.setdefault(s, {}).setdefault(compact(normalise(label)), set())
+        years |= {y for y, v in values.items() if v}
+        names_of.setdefault(s, set()).add(label)
+    out: dict[str, str] = {}
+    for s, variants in groups.items():
+        sets_ = list(variants.values())
+        if len(variants) > 1 and sum(map(len, sets_)) == len(set().union(*sets_)):
+            for label in names_of[s]:
+                out[label] = stem(label)
+    for label, _ in labels:
+        target = points_to(label)
+        s = compact(stem(target)) if target else ""
+        if s in groups and (len(groups[s]) == 1 or any(n in out for n in names_of[s])):
+            first = sorted(names_of[s])[0]
+            out[label] = out.get(first) or normalise(first)
+    return out
+
+
 def initials(key: str) -> str:
     return "".join(t[0] for t in key.split() if t not in ("and", "of", "for"))
 

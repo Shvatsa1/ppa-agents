@@ -12,6 +12,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
+from ppa.agents.customer_relationships.coverage import revenue_coverage
 from ppa.intake import units
 
 TABLE_ROWS = 25
@@ -156,20 +157,20 @@ def comparables(state) -> dict | None:
     # filters (trading history, closest-peer count, the target itself)
     def included(x):
         return x.get("status") == "included"
-    cands = sorted(c["candidates"], key=lambda x: (not included(x), -(x.get("similarity") or 0)))
+    # only the peers used; those left out, and why, are in the workbook
+    cands = sorted(filter(included, c["candidates"]), key=lambda x: -(x.get("similarity") or 0))
     for x in cands:
         sym = x.get("symbol")
         de = (lev.get(sym) or {}).get("de")
         rows.append([sym, x.get("name") or "", x.get("similarity"), fmt(unl.get(sym), "x"), fmt(de, "x"),
-                     "Included" if included(x) else "Excluded",
-                     (x.get("reason") if included(x) else x.get("exclusion_reason") or x.get("reason")) or ""])
+                     x.get("reason") or ""])
     figures = _figs(_fig("Unlevered beta", sel.get("unlevered_beta"), "x", "comparables.selected.unlevered_beta"), _fig("D/E", sel.get("de"), "x", "comparables.selected.de"))
     if s:
         figures.append({"label": "Beta settings", "unit": "",
                         "text": f"{s.get('default_window_years')} years, {c.get('index_used') or s.get('index')}, "
                                 f"{s.get('beta_type')}, {s.get('selection_stat')}", "tip": "", "status": None})
     return {"figures": figures,
-            "table": {"cols": ["Symbol", "Company", "Similarity", "Unlevered beta", "D/E", "", "Reason"],
+            "table": {"cols": ["Symbol", "Company", "Similarity", "Unlevered beta", "D/E", "Reason"],
                       "rows": rows, "more": 0},
             "checks": []}
 
@@ -249,15 +250,25 @@ def customer_relationships(state) -> dict | None:
                          path="intangibles.customer_relationships.rates.attrition_used"),
                     _fig("Renewal probability", r.get("renewal_probability"),
                          path="intangibles.customer_relationships.rates.renewal_probability"))
+    covered = revenue_coverage(state)          # empty until the financial statements have been read too
+    if covered:
+        last_year = covered[-1]
+        figures.append({"label": f"Revenue covered, FY{str(last_year['year'])[-2:]}",
+                        "text": f"{last_year['share']:.1%}", "unit": "", "status": None,
+                        "tip": ", ".join(f"FY{str(t['year'])[-2:]} {t['share']:.1%}" for t in covered)})
     last = years[-1] if years else None
 
-    def latest(cu):
-        v = (cu.get("values") or {}).get(last) or {}
-        return v.get("value") or 0
-
-    top = sorted(customers, key=latest, reverse=True)
-    rows = [[cu.get("name") or ""] + [fmt(((cu.get("values") or {}).get(y) or {}).get("value")) for y in years]
-            for cu in top]
+    # a customer has one entry per sheet it is on, under one merged name: shown as one row
+    totals: dict[str, dict[str, float]] = {}
+    shown: dict[str, str] = {}
+    for cu in customers:
+        name = cu.get("merge_into") or cu.get("name") or ""
+        shown.setdefault(name.casefold(), name)
+        row = totals.setdefault(name.casefold(), dict.fromkeys(years, 0.0))
+        for y in years:
+            row[y] += ((cu.get("values") or {}).get(y) or {}).get("value") or 0.0
+    top = sorted(totals.items(), key=lambda kv: kv[1].get(last) or 0, reverse=True)
+    rows = [[shown[name]] + [fmt(v[y]) for y in years] for name, v in top]
     return {"figures": figures,
             "table": {"cols": ["Customer"] + [f"FY{y[-2:]}" for y in years], "rows": rows[:TABLE_ROWS],
                       "more": max(len(rows) - TABLE_ROWS, 0)},

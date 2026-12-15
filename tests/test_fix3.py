@@ -38,6 +38,15 @@ def test_target_is_excluded_from_its_own_peers():
     assert not peers[1].get("is_target")
 
 
+def test_target_given_by_a_short_name():
+    one = [{"symbol": "ZEDTECH", "name": "Zedar Technologies Limited"}, {"symbol": "OTHR", "name": "Other Limited"}]
+    mark_target(one, ["Zedar", "Deal 1"])
+    assert one[0].get("is_target") and not one[1].get("is_target")
+    group = [{"symbol": "A", "name": "Zedar Steel Limited"}, {"symbol": "B", "name": "Zedar Power Limited"}]
+    mark_target(group, ["Zedar"])
+    assert not any(p.get("is_target") for p in group)      # two could match: neither is taken for the target
+
+
 def test_implied_erp_prefers_fcfe_over_ddm(tmp_path):
     wb = Workbook()
     ws = wb.active

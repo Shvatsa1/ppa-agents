@@ -71,6 +71,7 @@ class LLMRequest:
     system_prompt_file: Path | None = None
     model: str | None = None                     # overrides the role default
     max_budget_usd: float | None = None
+    web: bool = False                            # let the model search the web (OpenAI's own endpoint only)
     call_id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
 
 
@@ -190,6 +191,8 @@ class LLMClient:
     def _attempt_logged(self, req: LLMRequest, attempt: int, prompt: str, schema_json: dict) -> RawResult:
         """One provider attempt, with the exchange written verbatim whether it succeeds or fails."""
         try:
+            if req.web and self.provider.name not in ("openai_compat", "azure_openai", "mock"):
+                raise LLMError(f"web search is not available with {self.provider.name}")
             raw = self.provider.attempt(req, prompt, schema_json)
         except Exception as exc:
             self._exchange(req, attempt, prompt, schema_json, error=f"{type(exc).__name__}: {exc}")
@@ -471,7 +474,32 @@ class OpenAIProvider:
                 "schema": schema_json, "strict": False}}
         return None
 
+    def _attempt_web(self, req: LLMRequest, prompt: str) -> RawResult:
+        """The Responses API with its web search tool. The pages it cited are kept in `extra` (logged)."""
+        model = self.model_for(req)
+        system = req.system_prompt
+        if system is None and req.system_prompt_file:
+            system = Path(req.system_prompt_file).read_text(encoding="utf-8")
+        t0 = time.monotonic()
+        try:
+            resp = self.client.responses.create(model=model, instructions=system or "You return JSON only.",
+                                                input=prompt, tools=[{"type": "web_search"}],
+                                                max_output_tokens=16000)
+        except self._openai.PermissionDeniedError as exc:
+            raise PolicyDenied(str(exc)) from exc
+        except self._openai.APIError as exc:
+            raise LLMError(f"{self.name} web search failed: {str(exc)[:500]}") from exc
+        if getattr(resp, "status", "completed") != "completed":
+            raise LLMError(f"{self.name} web search did not complete ({resp.status})")
+        items = [i.model_dump() if hasattr(i, "model_dump") else i for i in resp.output or []]
+        u = resp.usage
+        return RawResult(text=resp.output_text or "", model=resp.model or model,
+                         input_tokens=u.input_tokens if u else None, output_tokens=u.output_tokens if u else None,
+                         duration_ms=int((time.monotonic() - t0) * 1000), extra={"output": items})
+
     def attempt(self, req: LLMRequest, prompt: str, schema_json: dict) -> RawResult:
+        if req.web:
+            return self._attempt_web(req, prompt)
         model = self.model_for(req)
         system = req.system_prompt
         if system is None and req.system_prompt_file:

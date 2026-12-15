@@ -20,7 +20,7 @@ from ppa.agents.comparables.compute import (
     point_leverage, price_on, quote_in, read_peer_export, resolve_index, selection_stat,
     settings_from, trim_candidates, ymd, is_approve, is_retry,
 )
-from ppa.agents.comparables.schema import IndustryChoice, PeerBatch, TargetProfile
+from ppa.agents.comparables.schema import IndustryChoice, PeerBatch, TargetProfile, WebPeers
 from ppa.agents.comparables.sources import LiveScreener, PackReader, ScreenerDown
 from ppa.market.beta import mark_masked, trading_as_of, weekly_beta, window_start
 from ppa.market.pack import PackMissing
@@ -40,7 +40,7 @@ class ComparablesAgent(Agent):
     title = "Comparables"
     phase = 2
     built = True
-    reads = ["files", "deal.valuation_date", "deal.currency", "financials", "supporting"]
+    reads = ["files", "deal.valuation_date", "deal.currency"]
     writes = ["comparables"]
     required = ["deal.valuation_date"]
     description = "Listed peers, weekly betas and unlevered beta for the CIQ sheet."
@@ -90,7 +90,8 @@ class ComparablesAgent(Agent):
         export_rows = _read_exports(state, ctx, reader, notes)
         discover = bool((ctx.options or {}).get("discover"))
         candidates = self._universe(
-            ctx, reader, screener, profile, export_rows, discover, valuation, notes, prev, collected["digest"])
+            ctx, reader, screener, profile, export_rows, discover, valuation, notes, prev, collected["digest"],
+            state.deal.target or "")
         _apply_edits(candidates, _texts(state, "peers"), reader)
         self._describe_pages(candidates, screener, notes)
         if not (export_rows and not discover):
@@ -156,14 +157,13 @@ class ComparablesAgent(Agent):
         if candidates:
             _ask(questions, self._follow(
                 state, "peers", "comparables.selected", False,
-                _peer_text(included, [c for c in candidates if c.get("status") == "excluded"]),
-                ["Approve"], is_approve))
+                _peer_text(included), None, is_approve))
         if included and not _texts(state, "beta_settings"):
             questions.append(_question(
                 "beta_settings", "comparables.settings", False,
                 "Beta settings in use: "
                 f"{settings['default_window_years']} years, {index_used}, {settings['beta_type']}, "
-                f"{settings['selection_stat']}.\n" + "\n".join(option_lines) + "\n"
+                f"{settings['selection_stat']}. "
                 "To change them, answer like: window=5 index=Nifty 50 beta=blume stat=mean"))
         if ub is not None and not (0.3 <= ub <= 2.0) and not _texts(state, "beta_range"):
             detail = ", ".join(
@@ -205,6 +205,7 @@ class ComparablesAgent(Agent):
             "target_profile": profile,
             "text_digest": collected["digest"],
             "industries_chosen": (profile or {}).get("industries_chosen") or prev.get("industries_chosen") or [],
+            "web_search": (profile or {}).get("web_search"),
             "candidates": [_public_candidate(c) for c in candidates],
             "betas": {c["symbol"]: c.get("betas") or {} for c in candidates if c.get("betas")},
             "leverage": {c["symbol"]: c.get("leverage") or {} for c in candidates if c.get("leverage")},
@@ -243,7 +244,8 @@ class ComparablesAgent(Agent):
             notes.append("One or more description quotes were not found in the documents.")
         return profile, False
 
-    def _universe(self, ctx, reader, screener, profile, export_rows, discover, valuation, notes, prev, digest):
+    def _universe(self, ctx, reader, screener, profile, export_rows, discover, valuation, notes, prev, digest,
+                  target=""):
         candidates = []
         for symbol in _typed_symbols(ctx):
             candidates.append(_shell(symbol, _security_name(reader, symbol), "typed"))
@@ -273,12 +275,54 @@ class ComparablesAgent(Agent):
                 profile["model_failed"] = True
         if profile is not None:
             profile["industries_chosen"] = chosen
+        for symbol, name in self._web_peers(ctx, reader, profile, target, prev, notes):
+            candidates.append(_shell(symbol, name, "web"))
         if not chosen:
             return candidates
         for row in reader.securities_in([c["name"] for c in chosen], valuation):
             candidates.append(_shell(row["symbol"], row.get("name") or row["symbol"], "industry",
                                      industry=row.get("industry") or row.get("basic_industry")))
         return candidates
+
+    def _web_peers(self, ctx, reader, profile, target: str, prev, notes) -> list[tuple[str, str]]:
+        """Listed peers found by a web search for "<target> <industry> listed peers". The web only names
+        companies: each must be a security in the market data package, and then goes through the same
+        description, similarity and beta steps as every other candidate. The search is made once per target and
+        industry. PPA_WEB_PEERS=false keeps the target's name off the web."""
+        from ppa.config import flag
+        industry = ", ".join(c["name"] for c in (profile or {}).get("industries_chosen") or [])
+        if profile is None or not flag("PPA_WEB_PEERS", True) or not target.strip():
+            return []
+        query = " ".join(f"{target.strip()} {industry} listed peers".split())
+        saved = prev.get("web_search") or {}
+        if saved.get("query") == query:
+            profile["web_search"] = saved
+            return [(s, n) for s, n in saved.get("peers") or []]
+        try:
+            reply = _model(ctx, "listed peers", "mapping", f"TASK: listed peers\n\nSearch for: {query}", WebPeers,
+                           web=True)
+        except Exception as exc:
+            notes.append(f"Web search for listed peers was not read: {exc}")
+            return []
+        found: list[tuple[str, str]] = []
+        unknown = []
+        for peer in reply.peers:
+            # pages often leave out "Limited", which the package's names carry
+            hit = reader.match_name(peer.name) or reader.match_name(f"{peer.name} Limited")
+            if hit is None and peer.symbol:
+                # a symbol alone can be wrong: it counts only when its company name is close to the one given
+                from rapidfuzz import fuzz
+                by_symbol = reader.security(peer.symbol.strip().upper())
+                if by_symbol and fuzz.token_set_ratio(peer.name.lower(), (by_symbol.get("name") or "").lower()) >= 80:
+                    hit = by_symbol
+            if hit is None:
+                unknown.append(peer.name)
+            elif hit["symbol"] not in [s for s, _ in found]:
+                found.append((hit["symbol"], hit.get("name") or peer.name))
+        notes.append(f"Web search '{query}': {len(found)} listed peers found"
+                     + (f"; not in the market data package: {', '.join(unknown)}" if unknown else "") + ".")
+        profile["web_search"] = {"query": query, "peers": [list(f) for f in found]}
+        return found
 
     def _describe_pages(self, candidates, screener, notes):
         for candidate in candidates:
@@ -308,7 +352,7 @@ class ComparablesAgent(Agent):
             candidate["page_missing"] = False
 
     def _add_industry_peers(self, candidates, screener, notes):
-        ranked = [c for c in candidates if c.get("source") == "industry" and c.get("page") is not None]
+        ranked = [c for c in candidates if c.get("source") in ("industry", "web") and c.get("page") is not None]
         if not ranked:
             return
         largest = max(ranked, key=lambda c: c.get("market_cap_cr") or 0)
@@ -764,20 +808,11 @@ def _option_lines(included, settings, profile, reader) -> list[str]:
     return lines
 
 
-def _peer_text(included, excluded) -> str:
-    lines = ["Included peers (symbol, similarity, unlevered beta, D/E, reason):"]
-    for candidate in included:
-        beta = candidate.get("unlevered")
-        de = candidate.get("de")
-        lines.append(
-            f"{candidate['symbol']} | {candidate.get('similarity')} | "
-            f"{'-' if beta is None else f'{beta:.3f}'} | "
-            f"{'-' if de is None else f'{de:.3f}'} | {candidate.get('reason') or ''}")
-    lines.append("Excluded:")
-    for candidate in excluded:
-        lines.append(f"{candidate['symbol']} | {candidate.get('name') or ''} | {candidate.get('exclusion_reason') or ''}")
-    lines.append("Answer Approve to use this set, or add and remove symbols, for example +ABCD -WXYZ.")
-    return "\n".join(lines)
+def _peer_text(included) -> str:
+    """The set in use, by symbol only. Betas and reasons are in the results table; the companies looked at and
+    left out, with why, are in the workbook."""
+    return (f"Included peers: {', '.join(c['symbol'] for c in included)}. "
+            "Answer Approve to use this set, or add and remove symbols, for example +ABCD -WXYZ.")
 
 
 def _comparison(export_rows, candidates, settings, index_used) -> list[dict]:
@@ -921,13 +956,13 @@ def _similarity_prompt(profile, batch: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _model(ctx, purpose, role, content, schema):
+def _model(ctx, purpose, role, content, schema, web=False):
     from ppa.llm.provider import LLMError, LLMRequest
     if ctx.llm is None:
         raise LLMError("no model is configured")
     result = ctx.llm.complete(LLMRequest(
         agent=NAME, purpose=purpose, role=role, system_prompt_file=PROMPT,
-        user_content=content, schema=schema,
+        user_content=content, schema=schema, web=web,
         cwd=ctx.llm_dir(NAME, re.sub(r"[^A-Za-z0-9]+", "_", purpose)[:40])))
     return result.data
 

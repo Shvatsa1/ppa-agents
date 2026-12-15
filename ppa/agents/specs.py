@@ -186,7 +186,7 @@ SPECS: list[AgentSpec] = [
         outputs=[
             Out("Clean customer table, merge map, attrition, new share, growth, tie-out",
                 "intangibles.customer_relationships",
-                "{customers, merge_map, base_year, years, lost, new, existing, rates, tie_out, checks}",
+                "{customers, merge_map, base_year, years, lost, new, existing, rates, checks}",
                 "Attrition, Inputs_v2 C143"),
         ],
         checks=[

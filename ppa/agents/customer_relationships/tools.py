@@ -15,7 +15,7 @@ from ppa.state.models import now_iso
 read_customer_file = customers_mod.read_customer_file
 read_with_guess = customers_mod.read_with_guess
 preview_text = customers_mod.preview_text
-infer_unit = customers_mod.infer_unit
+looks_absolute = customers_mod.looks_absolute
 normalise = names_mod.normalise
 candidate_pairs = names_mod.candidate_pairs
 python_stats = attrition_cr.python_stats

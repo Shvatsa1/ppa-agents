@@ -8,14 +8,15 @@ Pipeline (deterministic first, model only where rules run out):
   1. find   files tagged customer_list, and client_data sheets Data Entry classified as customer_list
   2. save   byte copy + sidecar before parsing
   3. read   wide / long / one sheet per year (ppa.intake.customers); model layout guess only if rules fail
-  4. unit   caption, else the unit that brings the total within 15% of FSA revenue, else a question
+  4. unit   caption in the file, else read from the size of the figures, with a question. The file's unit need
+            not be the financial statements' (crore here, million there): everything is converted
   5. names  exact after normalising, or the same name with a branch / location added -> merged; close
             pairs -> consultant; the model judges only genuinely ambiguous pairs, with their revenue by year,
             once per client (verdicts cached); a model "same" is only ever a suggestion; group companies and
             other countries never merged
   6. stats  what the Attrition formulas will show, recomputed in Python for checks and questions only
-  7. tie    customer total vs FSA total revenue per year; > 9% apart -> blocking question that only an
-            explicit option settles (accept the difference / a complete file will follow)
+The agent reads the customer file alone and never waits for Data Entry. How much of reported revenue the file
+covers is worked out separately, once both are there (see coverage.py).
 The workbook is written after the run by ppa.excel.attrition_cr.export_model (runner), from
 `intangibles.customer_relationships.workbook_inputs`. Order-book reading is not part of this agent
 (CR!D9 deducts CC!D9 by formula; with no order book that is 0).
@@ -32,23 +33,16 @@ from ppa.agents.customer_relationships.schema import LayoutGuess, PairJudgement
 from ppa.excel import attrition_cr
 from ppa.intake import names as names_mod
 from ppa.intake import units
-from ppa.intake.periods import parse_period
 from ppa.state.models import CheckResult, DealState, Question, SourceRef, Val
 
 PROMPT = Path(__file__).with_name("prompt.md")
 NAME = "customer_relationships"
-TIE_TOLERANCE = 0.09
 MAX_YEARS = 15
 PAIRS_PER_CALL = 40
-TIE_ACCEPT = "The customer file is complete: accept the difference"
-TIE_REUPLOAD = "The customer file is incomplete: a complete file will be uploaded"
-NONE_OK = "The years are labelled correctly: continue without this check"
-NONE_FIX = "The years are wrong: a corrected file will be uploaded"
 AMBIG_KEEP = "Keep these as read"
 AMBIG_FLIP = "Reverse them: read what was left out and leave out what was read"
 UNIT_OPTIONS = [("INR", "₹ (absolute rupees)"), ("INR_thousand", "₹ thousand"), ("INR_lakh", "₹ lakh"),
                 ("INR_crore", "₹ crore"), ("INR_mn", "₹ million"), ("USD_mn", "USD million")]
-REVENUE_IDS = ("revenue_from_operations", "revenue_segment_2", "revenue_segment_3")
 
 
 def _qid(*parts: str) -> str:
@@ -88,21 +82,6 @@ def _chosen(answer: str | None, options: list[str]) -> str | None:
     return None
 
 
-def _gated(answers: dict, base_qid: str, options: list[str], accept: str) -> tuple[bool, str]:
-    """A blocking question that only one explicit option settles. Each answer that is not that option (another
-    option, or free text, which the runner would otherwise take as unblocking) opens the next question in the
-    chain base, base:2, base:3 ... Returns (settled, id of the question to ask next)."""
-    k, last = 1, None
-    while True:
-        qid = base_qid if k == 1 else f"{base_qid}:{k}"
-        if not answers.get(qid):
-            break
-        last, k = qid, k + 1
-    if last and _chosen(answers[last], options) == accept:
-        return True, last
-    return False, (base_qid if k == 1 else f"{base_qid}:{k}")
-
-
 def vishal_step_7(state: DealState) -> None:
     """Placeholder for the further step Vishal mentioned on the 8 December call and has not yet described
     (spec decision D8, open question Q6). It runs between duplicate merging and the workbook fill and
@@ -114,9 +93,9 @@ class CustomerRelationshipsAgent(Agent):
     name = NAME
     title = "Customer Attrition & Relationships"
     phase = 2
-    reads = ["files", "financials", "supporting", "deal.base_unit"]
+    reads = ["files", "deal.base_unit"]
     writes = ["intangibles.customer_relationships"]
-    required = ["financials", "supporting"]
+    required = []
     description = "Customer-wise revenue → merged customer list → GT's Attrition sheet and CR inputs."
 
     # ------------------------------------------------------------------ inputs
@@ -133,18 +112,6 @@ class CustomerRelationshipsAgent(Agent):
                 sheets = [s.name for s in f.sheets if s.classification == "customer_list"]
                 if sheets:
                     out.append((f, sheets))
-        return out
-
-    @staticmethod
-    def fsa_revenue(state: DealState) -> dict[int, float]:
-        """FSA total revenue (FSA-PL row 15 = the three revenue segments) per fiscal year, actuals."""
-        out: dict[int, float] = {}
-        for fid in REVENUE_IDS:
-            for p, v in (state.financials.historicals.get(fid) or {}).items():
-                if v is not None and v.value is not None:
-                    pp = parse_period(p)
-                    if pp:
-                        out[pp.fy] = out.get(pp.fy, 0.0) + float(v.value)
         return out
 
     def precheck(self, state: DealState) -> str | None:
@@ -166,14 +133,6 @@ class CustomerRelationshipsAgent(Agent):
                 text="No customer-wise revenue file was found. Upload customer revenue by year (Excel or CSV) "
                      "and tag it as a customer list."))
             return AgentResult(questions=questions, notes=["No customer revenue file."])
-        fsa = self.fsa_revenue(state)
-        if not fsa:
-            questions.append(Question(
-                id=_qid("no_fsa_revenue"), agent=self.name, field_path="financials", blocking=True,
-                text="Total revenue from the financial statements is not available yet, so the customer file "
-                     "cannot be checked against it. Run Data Entry on the financial statements first."))
-            return AgentResult(questions=questions, notes=["No FSA total revenue."])
-
         overrides = self._overrides(state, ctx)
         threshold = float(overrides.get("C144", 0) or 0)
         rule = attrition_cr.lost_rule()
@@ -190,13 +149,16 @@ class CustomerRelationshipsAgent(Agent):
                 continue
             raw_copy = tools.save_raw(path, ctx.outputs, f.original_name, sheets, f.uploaded_at)
             try:
-                read = tools.read_customer_file(path, f.original_name, sheets=sheets)
+                fx_q = _qid("fx", f.name)
+                fx_rate = _number(answers.get(fx_q) or "")
+                home = base_unit.split("_")[0]
+                read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate)
                 amb_q = _qid("reading", f.name, tools.file_digest(path))
                 flip = _chosen(answers.get(amb_q), [AMBIG_KEEP, AMBIG_FLIP]) == AMBIG_FLIP
                 if flip and any(a["row"] is None for a in read.ambiguous):
                     first = read
                     read = tools.read_customer_file(
-                        path, f.original_name, sheets=sheets,
+                        path, f.original_name, sheets=sheets, home=home, fx=fx_rate,
                         include_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "excluded"},
                         exclude_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "kept"})
                     read.ambiguous = first.ambiguous
@@ -204,6 +166,11 @@ class CustomerRelationshipsAgent(Agent):
                 notes.append(f"Could not read {f.original_name}: {type(exc).__name__}: {exc}")
                 continue
             self._reading_decisions(read, f, amb_q, flip, notes, questions)
+            if read.no_rate:                  # rows in another currency with no rate in the file: left out
+                questions.append(Question(
+                    id=fx_q, agent=self.name, field_path="files", blocking=False,
+                    text=f"{f.original_name} is in {', '.join(read.no_rate)}, but the deal is in {ulabel}. What "
+                         f"exchange rate should convert it (rupees per one unit of the file's currency)?"))
             if not read.found:
                 read, failed = self._layout_by_model(ctx, path, f.original_name, notes)
                 blocked_by_model |= failed
@@ -225,27 +192,18 @@ class CustomerRelationshipsAgent(Agent):
                              f"{ulabel}. What exchange rate should convert it (rupees per one unit of the "
                              f"file's currency)?"))
                     continue
-            totals = defaultdict(float)
-            for r in read.rows:
-                for y, v in r.values.items():
-                    totals[y] += v
             if not unit:
                 qid = _qid("unit", f.name)
                 if answers.get(qid) and _option_id(answers[qid]):
                     unit, basis = _option_id(answers[qid]), "consultant's answer"
                 else:
-                    guess, ratio = tools.infer_unit(dict(totals), fsa, base_unit)
-                    if guess:
-                        unit, basis = guess, (f"no caption; the total matches financial statement revenue in "
-                                              f"{units.LABELS.get(guess, guess)} (ratio {ratio:.3f})")
-                    else:
-                        unit, basis = base_unit, "assumed: no caption and no unit matches revenue"
-                        questions.append(Question(
-                            id=qid, agent=self.name, field_path="files", blocking=False,
-                            text=f"No unit is stated in {f.original_name}, and no standard unit brings its total "
-                                 f"close to revenue in the financial statements. The figures were taken as "
-                                 f"{ulabel}. Which unit are they in?",
-                            options=[f"{lab} [{code}]" for code, lab in UNIT_OPTIONS]))
+                    unit, basis = ((base_unit.split("_")[0], "assumed from the size of the figures")
+                                   if tools.looks_absolute(read.rows) else (base_unit, "assumed: no caption"))
+                    questions.append(Question(
+                        id=qid, agent=self.name, field_path="files", blocking=False,
+                        text=f"No unit is stated in {f.original_name}. The figures were taken as "
+                             f"{units.LABELS.get(unit, unit)}. Which unit are they in?",
+                        options=[f"{lab} [{code}]" for code, lab in UNIT_OPTIONS]))
             if unit.split("_")[0] != base_unit.split("_")[0]:
                 fx = _number(answers.get(_qid("fx", f.name), "")) or 1.0     # rupees per one unit of currency
                 conv = lambda v, u=unit, fx=fx: v * units.FACTORS[u] * fx / units.FACTORS[base_unit]
@@ -311,41 +269,6 @@ class CustomerRelationshipsAgent(Agent):
                                    float(override_rate) if isinstance(override_rate, (int, float)) else None) \
             if len(years) >= 2 else None
 
-        # 7. tie-out
-        raw_total = {y: sum(r["values"].get(y, 0.0) for r in rows) for y in years}
-        tie = []
-        for y in years:
-            if y in fsa:
-                diff = raw_total[y] - fsa[y]
-                pct = abs(diff) / abs(fsa[y]) if fsa[y] else float("inf")
-                tie.append({"year": y, "customers": round(raw_total[y], 6), "fsa": round(fsa[y], 6),
-                            "difference": round(diff, 6), "pct": round(pct, 6), "ok": pct <= TIE_TOLERANCE})
-        bad = [t for t in tie if not t["ok"]]
-        if bad:
-            digest = "-".join(fi.get("digest", "") for fi in file_info)[:24]
-            base_q = _qid("tie_out", *[str(t["year"]) for t in bad], digest)
-            accepted, nxt = _gated(answers, base_q, [TIE_ACCEPT, TIE_REUPLOAD], TIE_ACCEPT)
-            if accepted:
-                notes.append("The consultant accepted the difference between customer revenue and financial "
-                             "statement revenue in " + ", ".join(_fy(t["year"]) for t in bad) + ".")
-            else:
-                questions.append(Question(id=nxt, agent=self.name,
-                                          field_path="intangibles.customer_relationships.tie_out", blocking=True,
-                                          text=self._tie_text(bad, rows, years, ulabel, len(tie)),
-                                          options=[TIE_ACCEPT, TIE_REUPLOAD]))
-        elif tie:
-            notes.append("Customer revenue agrees with financial statement revenue within 9% in " +
-                         ", ".join(_fy(t["year"]) for t in tie) + ".")
-        else:
-            accepted, nxt = _gated(answers, _qid("tie_out_none"), [NONE_OK, NONE_FIX], NONE_OK)
-            if not accepted:
-                questions.append(Question(
-                    id=nxt, agent=self.name, field_path="intangibles.customer_relationships.tie_out",
-                    blocking=True,
-                    text=f"None of the customer file's years ({_fy(years[0])}-{_fy(years[-1])}) match a year of "
-                         f"revenue in the financial statements, so the customer total cannot be checked. Are the "
-                         f"years labelled as fiscal years ending in March?", options=[NONE_OK, NONE_FIX]))
-
         # consultant inputs
         sga_q = _qid("sga_share")
         sga = overrides.get("C148")
@@ -362,8 +285,8 @@ class CustomerRelationshipsAgent(Agent):
                  "customer relationships revenue is not reduced for backlog.",
             options=["No contracted backlog", "Yes, an order book will be provided"]))
 
-        checks = self._checks(rows, years, stats, tie, merge_map)
-        state_out = self._state(rows, years, base_unit, threshold, rule, stats, tie, checks, merge_map,
+        checks = self._checks(rows, years, stats, merge_map)
+        state_out = self._state(rows, years, base_unit, threshold, rule, stats, checks, merge_map,
                                 dropped, file_info, overrides, sga, wb_customers, prev)
         notes.append(f"{len(rows)} customer rows from {len(file_info)} file(s), {len(years)} years "
                      f"({_fy(years[0])}-{_fy(years[-1])}); {len(dropped)} rows not read as customers (listed above); "
@@ -418,6 +341,8 @@ class CustomerRelationshipsAgent(Agent):
     def _canonical(self, members: list[dict]) -> str:
         """The merged customer's name: the cleaned form carried by the most rows (invoices in a long file),
         then by the most revenue; branch and location suffixes set aside."""
+        # a note such as "(acquired - see X)" is not a name to show
+        members = [m for m in members if not names_mod.points_to(m["name"])] or members
         score: dict[str, list] = {}
         for r in members:
             d = self._display(r.get("base") or r["name"])
@@ -464,9 +389,13 @@ class CustomerRelationshipsAgent(Agent):
             if r["loc"] and names_mod.separated(r["name_in_file"]):
                 bases[names_mod.compact(names_mod.normalise(r["loc"][0]))] += 1
         ents: dict[str, names_mod.Entity] = {}
+        # one customer whose company form or country is written differently from year to year
+        over_time = names_mod.same_over_time([(r["name_in_file"], r["values"]) for r in rows if not r["flag"]])
         for i, r in enumerate(rows):
             key = names_mod.normalise(r["name_in_file"]) or f"row{i}"
-            if r["loc"]:
+            if not r["flag"] and r["name_in_file"] in over_time:
+                key, r["loc"] = over_time[r["name_in_file"]], None
+            elif r["loc"]:
                 bkey = names_mod.normalise(r["loc"][0])
                 ck = names_mod.compact(bkey)
                 # merged automatically only when the rest of the name is a customer name of two words or more
@@ -499,6 +428,8 @@ class CustomerRelationshipsAgent(Agent):
                 merge_map.append({"a": first, "b": n, "key_a": e.key, "key_b": e.key, "score": 1.0,
                                   "status": "auto_location" if loc else "auto_exact",
                                   "reason": ("the same name with a branch or location added (" + loc[1] + ")") if loc
+                                  else "the same name apart from company form or country, never in the same year"
+                                  if any(r["name"] == n and r["name_in_file"] in over_time for r in rows)
                                   else "identical after removing case, punctuation, spacing, legal suffixes and M/s"})
 
         # consultant-typed merges in an uploaded model (column C)
@@ -677,40 +608,6 @@ class CustomerRelationshipsAgent(Agent):
                 f"row {a['row']}{(' ‘' + a['label'][:50] + '’') if a['label'] else ''}")
         return f"{what} ({a['evidence']}): {'read' if a['default'] == 'kept' else 'left out'}"
 
-    @staticmethod
-    def _tie_text(bad, rows, years, ulabel, n_compared: int) -> str:
-        """The years that do not agree, by how much and in which direction, whether the gap is steady (a
-        missing segment or customers) or year-specific, and the customers after merging whose revenue moved
-        most into those years."""
-        parts = [f"{_fy(t['year'])}: customers {t['customers']:,.1f} vs financial statements {t['fsa']:,.1f} "
-                 f"{ulabel}, the customer file is {abs(t['difference']):,.1f} ({t['pct']:.1%}) "
-                 f"{'lower' if t['difference'] < 0 else 'higher'}" for t in bad]
-        text = "Customer-wise revenue does not agree with total revenue in the financial statements. " +                "; ".join(parts) + "."
-        signed = [t["difference"] / t["fsa"] for t in bad if t["fsa"]]
-        steady = len(bad) >= 2 and len(bad) == n_compared and signed and (all(x < 0 for x in signed) or all(x > 0 for x in signed))
-        if steady:
-            # every year off in the same direction: a missing segment or set of customers, not a few movers
-            return text + (f" The file is {'lower' if signed[0] < 0 else 'higher'} in every one of these years "
-                           f"({min(map(abs, signed)):.1%} to {max(map(abs, signed)):.1%}), which suggests customers "
-                           f"or a business segment {'missing from' if signed[0] < 0 else 'added to'} the file rather "
-                           f"than a timing difference. Is the customer file complete?")
-        groups: dict[str, dict[int, float]] = {}
-        for r in rows:
-            g = groups.setdefault((r.get("merge_into") or r["name"]).lower(), {"name": r.get("merge_into") or r["name"]})
-            for y, v in r["values"].items():
-                g[y] = g.get(y, 0.0) + v
-        moves = []
-        for g in groups.values():
-            for t in bad:
-                y = t["year"]
-                if y - 1 in years:
-                    moves.append((g["name"], y, g.get(y, 0.0) - g.get(y - 1, 0.0)))
-        moves.sort(key=lambda x: -abs(x[2]))
-        if moves:
-            text += (" Largest changes from the previous year in those years, duplicate names merged: " +
-                     ", ".join(f"{n} ({_fy(y)} {d:+,.1f})" for n, y, d in moves[:5]) + ".")
-        return text + " Is the customer file complete?"
-
     def _overrides(self, state: DealState, ctx: RunContext) -> dict:
         """Consultant-typed cells in a full model uploaded as the template (Inputs_v2, Attrition column C)."""
         for f in state.files:
@@ -724,7 +621,7 @@ class CustomerRelationshipsAgent(Agent):
         return {}
 
     @staticmethod
-    def _checks(rows, years, stats, tie, merge_map) -> list[dict]:
+    def _checks(rows, years, stats, merge_map) -> list[dict]:
         out: list[CheckResult] = []
         if stats:
             for y in years:
@@ -745,16 +642,11 @@ class CustomerRelationshipsAgent(Agent):
             out.append(CheckResult(id="cr:block_widths", name="Lost, new and existing blocks have years - 1 columns",
                                    status="pass" if widths == (len(years) - 1,) * 3 else "fail",
                                    expected=len(years) - 1, message=str(widths)))
-        for t in tie:
-            out.append(CheckResult(id=f"cr:tie:{t['year']}", name="Customer total vs FSA total revenue",
-                                   period=_fy(t["year"]), status="pass" if t["ok"] else "fail",
-                                   expected=t["fsa"], actual=t["customers"], diff=t["difference"],
-                                   message=f"{t['pct']:.2%} apart (tolerance 9%)"))
         out.append(CheckResult(id="cr:pending_upstream", name="CR errors trace only to blank upstream inputs",
                                status="warn", message="Runs when the model file is recalculated."))
         return [c.model_dump() for c in out]
 
-    def _state(self, rows, years, base_unit, threshold, rule, stats, tie, checks, merge_map, dropped,
+    def _state(self, rows, years, base_unit, threshold, rule, stats, checks, merge_map, dropped,
                file_info, overrides, sga, wb_customers, prev) -> dict:
         def val(v, unit=base_unit, period=None, sources=None, reasoning=None, status="filled", conf="high"):
             return Val(value=v, unit=unit, period=period, sources=sources or [], confidence=conf, status=status,
@@ -777,7 +669,7 @@ class CustomerRelationshipsAgent(Agent):
             "base_year": val(years[0], unit=None, reasoning="earliest year in the customer data"),
             "threshold": val(threshold, status="overridden" if "C144" in overrides else "filled",
                              reasoning="revenue at or below which a customer counts as lost"),
-            "lost_rule": rule, "tie_out": tie, "checks": checks, "dropped": dropped, "files": file_info,
+            "lost_rule": rule, "checks": checks, "dropped": dropped, "files": file_info,
             "overrides": {k: v for k, v in overrides.items() if k != "merges"},
             "workbook_inputs": {"customers": wb_customers, "years": years, "lost_rule": rule, "sga_share": sga},
         }

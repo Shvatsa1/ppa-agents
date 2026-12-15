@@ -29,6 +29,15 @@ class IndustryChoice(BaseModel):
     industries: list[IndustryPick] = Field(default_factory=list, max_length=3)
 
 
+class WebPeer(BaseModel):
+    name: str = Field(max_length=160, description="Company name as listed")
+    symbol: str | None = Field(None, max_length=20, description="NSE symbol if a page states it, else null")
+
+
+class WebPeers(BaseModel):
+    peers: list[WebPeer] = Field(default_factory=list, max_length=25)
+
+
 class PeerJudgement(BaseModel):
     symbol: str
     similarity: str = Field(pattern=r"^[1-5]$", description="1 unrelated, 5 the same services and customers")

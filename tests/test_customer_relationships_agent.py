@@ -78,10 +78,8 @@ def test_layouts_merges_and_traps(customer_files, cr_llm, kind):
     st = _run(d)
     cr = _cr(st)
     assert st.agents["customer_relationships"].status == "done", st.agents["customer_relationships"].notes
-    # unit: caption (lakh, crore) or inferred from FSA revenue (absolute rupees in the CSV)
+    # unit: caption (lakh, crore), or from the size of the figures (absolute rupees in the CSV)
     assert cr["files"][0]["unit"] == {"wide": "INR_lakh", "long": "INR", "per_sheet": "INR_crore"}[kind]
-    # tie-out passes, so no tie-out question
-    assert not [q for q in st.questions if ":tie_out:" in q.id]
     # 0 wrong automatic merges: every automatic group is a planted duplicate
     planted = {frozenset({a, b}) for _, a, b, _ in mod.PLANTED}
     autos = [m for m in cr["merge_map"] if m["status"] in ("auto_exact", "auto_location")]
@@ -186,18 +184,21 @@ def test_merge_map_reused_and_rejections_remembered(customer_files, cr_llm):
     assert "confirmed_previous" in statuses and "rejected_previous" in statuses
 
 
-def test_tie_out_question_fires_above_9_percent_only(customer_files, cr_llm):
-    d = _deal("cr-off")
-    add_local_file(d, customer_files["off12"], role="customer_list")
+def test_customer_file_is_read_without_the_financial_statements(customer_files, cr_llm):
+    """Neither waits for the other: the split is read alone, and its share of revenue appears once both exist."""
+    from ppa.agents.customer_relationships.coverage import revenue_coverage
+    d = "cr-alone"
+    store.create_deal(DealMeta(id=d, name="Synthetic", client="client-cr-alone", base_unit="INR_mn"))
+    add_local_file(d, customer_files["per_sheet"], role="customer_list")          # in crore; the deal is in million
     st = _run(d)
-    tq = [q for q in st.questions if ":tie_out:" in q.id]
-    assert len(tq) == 1 and "FY2023" in tq[0].text and "FY2022" not in tq[0].text
-    assert st.agents["customer_relationships"].status == "done"        # asked, not blocked
-    # 8.9% apart does not fire
-    d = _deal("cr-near", fsa_scale={2023: 1 / 1.089})
-    add_local_file(d, customer_files["wide"], role="customer_list")
-    st = _run(d)
-    assert not [q for q in st.questions if ":tie_out:" in q.id]
+    assert st.agents["customer_relationships"].status == "done" and _cr(st)["years"] == sorted(TOTAL)
+    assert revenue_coverage(st) == []
+    with store.edit(d) as s:
+        s.financials.historicals["revenue_from_operations"] = {
+            "FY24A": Val(value=TOTAL[2024] * LAKH_TO_MN / 0.8, unit="INR_mn", status="filled", set_by="data_entry")}
+    (only,) = revenue_coverage(store.load(d))
+    assert only["year"] == 2024 and abs(only["share"] - 0.8) < 1e-6
+    assert not [q for q in st.questions if "revenue in the financial statements" in q.text]
 
 
 @pytest.mark.parametrize("m", [2, 4, 6])
@@ -267,7 +268,7 @@ def test_forced_model_failure_blocks(customer_files, monkeypatch):
     assert ex and all(json.loads(p.read_text(encoding="utf-8"))["error"] for p in ex)
 
 
-def test_no_customer_file_or_no_revenue_blocks(cr_llm):
+def test_no_customer_file_blocks(cr_llm):
     d = _deal("cr-none")
     st = _run(d)
     assert st.agents["customer_relationships"].status == "blocked"
@@ -303,7 +304,7 @@ def test_formula_injection_names_written_as_text(cr_llm, tmp_path):
     c = calc.Calc(load_workbook(out))
     lay = attrition_cr.Layout(100, 2)
     merged = [c.value("Attrition", r, lay.merged(0)) for r in range(11, 15)]
-    assert abs(merged[1] - 1.0) < 1e-9 and abs(merged[2] - 0.5) < 1e-9   # 10 and 5 lakh, in ₹ million
+    assert abs(merged[1] - 10) < 1e-9 and abs(merged[2] - 5) < 1e-9      # no unit stated: the deal's unit
     assert abs(sum(merged) - sum(c.value("Attrition", r, lay.raw(0)) for r in range(11, 15))) < 1e-9
 
 
@@ -331,11 +332,8 @@ def test_full_run_with_data_entry_writes_model_file(customer_files, cr_llm, monk
     add_local_file(d, customer_files["wide"], role="customer_list")
     st = runner.run_all(d)
     assert st.agents["data_entry"].status == "done"
-    # the synthetic customer file does not match this company's revenue: a question, not a stop. The model
-    # carries the attrition inputs read so far; the analyst answers, or changes them in the model.
     assert st.agents["customer_relationships"].status == "done"
     assert st.output_report["model"]["path"] and st.output_report["model"]["attrition"]
-    assert any(q.agent == "customer_relationships" and "tie_out" in q.id and not q.answer for q in st.questions)
     for q in st.questions:
         if q.agent == "customer_relationships" and not q.answer:
             runner.answer_question(d, q.id, q.options[0] if q.options else "Checked; continue")

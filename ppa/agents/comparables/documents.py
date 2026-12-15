@@ -34,11 +34,6 @@ def collect(state, ctx) -> dict:
         chunks.append(answer)
         used += len(answer)
         docs.append({"file": "consultant", "original": "consultant", "pages": [(1, answer)]})
-    labels = getattr(state.financials, "segment_labels", None) or {}
-    if any(str(v).strip() for v in labels.values()):
-        line = "Revenue segments: " + "; ".join(f"{k}: {v}" for k, v in labels.items() if str(v).strip())
-        chunks.append(line)
-        used += len(line)
     for record in state.files:
         if used >= TOTAL_BUDGET or not is_description_file(record):
             continue

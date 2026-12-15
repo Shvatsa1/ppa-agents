@@ -306,6 +306,25 @@ def test_a_misquoted_peer_is_asked_once_more_and_kept(tmp_path):
     assert len(calls) == 2 and peer["similarity"] == 4 and peer["include"] is True
 
 
+def test_web_peers_must_be_in_the_market_package(tmp_path, monkeypatch):
+    from ppa.llm.provider import LLMError
+    dates, index, stock = _market()
+    reader = FakeReader(dates, index, stock)
+    reader.match_name = lambda n: {"symbol": "REAL", "name": "Real Valves Limited"} if n == "Real Valves Limited" else None
+    reader.security = lambda s: {"symbol": s, "name": "Another Company Limited"}
+    mock = MockProvider({"listed peers": {"peers": [{"name": "Real Valves"}, {"name": "Made Up Valves", "symbol": "ANOTH"}]}})
+    agent, notes, prof = ComparablesAgent(), [], {"industries_chosen": [{"name": "Valves"}]}
+    got = agent._web_peers(_ctx(tmp_path, mock), reader, prof, "Target Co", {}, notes)
+    assert got == [("REAL", "Real Valves Limited")]                      # a wrong symbol does not let a name in
+    assert mock.calls[0].web and "Target Co Valves listed peers" in mock.calls[0].user_content
+    again = agent._web_peers(_ctx(tmp_path, mock), reader, {**prof}, "Target Co", {"web_search": prof["web_search"]}, notes)
+    assert again == got and len(mock.calls) == 1                         # searched once
+    down = MockProvider({"listed peers": LLMError("no web")})
+    assert agent._web_peers(_ctx(tmp_path, down), reader, prof, "Target Co", {}, notes) == []
+    monkeypatch.setenv("PPA_WEB_PEERS", "false")
+    assert agent._web_peers(_ctx(tmp_path, mock), reader, prof, "Target Co", {}, notes) == [] and len(mock.calls) == 1
+
+
 def test_missing_pack_asks_instead_of_guessing(tmp_path):
     class Missing(FakeReader):
         def coverage(self):

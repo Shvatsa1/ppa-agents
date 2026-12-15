@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app import results
 from app.main import app
 from ppa.state import store
-from ppa.state.models import AgentState, DealMeta, DealState
+from ppa.state.models import AgentState, DealMeta, DealState, Val
 
 
 def _v(value, unit=None, status="filled"):
@@ -34,9 +34,18 @@ def test_comparables_shows_the_final_decision_not_the_similarity_flag():
         "index_used": "Nifty 500"})
     body = results.comparables(s)
     rows = {r[0]: r for r in body["table"]["rows"]}
-    assert rows["AAA"][5] == "Included" and rows["TGT"][5] == "Excluded" and rows["TGT"][6] == "the target itself"
+    assert "AAA" in rows and "TGT" not in rows              # only the peers used are listed
     assert body["table"]["rows"][0][0] == "AAA"                 # included peers first
     assert [f["text"] for f in body["figures"][:2]] == ["0.910", "0.050"]
+
+
+def test_share_of_revenue_covered_shows_once_both_sides_exist():
+    s = _state(intangibles={"customer_relationships": {
+        "customers": [{"name": "Client A", "values": {"2025": _v(40.0)}}], "years": [2025], "rates": {}, "checks": []}})
+    assert not [f for f in results.customer_relationships(s)["figures"] if "covered" in f["label"]]
+    s.financials.historicals["revenue_from_operations"] = {"FY25A": Val(value=50.0, unit="INR_mn", set_by="x")}
+    (fig,) = [f for f in results.customer_relationships(s)["figures"] if "covered" in f["label"]]
+    assert fig["text"] == "80.0%"
 
 
 def test_wacc_read_back_uses_gt_row_labels_and_shows_rates_as_percent():
@@ -66,7 +75,8 @@ def test_order_book_customers_and_workforce_panels_read_their_sections():
             "stub": {"start": "2026-04-01", "end": "2026-06-30", "days": 91},
             "total_stub": _v(120.5, "INR_mn"), "total_beyond_stub": _v(30.0, "INR_mn"), "checks": []},
         "customer_relationships": {
-            "customers": [{"name": "Client A", "values": {"2025": _v(10.0), "2026": _v(12.0)}},
+            "customers": [{"name": "Client A", "values": {"2025": _v(10.0)}},
+                          {"name": "Client A", "values": {"2026": _v(12.0)}},      # the same customer, next sheet
                           {"name": "Client B", "values": {"2025": _v(50.0), "2026": _v(40.0)}}],
             "years": [2025, 2026], "rates": {"attrition_avg": _v(0.12, "%")}, "checks": []},
         "workforce": {"grades": {"1": {"name": _v("Senior"), "headcount": _v(10), "total_pay": _v(25.0)}},
@@ -76,6 +86,7 @@ def test_order_book_customers_and_workforce_panels_read_their_sections():
     assert ob["table"]["rows"][0][:3] == ["Client A", "120.50", "30.00"]
     cr = results.customer_relationships(s)
     assert cr["table"]["rows"][0][0] == "Client B"             # largest in the latest year first
+    assert cr["table"]["rows"][1] == ["Client A", "10.00", "12.00"] and len(cr["table"]["rows"]) == 2
     assert cr["table"]["cols"] == ["Customer", "FY25", "FY26"]
     assert any(f["label"] == "Attrition, average" and f["text"] == "12.00%" for f in cr["figures"])
     wf = results.workforce(s)

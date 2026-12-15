@@ -58,6 +58,18 @@ MONTH_HEAD = re.compile(r"\bmonth\b", re.I)
 AMOUNT_HEAD = re.compile(r"\b(revenue|sales|amount|value|turnover|billing|invoice|net)\b", re.I)
 NOT_AMOUNT = re.compile(r"\b(no|nos|number|num|id|code|date|month|year|qty|quantity|count|ref)\b|#", re.I)
 ID_HEAD = re.compile(r"\b(gstin|gst|pan|tax\s*id|vat|customer\s*code|cust\s*code|client\s*code|code)\b", re.I)
+# a currency column (one code per row), the rate that converts it, and an amount column already converted
+CCY_HEAD = re.compile(r"^\s*(?:billing\s+|invoice\s+|txn\s+)?(?:ccy|curr\.?|currency)(?:\s+code)?\s*$", re.I)
+RATE_HEAD = re.compile(r"\b(?:fx|exchange|conversion)\s*rate\b", re.I)
+_CUR_WORD = r"(inr|rs\.?|₹|rupees?|usd|us\$|\$|eur|€|gbp|£|aed|sgd|jpy|aud|cad|chf|zar)"
+PER_RATE = re.compile(_CUR_WORD + r"\s*(?:per|/)\s*(?:1\s*)?" + _CUR_WORD, re.I)
+CONVERTED_HEAD = re.compile(r"@|\bconverted\b|\bequivalent\b", re.I)
+_CURRENCY = {"rs": "INR", "₹": "INR", "rupee": "INR", "rupees": "INR", "us$": "USD", "$": "USD", "€": "EUR",
+             "£": "GBP"}
+# the company's own revenue, printed under the list for comparison: not a customer
+REPORTED = re.compile(r"^\s*(?:(?:reported|audited)\b.*\b(?:revenue|turnover|sales)\b|(?:total\s+|consolidated\s+|"
+                      r"standalone\s+)*revenue from operations\b|(?:revenue|turnover|sales)\s+as per\b|"
+                      r"as per (?:the )?(?:books|p\s*&\s*l|financial)|(?:gap|difference|unreconciled)\s*(?:\(|$))", re.I)
 SNO_HEAD = re.compile(r"^\s*(s\.?\s*no\.?|sr\.?\s*no\.?|sl\.?\s*no\.?|#|no\.?)\s*$", re.I)
 
 
@@ -100,6 +112,7 @@ class CustomerRead:
     ambiguous: list[dict] = field(default_factory=list)
     held: list[CustomerRow] = field(default_factory=list)  # rows excluded by default, includable on answer
     sheets_excluded: list[dict] = field(default_factory=list)   # {sheet, evidence, ambiguous}
+    no_rate: list[str] = field(default_factory=list)       # row currencies with no exchange rate in the file
 
 
 # ----------------------------------------------------------------------------- loading
@@ -191,7 +204,91 @@ def _period_of_header(v, fye_month: int):
     if isinstance(v, (int, float)) and not isinstance(v, bool) and not (1990 < v < 2100):
         return None
     p = parse_period(v, fye_month)
+    if p is None and isinstance(v, str) and len(v) <= 40:
+        m = re.search(r"\bcy\s*'?(\d{4})\b", v, re.I)          # "CY2025 amount": the year it is labelled with
+        return int(m.group(1)) if m else None
     return p.fy if p else None
+
+
+def _currency(v) -> str | None:
+    t = _text(v).lower().strip(" .")
+    if not t:
+        return None
+    return _CURRENCY.get(t) or (t.upper() if re.fullmatch(r"[a-z]{3}", t) else None)
+
+
+def _numbers_below(grid, hrow: int, c: int) -> int:
+    return sum(1 for row in grid[hrow + 1:] if c < len(row) and parse_number(row[c]) is not None)
+
+
+def _best_columns(grid, hrow: int, cols: dict[int, int], mixed: bool) -> dict[int, int]:
+    """One column per year. A year can have two: the amount as billed and the same amount converted. The first
+    is used unless it is mostly empty; in a file with a currency column, the converted one when it is filled."""
+    by_year: dict[int, list[int]] = {}
+    for c, fy in cols.items():
+        by_year.setdefault(fy, []).append(c)
+    out = {}
+    for fy, cs in by_year.items():
+        n = {c: _numbers_below(grid, hrow, c) for c in cs}
+        top = max(n.values())
+        pick = next((c for c in cs if n[c] >= 0.5 * top), cs[0])
+        if mixed:
+            pick = next((c for c in cs if CONVERTED_HEAD.search(_text(grid[hrow][c])) and n[c] >= 0.9 * top), pick)
+        out[pick] = fy
+    return dict(sorted(out.items()))
+
+
+def _rates(grid, hrow: int, cols, home: str) -> dict[tuple[int, str], float]:
+    """(amount column, currency) -> units of `home` per one unit, from a line above the header such as
+    "INR per 1 USD: 83.1". The rate above the amount column is used, else the nearest one on that line."""
+    out: dict[tuple[int, str], float] = {}
+    for row in grid[:hrow]:
+        m = next((m for v in row if isinstance(v, str) and (m := PER_RATE.search(v))), None)
+        if not m:
+            continue
+        a, b = _currency(m.group(1)), _currency(m.group(2))
+        nums = {c: n for c, v in enumerate(row) if (n := parse_number(v)) and n > 0}
+        if not nums or home not in (a, b) or a == b:
+            continue
+        for c in cols:
+            n = nums.get(c) or nums[min(nums, key=lambda k: (abs(k - c), k))]
+            out[(c, b if a == home else a)] = n if a == home else 1 / n
+    return out
+
+
+def _in_one_currency(grid, hrow: int, ycols, ccol: int, read: "CustomerRead", home: str, fx: float | None):
+    """The grid with every amount in `home`, when a column states each row's currency. An amount whose
+    currency has no rate is left out and the currency recorded: dollars are never added as rupees."""
+    head = grid[hrow]
+    cur_col = next((c for c, v in enumerate(head) if isinstance(v, str) and CCY_HEAD.match(v)), None)
+    if cur_col is None:
+        return grid
+    rate_col = next((c for c, v in enumerate(head) if isinstance(v, str) and RATE_HEAD.search(v)
+                     and c not in ycols and not CONVERTED_HEAD.search(v)), None)
+    rates = _rates(grid, hrow, ycols, home)
+    out = [list(r) for r in grid]
+    for row in out[hrow + 1:]:
+        cur = _currency(row[cur_col]) if cur_col < len(row) else None
+        label = _text(row[ccol]) if ccol < len(row) else ""
+        for c in ycols:
+            n = parse_number(row[c]) if c < len(row) else None
+            if n is None or CONVERTED_HEAD.search(_text(head[c])):
+                continue
+            if cur is None:
+                if _is_total(label):
+                    row[c] = None                        # a total of an amount column that mixes currencies
+                continue
+            if cur == home or n == 0:
+                continue
+            per_row = parse_number(row[rate_col]) if rate_col is not None and rate_col < len(row) else None
+            rate = per_row or rates.get((c, cur)) or fx
+            if rate:
+                row[c] = n * rate
+            else:
+                row[c] = None
+                if cur not in read.no_rate:
+                    read.no_rate.append(cur)
+    return out
 
 
 # ----------------------------------------------------------------------------- layouts
@@ -212,16 +309,18 @@ def _find_wide(grid: list[list], fye_month: int):
             if not fy:
                 continue
             p = parse_period(v, fye_month)
+            if c in cols:
+                continue
             if isinstance(v, str) and (PART_YEAR.search(v) or (p and p.kind == "E")):
                 skipped.append(_text(v))
                 continue
-            if fy not in cols.values():
-                cols[c] = fy
+            cols[c] = fy
         # a header's year cells head columns of amounts; a data row whose cells merely contain years (an
         # invoice number "INV/2024-25/001", a Year column) heads columns of more periods and text
         cols = {c: fy for c, fy in cols.items() if _heads_amounts(grid, r, c, fye_month)}
-        if len(cols) >= 2 and len(cols) > len(best[1]):
-            best = (r, cols, skipped)
+        if len(set(cols.values())) >= 2 and len(set(cols.values())) > len(best[1]):
+            mixed = any(isinstance(v, str) and CCY_HEAD.match(v) for v in row)
+            best = (r, _best_columns(grid, r, cols, mixed), skipped)
     return best
 
 
@@ -390,6 +489,10 @@ def _rows_wide(grid, sheet, file, hrow, ycols, ccol, idcol, read: CustomerRead) 
                 read.dropped.append(Dropped(file, sheet, r + 1, "", "no customer name and no figures"))
             else:
                 read.blank_rows += 1
+            entries.append(("gap", r, label))
+            continue
+        if label and REPORTED.search(label) and not LEGAL_HINT.search(label):
+            read.dropped.append(Dropped(file, sheet, r + 1, label, "the company's own revenue, not a customer"))
             entries.append(("gap", r, label))
             continue
         if not vals and not nil:
@@ -679,7 +782,21 @@ def _rows_long(grid, sheet, file, hrow, ccol, pcol, acol, idcol, fye_month, read
 
 
 def _single_year(grid, sheet, fye_month):
-    """A sheet for one year: the sheet name is the period, with a customer column and one amount column."""
+    """A sheet for one year, with a customer column and one amount column. The year is in the amount column's
+    header beside a customer header, or is the sheet's name."""
+    for r, row in enumerate(grid[:30]):
+        if not any(isinstance(v, str) and CUSTOMER_HEAD.search(v) and len(v) <= 40 for v in row):
+            continue
+        cols = {c: fy for c, v in enumerate(row) if isinstance(v, str) and not PART_YEAR.search(v)
+                and not re.search(r"%|growth|share|change", v, re.I) and (fy := _period_of_header(v, fye_month))
+                and (p := parse_period(v, fye_month) or True) and getattr(p, "kind", None) != "E"}
+        if len(set(cols.values())) != 1:
+            continue
+        mixed = any(isinstance(v, str) and CCY_HEAD.match(v) for v in row)
+        (acol, fy), = _best_columns(grid, r, cols, mixed).items()
+        ccol = _customer_col(grid, r, set(cols))
+        if ccol is not None and _numbers_below(grid, r, acol):
+            return fy, r, ccol, acol
     fy = _period_of_header(sheet, fye_month)
     if not fy:
         return None
@@ -785,8 +902,10 @@ def sheet_relations(sheet_rows: dict[str, list[CustomerRow]], doubtful: set | No
 # ----------------------------------------------------------------------------- entry point
 def read_customer_file(path: Path, original_name: str | None = None, fye_month: int = 3,
                        sheets: list[str] | None = None, include_sheets: set[str] | None = None,
-                       exclude_sheets: set[str] | None = None) -> CustomerRead:
-    """`include_sheets` / `exclude_sheets`: the consultant's answer to the per-file question, reversing the
+                       exclude_sheets: set[str] | None = None, home: str = "INR",
+                       fx: float | None = None) -> CustomerRead:
+    """`home`: the deal's currency; amounts a currency column marks as foreign are converted to it at the
+    file's own rate, else at `fx` (the consultant's). `include_sheets` / `exclude_sheets`: the consultant's answer to the per-file question, reversing the
     default for sheets the figures did not settle."""
     name = original_name or path.name
     read = CustomerRead(file=name)
@@ -807,6 +926,7 @@ def read_customer_file(path: Path, original_name: str | None = None, fye_month: 
             if ccol is not None:
                 captions[sheet] = top + [sheet]
                 idcol = _id_col(grid[hrow], set(ycols) | {ccol})
+                grid = _in_one_currency(grid, hrow, ycols, ccol, read, home, fx)
                 sheet_rows[sheet] = _rows_wide(grid, sheet_ref, name, hrow, ycols, ccol, idcol, read)
                 if skipped:
                     read.notes.append(f"{name} › {sheet}: columns not read as full actual years: "
@@ -827,6 +947,7 @@ def read_customer_file(path: Path, original_name: str | None = None, fye_month: 
             fy, r, ccol, acol = sy
             captions[sheet] = top
             idcol = _id_col(grid[r], {ccol, acol})
+            grid = _in_one_currency(grid, r, {acol: fy}, ccol, read, home, fx)
             rows = _rows_wide(grid, sheet_ref, name, r, {acol: fy}, ccol, idcol, read)
             for cr in rows:
                 cr.cells = {y: f"{sheet}!{c}" for y, c in cr.cells.items()}
@@ -930,6 +1051,13 @@ def read_with_guess(path: Path, original_name: str, sheet: str, header_row: int,
     read.unit = _unit_from([_text(v) for row in grid[:12] for v in row if isinstance(v, str)] + [sheet])
     read.unit_basis = "caption in the file" if read.unit else ""
     return read
+
+
+def looks_absolute(rows: list[CustomerRow]) -> bool:
+    """No unit is stated and the typical customer's yearly figure is 100,000 or more: read in thousands or
+    millions that would be an implausibly large customer, so the figures are in single currency units."""
+    vals = sorted(abs(v) for r in rows for v in r.values.values() if v)
+    return bool(vals) and vals[len(vals) // 2] >= 100_000
 
 
 def infer_unit(read_totals: dict[int, float], fsa_totals: dict[int, float], base_unit: str,
