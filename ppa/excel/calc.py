@@ -84,6 +84,13 @@ class Calc:
         self.cache: dict[tuple[str, int, int], object] = {}
         self.stack: set[tuple[str, int, int]] = set()
         self.cycle_members: set[tuple[str, int, int]] = set()
+        self.formula_tokens: dict[tuple[str, str], list[tuple[str, str]]] = {}
+
+    def _tokens_for(self, sheet: str, text: str):
+        key = (sheet, text)
+        if key not in self.formula_tokens:
+            self.formula_tokens[key] = _tokens(text[1:] if text.startswith("=") else text)
+        return self.formula_tokens[key]
 
     # ---- cell access -------------------------------------------------------------------------------
     def value(self, sheet: str, row: int, col: int):
@@ -122,7 +129,7 @@ class Calc:
     # ---- parsing -----------------------------------------------------------------------------------
     def formula(self, sheet: str, text: str):
         saved = getattr(self, "toks", None), getattr(self, "i", 0), getattr(self, "sheet", None)
-        self.toks, self.i, self.sheet = _tokens(text[1:]), 0, sheet   # a referenced formula parses nested
+        self.toks, self.i, self.sheet = self._tokens_for(sheet, text), 0, sheet   # a referenced formula parses nested
         try:
             v = self._cmp()
             if self.i != len(self.toks):
@@ -504,17 +511,17 @@ def _wildcard(s: str) -> str:
 
 # ---- public calculation interface -------------------------------------------------------------------
 
-def _formula_dependencies(wb, formula_cells):
+def _formula_dependencies(wb, formula_cells, calc=None):
     """Build formula-to-formula edges, including cells named through ranges."""
     formulas = set(formula_cells)
     order = {name: i for i, name in enumerate(wb.sheetnames)}
     deps = {key: set() for key in formula_cells}
-    calc = Calc(wb)
+    calc = calc or Calc(wb)
     for key in formula_cells:
         sheet, _, _ = key
         cell = wb[sheet]._cells[(key[1], key[2])]
         try:
-            tokens = _tokens(cell.value[1:])
+            tokens = calc._tokens_for(sheet, cell.value)
         except Unsupported:
             continue
         calc.sheet = sheet
@@ -531,8 +538,7 @@ def _formula_dependencies(wb, formula_cells):
             for row in range(ref.r1, ref.r2 + 1):
                 for col in range(ref.c1, ref.c2 + 1):
                     target = (ref.sheet, row, col)
-                    if target in formulas:
-                        deps[key].add(target)
+                    deps[key].add(target)
     return deps
 
 
@@ -548,11 +554,13 @@ def _strong_components(graph):
             nxt = next(children, None)
             if nxt is None:
                 finish.append(node); todo.pop()
-            elif nxt not in seen:
+            elif nxt in graph and nxt not in seen:
                 seen.add(nxt); todo.append((nxt, iter(graph[nxt])))
     reverse = {node: set() for node in graph}
     for node, children in graph.items():
-        for child in children: reverse[child].add(node)
+        for child in children:
+            if child in reverse:
+                reverse[child].add(node)
     seen.clear(); out = []
     for root in reversed(finish):
         if root in seen: continue
@@ -566,8 +574,8 @@ def _strong_components(graph):
 
 
 def _recalculate(wb, previous: Results | None = None, affected: set | None = None,
-                 dependencies: dict | None = None) -> Results:
-    calc = Calc(wb)
+                 dependencies: dict | None = None, calc: Calc | None = None) -> Results:
+    calc = calc or Calc(wb)
     values = dict(previous.values) if previous is not None else {}
     if previous is not None:
         for key, value in previous.values.items():
@@ -582,13 +590,14 @@ def _recalculate(wb, previous: Results | None = None, affected: set | None = Non
             if isinstance(cell.value, str) and cell.value.startswith("="):
                 formula_cells.append((ws.title, row, col))
     formula_cells.sort(key=lambda k: (order[k[0]], k[1], k[2]))
-    dependencies = dependencies or _formula_dependencies(wb, formula_cells)
+    dependencies = dependencies or _formula_dependencies(wb, formula_cells, calc)
     todo = formula_cells if affected is None else [key for key in formula_cells if key in affected]
     if affected is not None:
         for key in todo:
             values.pop(key, None)
             calc.cache.pop(key, None)
-    cycles = [part for part in _strong_components(dependencies)
+    formula_dependencies = {key: refs & set(dependencies) for key, refs in dependencies.items()}
+    cycles = [part for part in _strong_components(formula_dependencies)
               if (len(part) > 1 or (part and part[0] in dependencies[part[0]]))
               and (affected is None or set(part) & affected)]
     cyclic = set()
@@ -649,7 +658,8 @@ def recalculate_after(wb, results: Results, changed: set[tuple[str, int, int]]) 
     """Recalculate formulas that depend on changed inputs, including range references and cycles."""
     formula_cells = [(ws.title, row, col) for ws in wb for (row, col), cell in ws._cells.items()
                      if isinstance(cell.value, str) and cell.value.startswith("=")]
-    dependencies = _formula_dependencies(wb, formula_cells)
+    calc = Calc(wb)
+    dependencies = _formula_dependencies(wb, formula_cells, calc)
     reverse = {key: set() for key in dependencies}
     for formula, refs in dependencies.items():
         for ref in refs:
@@ -661,7 +671,7 @@ def recalculate_after(wb, results: Results, changed: set[tuple[str, int, int]]) 
             if dependent not in affected:
                 affected.add(dependent)
                 stack.append(dependent)
-    return _recalculate(wb, results, affected, dependencies)
+    return _recalculate(wb, results, affected, dependencies, calc)
 
 
 def cache_values(path: Path, wb, sheets: list[str] | None = None) -> dict:

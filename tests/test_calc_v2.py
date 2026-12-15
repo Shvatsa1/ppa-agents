@@ -69,6 +69,7 @@ def test_gt_template_function_shapes():
         "A24": "=ROUNDDOWN(1.29,1)", "A25": "=INDEX(Data!B1:C3,2,2)",
         "A26": "=MATCH(\"Costs\",Data!A1:A3,0)", "A27": "=SUMPRODUCT(Data!B1:B3,Data!C1:C3)",
         "A28": "=2^3", "A29": "=\"value \"&1.5", "A30": "=B1<>B2",
+        "A31": "=IF(B1>B2,\"yes\",\"no\")",
     }
     for cell, formula in formulas.items(): ws[cell] = formula
     vals = recalculate(wb).values
@@ -77,3 +78,4 @@ def test_gt_template_function_shapes():
     assert vals[(ws.title, 12, 1)] == 20
     assert vals[(ws.title, 25, 1)] == 3
     assert vals[(ws.title, 27, 1)] == 10*20 + 2*3 + 4*5
+    assert vals[(ws.title, 31, 1)] == "yes"

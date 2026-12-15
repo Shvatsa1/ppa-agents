@@ -204,6 +204,8 @@ class DataEntryAgent(Agent):
             table_summaries.append({"where": t.where, "classification": t.classification, "orientation": t.orientation,
                                     "unit": unit, "unit_evidence": t.unit_evidence, "periods": [p for p in t.periods if not p.startswith("I:")],
                                     "interim": dict(t.interim),
+                                    "interim_partial": sorted(getattr(t, "interim_partial", set())),
+                                    "period_annual": sorted(getattr(t, "period_annual", set())),
                                     "interim_values": {r.key: {p: v for p, v in r.values.items() if p.startswith("I:")}
                                                        for r in t.rows if any(p.startswith("I:") for p in r.values)},
                                     "rows": len(t.rows)})
@@ -758,6 +760,8 @@ class DataEntryAgent(Agent):
         for table in tables:
             interim = dict(getattr(table, "interim", {}) or {})
             for key, iso in dict(getattr(table, "period_dates", {}) or {}).items():
+                if key in getattr(table, "period_annual", set()):
+                    continue
                 try:
                     dated = date.fromisoformat(iso)
                     annual = (dated.month, dated.day) == (month, day)
@@ -773,6 +777,8 @@ class DataEntryAgent(Agent):
                 table.periods = [interim_key if p == key else p for p in table.periods]
                 interim[interim_key] = iso
             for key, iso in list(interim.items()):
+                if key in getattr(table, "interim_partial", set()):
+                    continue
                 try:
                     dated = date.fromisoformat(iso)
                     annual = date(dated.year, month, day) == dated

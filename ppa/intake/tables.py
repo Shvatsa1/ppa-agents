@@ -30,6 +30,7 @@ NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[12]h|(?:[1-9]|1[01])m(?=\s*(?:fy|\d|ended|$))|ytd|qtd|mtd|ltm|"
                           r"ttm|quarter|half[- ]year|(?:[1-9]|1[01]|one|two|three|four|five|six|seven|eight|nine|"
                           r"ten|eleven)[\s-]*months?)(?:\b|(?=fy))", re.I)
+ANNUAL_PERIOD = re.compile(r"\b(?:year ended|twelve months ended|12 months ended)\b", re.I)
 # a balance sheet heading that says which side of the 12-month line the rows below it sit on
 SECTION_HEAD = re.compile(r"\b(?:non[\s-]?current|long[\s-]?term|current)\b(?!\s+(?:tax|maturit|portion|investments?\b))",
                           re.I)
@@ -67,6 +68,8 @@ class SourceTable:
     periods: list[str]                    # GT labels, in source order
     interim: dict[str, str] = field(default_factory=dict)  # I:date -> exact statement date
     period_dates: dict[str, str] = field(default_factory=dict)  # dated annual label -> printed date
+    interim_partial: list[str] = field(default_factory=list)  # explicitly partial dated columns
+    period_annual: list[str] = field(default_factory=list)  # exact dates explicitly called year ended / 12 months
     rows: list[SourceRow] = field(default_factory=list)
     classification: str = "other"
     classification_confidence: str = "low"
@@ -141,7 +144,8 @@ def is_derived(label: str) -> bool:
 
 def _period_cells(cells: list[Any]) -> dict[int, Period]:
     found = {i: p for i, c in enumerate(cells) if (p := parse_period(c)) is not None
-             and not (isinstance(c, str) and PARTIAL_YEAR.search(c))}
+             and not (isinstance(c, str) and PARTIAL_YEAR.search(c)
+                      and not _full_date(c))}
     # A bare number (e.g. 2023) only counts as a period if neighbours are periods too.
     if len(found) < 2:
         return {}
@@ -194,7 +198,8 @@ def _single_header(grid: list[list[Any]]) -> tuple[int, int, Any] | None:
     top = grid[:40]
     for r, row in enumerate(top):
         hits = [c for c, v in enumerate(row) if c and not isinstance(v, (int, float)) and parse_period(v)
-                and not (isinstance(v, str) and PARTIAL_YEAR.search(v))]
+                and not (isinstance(v, str) and PARTIAL_YEAR.search(v)
+                         and not _full_date(v))]
         if len(hits) == 1 and lines_under(r, hits[0]) >= 3:
             return r, hits[0], row[hits[0]]
     for r, row in enumerate(top[:12]):
@@ -318,14 +323,26 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
                     kinds[c] = "A" if w in ("actual", "actuals", "audited", "reported", "a") else "E"
     labels: dict[int, str] = {}
     by_label: dict[str, list[int]] = {}
+    annual_columns: set[int] = set()
     dated_columns: dict[int, str] = {}
+    partial_columns: set[int] = set()
     seen_actual = False
     for c in sorted(pcols):
         p = pcols[c]
         full_date = _full_date(grid[h][c])
-        if full_date and not full_date.endswith("-03-31"):
+        header_text = f"{_text(grid[h][c])} {heads.get(c, '')}"
+        explicitly_annual = bool(full_date and ANNUAL_PERIOD.search(header_text))
+        explicitly_partial = bool(PARTIAL_YEAR.search(header_text) and not explicitly_annual)
+        if explicitly_annual:
+            year = int(full_date[:4])
+            by_label[f"FY{year % 100:02d}A"] = [c]
+            annual_columns.add(c)
+            continue
+        if full_date and (not full_date.endswith("-03-31") or explicitly_partial):
             dated_columns[c] = full_date
             by_label[f"I:{full_date}"] = [c]
+            if explicitly_partial:
+                partial_columns.add(c)
             continue
         kind = p.kind or kinds.get(c)
         if kind == "A":
@@ -424,6 +441,8 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
     return SourceTable(file=file, sheet=sheet, page=page, orientation="columns", unit=unit,
                        unit_evidence=unit_ev, periods=list(labels.values()),
                        interim={lab: lab[2:] for lab in labels.values() if lab.startswith("I:")},
+                       interim_partial=sorted({labels[c] for c in partial_columns if c in labels}),
+                       period_annual=sorted({labels[c] for c in annual_columns if c in labels}),
                        period_dates={lab: _full_date(grid[h][c]) for c, lab in labels.items()
                                      if _full_date(grid[h][c]) and not lab.startswith("I:")},
                        rows=rows, title=title,

@@ -1,6 +1,6 @@
 ﻿"""Valuation date resolution shared by agents and workbook writers."""
 from __future__ import annotations
-from datetime import date
+from datetime import date, datetime
 import re
 
 
@@ -41,6 +41,9 @@ def _real_date(value) -> str | None:
     if not isinstance(value, str):
         return None
     try:
-        return date.fromisoformat(value[:10]).isoformat()
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
     except ValueError:
-        return None
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            return None
