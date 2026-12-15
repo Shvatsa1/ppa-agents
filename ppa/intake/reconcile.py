@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from functools import lru_cache
 
 from ppa import config
@@ -133,6 +134,103 @@ def _inner_subtotal_span(row, block: list, abs_tol: float) -> int:
             if any(row.values[p] for p in periods):
                 return k
     return 0
+
+
+def settle_misprints(table: SourceTable, abs_tol: float = 0.5) -> tuple[list[str], list[tuple]]:
+    """Figures whose digit grouping is impossible ("61,77"). The other reading (61.77) is used only when a printed
+    subtotal that failed then adds up and none that held breaks. Returns (what was changed, what is still open as
+    (row, period, other reading)). A figure whose subtotal holds as printed is left alone and is not open."""
+    def fails(p: str) -> set[str]:
+        return {c.id for c in source_arithmetic(table, abs_tol) if c.status == "fail" and c.period == p}
+    changed, still_open = [], []
+    for row in table.rows:
+        for p, alt in row.alt.items():
+            if p not in row.values or p in row.corrected:
+                continue
+            printed, before = row.values[p], fails(p)
+            row.values[p] = alt
+            after = fails(p)
+            if after < before:
+                row.corrected.append(p)
+                changed.append(f"{table.where}, '{row.label}' {p}: printed so that it reads {fmt(printed)}, used as "
+                               f"{fmt(alt)} because the printed subtotal then adds up")
+                continue
+            row.values[p] = printed
+            if before or not any(c.id.startswith("src:") for c in source_arithmetic(table, abs_tol)):
+                still_open.append((row, p, alt))
+    return changed, still_open
+
+
+DEDUCTION = re.compile(r"^\s*(?:\(?[a-z0-9]{1,3}[.)]\s*)?(?:less|deduct(?:ions?)?)\b", re.I)
+
+
+@dataclass
+class Total:
+    """Rows of one table (by index) that the figures show to be a total and its parts."""
+    row: int
+    parts: list[int]
+    net: bool = False             # parts include a deduction: gross, less tax, net
+
+
+def proven_totals(rows: list, abs_tol: float, skip: set[int] = frozenset()) -> list[Total]:
+    """Every row that equals the rows directly above it, or directly below it, in each period it has figures.
+
+    A row labelled as a deduction ("Less: ...") and printed positive is subtracted. At least two parts and two
+    periods with figures are needed; with one period the row must also be called a total, by its label or the model. A row that is needed
+    for the next printed total to add up is a line of its own whose figures match by chance, and is left out.
+    `skip`: rows that are never parts (profit lines, totals already set aside)."""
+    out: list[Total] = []
+    used: set[int] = set(skip)
+
+    def signed(i: int, p: str) -> float:
+        v = rows[i].values.get(p) or 0.0
+        return -v if v > 0 and DEDUCTION.match(rows[i].label) else v
+
+    def equal(i: int, parts: list[int]) -> bool:
+        ps = [p for p, v in rows[i].values.items() if v is not None]
+        live = [p for p in ps if rows[i].values[p]]
+        if not live or (len(live) < 2 and not (TOTAL_LABEL.match(rows[i].label) or rows[i].said_total)):
+            return False
+        if any(not any(rows[j].values.get(p) for p in ps) for j in (parts[0], parts[-1])):
+            return False              # an empty row at the edge adds nothing to the proof
+        if sum(1 for j in parts if any(rows[j].values.get(p) for p in ps)) < 2:
+            return False
+        return all(close(rows[i].values[p], sum(signed(j, p) for j in parts), abs_tol) for p in ps)
+
+    def is_addend(i: int, parts: list[int]) -> bool:
+        """The block i closes or sits in adds up to its printed total only with row i and its "parts" in it."""
+        t = next((j for j in range(i + 1, len(rows)) if TOTAL_LABEL.match(rows[j].label)), None)
+        if t is None:
+            return False
+        start = next((j + 1 for j in range(i - 1, -1, -1) if TOTAL_LABEL.match(rows[j].label)), 0)
+        block = [j for j in range(start, t) if j not in used]
+        return set(parts) <= set(block) and all(
+            close(v, sum(signed(j, p) for j in block), abs_tol) for p, v in rows[t].values.items() if v is not None)
+
+    for i, row in enumerate(rows):
+        if i in skip or RESULT_LABEL.match(row.label):
+            continue
+        for step in (-1, 1):
+            span: list[int] = []
+            found = None
+            j = i + step
+            while 0 <= j < len(rows):
+                if j in used:
+                    if j in skip and RESULT_LABEL.match(rows[j].label):
+                        break         # a profit line closes the block
+                    j += step
+                    continue
+                span.append(j)
+                if len(span) >= 2 and equal(i, span):
+                    found = sorted(span)
+                    break
+                j += step
+            if found and not is_addend(i, found):
+                net = any(DEDUCTION.match(rows[j].label) for j in found)
+                out.append(Total(i, found, net))
+                used |= set(found) if net else {i}
+                break
+    return out
 
 
 def subtotal_checks(values: dict[str, dict[str, float]], source_totals: dict[str, dict[str, tuple[float, str]]],

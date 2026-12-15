@@ -23,9 +23,9 @@ from ppa import config
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.data_entry.schema import MappingBatch
 from ppa.intake.classifier import SUPPORTING_TYPES
-from ppa.intake import segments
+from ppa.intake import reading, segments
 from ppa.intake import fsa, mapper, notes as notes_mod, reconcile, units
-from ppa.intake.tables import SECTION_HEAD, SourceRow, SourceTable, read_ahead, tables_from_file
+from ppa.intake.tables import SECTION_HEAD, SourceRow, SourceTable, read_ahead, tables_from_file, TRIAL_BALANCE
 from ppa.state.models import (DealState, Financials, MappingDecision, Question, SourceRef, Val)
 
 PROMPT = Path(__file__).with_name("prompt.md")
@@ -85,11 +85,14 @@ class DataEntryAgent(Agent):
         answers = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
+        self._rejected: set[str] = set()                    # tables the mapping step says are no statement
         self._model_calls, self._model_failures = 0, []     # (where, error) per failed mapping call
 
         # 1. tables
         tables: list[SourceTable] = []
         seen_hashes: dict[str, str] = {}
+        read_files: list[tuple] = []                        # (file, its tables, questions about them)
+        self._companies: dict[str, str] = {}                # file -> the company its tables are printed for
         read_ahead([(ctx.inputs.path(f.name), f.original_name) for f in state.files
                     if f.role == "client_data" and f.kind == "pdf"])
         for f in state.files:
@@ -114,17 +117,48 @@ class DataEntryAgent(Agent):
             except Exception as exc:  # one unreadable file must not sink the run
                 notes.append(f"Could not read {f.original_name}: {type(exc).__name__}: {exc}")
                 continue
+            asked: list[Question] = []
+            found, file_notes = self._checked(ctx, state, f, found, file_notes, overrides, answers, asked)
+            for n in [n for n in file_notes if n.startswith(TRIAL_BALANCE)]:
+                where = n[len(TRIAL_BALANCE):]
+                file_notes.remove(n)
+                notes.append(f"{where}: a trial balance, not used.")
+                asked.append(Question(id=_qid("trial_balance", where), agent=self.name, field_path="files",
+                                          blocking=False, text=f"{where} is a trial balance, which cannot be used here. "
+                                          "Please upload the balance sheet and P&L for the same date."))
             notes.extend(file_notes)
-            tables.extend(found)
+            for t in found:
+                notes.extend(f"{t.where}: {r}." for r in t.remarks)
+                changed, unsure = reconcile.settle_misprints(t)
+                notes.extend(f"{c}." for c in changed)
+                for row, p, alt in unsure:
+                    qid = _qid("misprint", row.key, p)
+                    options = [f"{row.values[p]:,.2f}", f"{alt:,.2f}"]
+                    if answers.get(qid) == options[1]:
+                        row.values[p] = alt
+                    elif qid not in answers:
+                        asked.append(Question(id=qid, agent=self.name, field_path="financials", blocking=False,
+                                                  text=f"'{row.label}' for {p} in {t.where} is printed with an unusual "
+                                                  "comma. Which figure is right?", options=options))
+            read_files.append((f, found, asked))
+        own = reading.target_files(state, {f.name: (f.original_name, self._companies.get(f.name, ""))
+                                           for f, found, _ in read_files if found}, self.name, notes, questions)
+        for f, found, asked in read_files:
+            typed = {s.name for s in f.sheets if s.classification_overridden}
+            tables.extend(t for t in found if f.name in own or t.sheet in typed)
+            questions.extend(asked if f.name in own or not found else [])
         tables = self._one_scope(tables, notes)
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
+        tables = self._at_year_end(tables, state.deal, notes)
         tables = self._drop_non_statements(tables, notes, mapper.load_client_memory(state.deal.client))
         tables, scenario_tables = self._pick_scenario(tables, answers, questions, notes)
         tables = self._drop_duplicate_statements(tables, {t.file for t in note_tables}, notes)
         fin_tables = [t for t in tables if t.classification != "cashflow"]
         supporting = self._supporting(state)
+        if not fin_tables and any(f.name not in own for f, found, _ in read_files if found):
+            return AgentResult(updates={"supporting": supporting}, questions=questions, notes=notes)
         if not fin_tables:
             questions.append(Question(id=_qid("no_tables"), agent=self.name, field_path="financials",
                                       blocking=True, text="No financial tables with year columns were found in "
@@ -147,6 +181,7 @@ class DataEntryAgent(Agent):
 
         # 3. map
         decisions, row_map = self._map(state, ctx, fin_tables, answers, notes)
+        fin_tables = self._without_rejected(fin_tables, row_map, answers, questions, notes)
         self._side_not_stated(fin_tables, row_map)
         face_keys = {r.key for t in fin_tables for r in t.rows}
 
@@ -228,7 +263,7 @@ class DataEntryAgent(Agent):
                     pushed.add((li.fallback_input, period))
 
         self._no_actuals_after_valuation(raw_inputs, state.deal.valuation_date, notes)
-        self._reported_beats_plan(fin_tables, raw_inputs, notes, row_map)
+        self._one_source_per_year(fin_tables, raw_inputs, notes, row_map)
         self._lease_lines_counted_once(raw_inputs, notes)
 
         # A plan often carries the current year as both "Actual" (P&L) and a plain year (balance sheet).
@@ -289,7 +324,8 @@ class DataEntryAgent(Agent):
                 target = hist if period.endswith("A") else proj
                 target.setdefault(fid, {})[period] = Val[float](
                     value=round(total, 6), unit=base_unit, period=period, sources=[e[1] for e in chosen],
-                    confidence=conf, status="filled", set_by=self.name,
+                    confidence=conf, set_by=self.name,
+                    status="suggested" if any(period in getattr(e[3], "corrected", ()) for e in chosen) else "filled",
                     reasoning=("Sum of: " + " + ".join(labels)) if len(labels) > 1 else
                     (f"Only a total was given ('{labels[0]}'); carried as {fsa.by_id()[fid].label}."
                      if (fid, period) in pushed else None))
@@ -565,6 +601,151 @@ class DataEntryAgent(Agent):
                 options=list(files)))
         return out
 
+    USE, LEAVE = "Yes, use it", "No, leave it out"
+
+    def _without_rejected(self, tables, row_map, answers, questions, notes) -> list:
+        """A table the mapping step, seeing every row, says is not a statement is held: none of it is used until
+        the analyst says so."""
+        out = []
+        for t in tables:
+            qid = _qid("held_rows", t.where)
+            if t.where not in self._rejected or answers.get(qid) == self.USE:
+                out.append(t)
+                continue
+            for r in t.rows:
+                d = row_map.get(r.key)
+                if d and d.method != "user":
+                    d.fsa_id, d.is_subtotal = mapper.IGNORE, False
+            notes.append(f"{t.where}: not used: its rows are not lines of a P&L or balance sheet.")
+            if qid not in answers:
+                questions.append(Question(id=qid, agent=self.name, field_path="files", blocking=False,
+                                          text=f"{t.where} was not used: its rows do not look like lines of a P&L or "
+                                               "balance sheet. Is it the target's own statement?",
+                                          options=[self.USE, self.LEAVE]))
+        return out
+
+    def _checked(self, ctx, state, f, found, file_notes, overrides, answers, questions):
+        """Only tables that are the target's own statements go on. What a table is and whose it is comes from the
+        table check; code overrules it when the rows do not look like statement lines. What cannot be settled is
+        held and asked about, never used on a guess. A sheet the analyst has typed is left as they set it."""
+        from ppa.llm.provider import LLMError, PolicyDenied
+        path, notes = ctx.inputs.path(f.name), list(file_notes)
+        self._model_calls += 1
+        try:
+            got = reading.read_file(path, f.original_name, found, ctx.llm, self.name,
+                                    ctx.llm_dir(self.name, "tables_" + re.sub(r"[^A-Za-z0-9]+", "_", f.name)[:50]),
+                                    ctx.log)
+        except (LLMError, PolicyDenied) as exc:
+            self._model_failures.append((f.original_name, str(exc)[:200]))
+            return [], notes + [f"{f.original_name}: not used, the model could not say what its tables are."]
+        if not got:
+            return found, notes
+        skip: dict[str, set[str]] = {}
+        silent: dict[str, set[str]] = {}
+
+        def used(t):
+            return {m.group(0) for row in t.rows for c in row.cells.values() if (m := re.match(r"[A-Z]+", c))}
+        for t in found:
+            r = got.get(reading.ref(t))
+            if r and t.sheet and t.sheet not in overrides and t.orientation == "columns":
+                if r.reading.content in reading.STATEMENTS and (bad := reading.column_verdict(r, used(t))[0]):
+                    skip[t.sheet] = bad
+        if skip:
+            found, again = tables_from_file(path, f.original_name, overrides, skip)
+            notes = list(again)
+            left = {t.sheet for t in found}
+            for s in skip:
+                if s not in left:
+                    notes.append(f"{f.original_name} › {s}: not used: none of its columns holds amounts.")
+            for t in found:             # another column may have taken the place of the one left out
+                r = got.get(reading.ref(t))
+                if r and t.sheet in skip and (rest := set().union(*reading.column_verdict(r, used(t)))):
+                    silent[t.sheet] = rest
+            notes += [f"{f.original_name} › {s}: column(s) {', '.join(sorted(c))} not used: not amounts, or amounts "
+                      "with tax where the table also gives them without." for s, c in skip.items()]
+        for t in found:
+            r = got.get(reading.ref(t))
+            if r and t.sheet and t.sheet not in overrides and t.orientation == "columns":
+                if rest := reading.column_verdict(r, used(t))[1]:
+                    silent.setdefault(t.sheet, set()).update(rest)
+        out, assumed = [], []
+        for t in found:
+            r = got.get(reading.ref(t))
+            if r is not None:
+                self._mark_totals(t, r.reading.total_rows)
+                t.owner = r.reading.entity or r.reading.owner
+                if r.reading.owner == "not_stated" and r.reading.content in reading.STATEMENTS:
+                    assumed.append(t.sheet or f"p.{t.page}")
+            if (t.sheet and t.sheet in overrides) or not reading.is_checked(t):
+                out.append(t)
+                continue
+            if r is None:
+                notes.append(f"{t.where}: not used: the table check gave no answer for it.")
+                continue
+            what = r.reading.content
+            if what not in reading.STATEMENTS:
+                notes.append(f"{t.where}: not a financial statement (each row is {r.reading.row_is}).")
+                continue
+            use, why = reading.ownership(r)
+            if use == "use" and what in ("pnl", "bs") and not self._has_statement_lines(t):
+                use, why = "hold", "few of its lines are lines of a P&L or balance sheet"
+            if use == "use" and t.sheet in silent:
+                use, why = "hold", f"it is not clear what column {', '.join(sorted(silent[t.sheet]))} holds"
+            qid = _qid("held", f.name, reading.ref(t))
+            if use == "hold":
+                given = answers.get(qid)
+                if given is None:
+                    questions.append(Question(id=qid, agent=self.name, field_path="files", blocking=False,
+                                              text=f"{t.where} was not used: {why}. Is it the target's own statement?",
+                                              options=[self.USE, self.LEAVE]))
+                use = "use" if given == self.USE else "leave"
+            if use != "use":
+                notes.append(f"{t.where}: not used: {why}.")
+                continue
+            if what in ("pnl", "bs") and t.classification not in ("projections", "notes", what):
+                t.classification, t.classification_confidence = what, r.reading.confidence
+            elif what in ("segments", "cashflow") and t.classification in ("pnl", "bs", "other"):
+                t.classification = what
+            out.append(t)
+        self._companies[f.name] = reading.company_of(
+            r for t in out if t.sheet not in overrides and (r := got.get(reading.ref(t))))
+        used = {t.sheet or f"p.{t.page}" for t in out}
+        if assumed := [a for a in assumed if a in used]:
+            notes.append(f"{f.original_name}: no company is named for {', '.join(assumed)}; assumed to be the target's.")
+        return out, notes
+
+    @staticmethod
+    def _mark_totals(t, numbers: list[int]) -> None:
+        """Mark the rows the model called totals: sheet row numbers, or a PDF table's own line order."""
+        if t.orientation != "columns":
+            return
+        by_no = defaultdict(list)
+        for i, r in enumerate(t.rows, 1):
+            m = re.search(r"(\d+)$", r.key) if t.sheet else None
+            by_no[int(m.group(1)) if m else i].append(r)
+        for n in numbers:
+            if len(by_no.get(n, [])) == 1:         # both sides of a two-sided sheet share a row number
+                by_no[n][0].said_total = True
+
+    @staticmethod
+    def _has_statement_lines(t) -> bool:
+        lines = [r for r in t.rows if not (reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label))]
+        known = sum(1 for r in lines if mapper.deterministic_match(r.label, None, {}) is not None)
+        return not lines or known * 4 >= len(lines)
+
+    @staticmethod
+    def _at_year_end(tables, deal, notes) -> list:
+        """A statement with one date, when the date is not the year-end (accounts drawn up at closing), is not
+        a year's figures and must not stand in a year's column. It is left out and named in the notes."""
+        month = int((getattr(deal, "fiscal_year_end", None) or "03-31")[:2])
+        out = []
+        for t in tables:
+            if t.one_period and t.as_at and int(t.as_at[5:7]) != month:
+                notes.append(f"{t.where} is dated {t.as_at}, which is not the company's year-end: not used as a year.")
+            else:
+                out.append(t)
+        return out
+
     # ------------------------------------------------------------------ what counts as a statement
     @staticmethod
     def _drop_non_statements(tables, notes, memory: dict | None = None) -> list:
@@ -574,7 +755,7 @@ class DataEntryAgent(Agent):
         its rows would otherwise go to the model and could land on revenue. Decided from the rows, in code."""
         out = []
         for t in tables:
-            if t.classification != "other":
+            if t.classification != "other" and not t.one_period:
                 out.append(t)
                 continue
             lines = [r for r in t.rows if not (reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label))]
@@ -590,47 +771,234 @@ class DataEntryAgent(Agent):
 
     # ------------------------------------------------------------------ reported statements vs plan
     @staticmethod
-    def _reported_beats_plan(fin_tables, raw_inputs, notes, row_map=None) -> None:
-        """A plan's columns for a year that a reported statement also covers never feed that year.
-        A reported statement is a P&L or balance sheet table with only actual years (audited accounts);
-        a plan table mixes actuals and projections. The plan's own 'actual' or estimate column for such
-        a year is dropped for that statement, line by line, even where the plan uses a different line
-        (travel shown separately in the plan, inside other expenses in the accounts): otherwise both are
-        counted. Years the reported statements do not cover (older actuals, projections) keep the plan."""
-        # a whole statement, not a part of one (a revenue split): it carries the statement's bottom line
-        ends = {"pnl": {"pbt", "pat"}, "bs": {"total_assets", "total_equity_and_liabilities"}}
-        row_map = row_map or {}
+    def _one_source_per_year(fin_tables, raw_inputs, notes, row_map=None) -> None:
+        """Each statement takes each year from one source, so the same cost is never counted twice under two
+        names (travel shown separately in the plan, inside other expenses in the accounts).
 
-        def whole(t) -> bool:
-            return any((d := row_map.get(r.key)) and d.fsa_id in ends[t.classification] for r in t.rows)
-        reported = {(t.classification, p[2:4]) for t in fin_tables
-                    if t.classification in ("pnl", "bs") and t.periods and not any(p.endswith("E") for p in t.periods)
-                    and whole(t) for p in t.periods}
-        plan_tables = [t for t in fin_tables if any(p.endswith("E") for p in t.periods)
-                       and any(p.endswith("A") for p in t.periods) or t.classification == "projections"]
-        plan_rows = {r.key for t in plan_tables for r in t.rows}
-        plan_groups = {f"{t.file}|{t.sheet or t.page}" for t in plan_tables}    # a plan line's note breakdown
-        if not reported or not plan_rows:
-            return
-        dropped: dict[str, set[str]] = defaultdict(set)
-        by_id = fsa.by_id()
+        A source is a file's statement: its reported tables (only actual years) or its plan tables (actuals and
+        projections side by side, or projections only), whatever pages or sheets they run over. It is detailed
+        when it has the lines that make up the statement: revenue and an operating cost, or asset lines. A
+        source with only headline figures (an offer letter's revenue, profit and net worth) is a summary.
+        Order: detailed reported, detailed plan, summary reported, summary plan. Whether the lines reconcile
+        plays no part: a gap in our own mapping must not hand an audited year to a plan.
+        A table that is only a part of a statement (a revenue split) is left to the line-by-line choice."""
+        ends = {"pnl": {"pbt", "pat"}, "bs": {"total_assets", "total_equity_and_liabilities"}}
+        by_id, row_map = fsa.by_id(), row_map or {}
+
+        def is_plan(t) -> bool:
+            est = any(p.endswith("E") for p in t.periods)
+            return t.classification == "projections" or (est and any(p.endswith("A") for p in t.periods))
+        source_of = {f"{t.file}|{t.sheet or t.page}": (t.file, is_plan(t)) for t in fin_tables}
+        key_source = {r.key: (t.file, is_plan(t)) for t in fin_tables for r in t.rows}
+        seen: dict[tuple, set[str]] = defaultdict(set)         # (statement, year, source) -> what it has
+        for t in fin_tables:
+            for r in t.rows:
+                li = by_id.get((row_map.get(r.key).fsa_id if row_map.get(r.key) else None) or "")
+                if li is None:
+                    continue
+                for p, v in r.values.items():
+                    if not v:
+                        continue
+                    has = seen[(li.statement, p[2:4], source_of[f"{t.file}|{t.sheet or t.page}"])]
+                    if li.id in ends[li.statement]:
+                        has.add("end")
+                    if li.statement == "pnl" and li.section == "income":
+                        has.add("revenue")
+                    if li.section in ("cogs", "operating_expenses"):
+                        has.add("cost")
+                    if li.section.endswith("_assets") and not li.is_subtotal:
+                        has.add("assets")
+                    if li.statement == "bs":
+                        has.add("bs")
+        choice: dict[tuple[str, str], tuple] = {}
+        whole: dict[tuple[str, str], set] = defaultdict(set)
+        for (stmt, yr, src), has in seen.items():
+            detailed = {"revenue", "cost"} <= has if stmt == "pnl" else "assets" in has
+            # a plan is a source even when it gives only some lines; a reported table must be a statement
+            if not (detailed or "end" in has or src[1]):
+                continue
+            whole[(stmt, yr)].add(src)
+            rank = (0 if detailed and not src[1] else 1 if detailed else 2 if not src[1] else 3)
+            choice[(stmt, yr)] = min(choice.get((stmt, yr), (9,)), (rank,))
+        left_out: dict[tuple[str, str], set[str]] = defaultdict(set)
         for fid, per in raw_inputs.items():
             stmt = by_id[fid].statement if fid in by_id else None
             for p in list(per):
-                if (stmt, p[2:4]) not in reported:
+                at = (stmt, p[2:4])
+                if at not in choice:
                     continue
-                keep = [e for e in per[p] if getattr(e[3], "key", None) not in plan_rows
-                        and getattr(e[3], "group", None) not in plan_groups]
-                if len(keep) < len(per[p]):
-                    dropped[stmt].add(f"FY{p[2:4]}")
-                    if keep:
-                        per[p] = keep
+                best = choice[at][0]
+                keep = []
+                for e in per[p]:
+                    src = key_source.get(getattr(e[3], "key", None)) or source_of.get(getattr(e[3], "group", None))
+                    if src is None or src not in whole[at]:
+                        keep.append(e)                 # a part of a statement
+                        continue
+                    has = seen[(stmt, p[2:4], src)]
+                    detailed = {"revenue", "cost"} <= has if stmt == "pnl" else "assets" in has
+                    if (0 if detailed and not src[1] else 1 if detailed else 2 if not src[1] else 3) == best:
+                        keep.append(e)
                     else:
-                        del per[p]
-        for stmt, years in sorted(dropped.items()):
-            notes.append(f"Plan figures for {', '.join(sorted(years))} not used in the "
-                         f"{'P&L' if stmt == 'pnl' else 'balance sheet'}: the reported statements cover "
+                        left_out[(stmt, "Plan" if src[1] else "Summary")].add(f"FY{p[2:4]}")
+                if keep:
+                    per[p] = keep
+                else:
+                    del per[p]
+        for (stmt, what), years in sorted(left_out.items()):
+            why = "the reported statements cover" if what == "Plan" else "a statement with its cost and asset lines covers"
+            notes.append(f"{what} figures for {', '.join(sorted(years))} not used in the "
+                         f"{'P&L' if stmt == 'pnl' else 'balance sheet'}: {why} "
                          f"{'that year' if len(years) == 1 else 'those years'}.")
+
+    # ------------------------------------------------------------------ totals and lines that fit nowhere
+    @staticmethod
+    def _count_once(t, row_map) -> set[str]:
+        """A total and its parts never both feed the FSA. Totals are proved from the figures, whatever the label
+        ("Net sales" = three product lines). The parts are used, being the detail; the total is used when a part
+        has no FSA line, or when a deduction turns a gross figure into it (gross sales, less tax, net sales).
+        Lines an analyst has placed are left as they are. Returns the keys of the rows set aside."""
+        by_id = fsa.by_id()
+        aside: set[str] = set()
+
+        def li(i):
+            d = row_map.get(t.rows[i].key)
+            return by_id.get(d.fsa_id or "") if d else None
+        results = {i for i, r in enumerate(t.rows) if reconcile.RESULT_LABEL.match(r.label)
+                   or (li(i) is not None and li(i).is_subtotal)}
+        found = reconcile.proven_totals(t.rows, 0.5, results)
+        for tot in found:
+            head = li(tot.row)
+            if head is None or head.is_subtotal:
+                continue
+            same = [i for i in tot.parts if li(i) is not None and li(i).section == head.section]
+            if not same or any(li(i) is not None and li(i).section != head.section for i in tot.parts) and not tot.net:
+                continue
+            use_total = tot.net or len(same) < len(tot.parts)
+            label = t.rows[tot.row].label
+            for i in (tot.parts if use_total else [tot.row]):
+                d = row_map[t.rows[i].key]
+                if d.method == "user":
+                    continue
+                d.fsa_id, d.is_subtotal, d.confidence = mapper.IGNORE, False, "medium"
+                aside.add(t.rows[i].key)
+                d.reasoning = (f"Already inside '{label}', which is used." if use_total else
+                               f"Equals the sum of the {len(tot.parts)} lines beside it, which are used.")
+        proved = {t.rows[x].key for tot in found for x in (tot.row, *tot.parts)}
+        for r in t.rows:
+            d = row_map.get(r.key)
+            x = by_id.get(d.fsa_id or "") if d else None
+            if r.said_total and r.key not in proved and x is not None and not x.is_subtotal and d.method != "user" \
+                    and any(li(i) is not None and li(i).section == x.section and t.rows[i] is not r
+                            for i in range(len(t.rows))):
+                d.confidence = "low"
+                d.reasoning = "Looks like a total, but the lines beside it do not add up to it. " + (d.reasoning or "")
+        return aside
+
+    @staticmethod
+    def _total_as_line(t, row_map) -> None:
+        """A total whose parts are not in the table ("Total employee cost" in a plan) is that line, when it
+        names one FSA line and nothing else in the table feeds it. A total of mixed lines names none."""
+        by_id = fsa.by_id()
+        taken = {row_map[r.key].fsa_id for r in t.rows if r.key in row_map}
+        hint = t.classification if t.classification in ("pnl", "bs") else None
+        for r in t.rows:
+            d = row_map.get(r.key)
+            if d is None or d.method != "none" or not reconcile.TOTAL_LABEL.match(r.label):
+                continue
+            name = re.sub(r"^\s*(?:sub[\s-]?)?total\s*(?:of\s+)?[:\-]?\s*", "", r.label, flags=re.I)
+            if re.fullmatch(r"(?:other |operating )?(?:expenses?|expenditure|costs?|income|assets|liabilities)\W*", name, re.I):
+                continue
+            m = mapper.deterministic_match(name, hint, {})
+            li = by_id.get(m.fsa_id) if m else None
+            if li is None or li.is_subtotal or li.id in taken:
+                continue
+            d.fsa_id, d.method, d.confidence, d.statement = li.id, m.method, "medium", li.statement
+            d.reasoning = f"Only the total is given in this table; used as {li.label}."
+            taken.add(li.id)
+
+    @staticmethod
+    def _place_leftovers(t, row_map, aside: set[str]) -> None:
+        """A line that fits no single FSA row ("Deposits, deferred tax and long-term provisions") but is needed
+        for the client's own printed total goes to the 'other' row of its section, marked for review. Proved from
+        the figures: the lines already placed fall short of the total by exactly it."""
+        by_id = fsa.by_id()
+
+        def li(r):
+            d = row_map.get(r.key)
+            return by_id.get(d.fsa_id or "") if d else None
+        placed = {r.key: li(r) for r in t.rows}
+        loose = [(i, r) for i, r in enumerate(t.rows)
+                 if placed[r.key] is None and r.values and row_map.get(r.key) and row_map[r.key].method == "llm"
+                 and not reconcile.TOTAL_LABEL.match(r.label) and not reconcile.RESULT_LABEL.match(r.label)
+                 and r.key not in aside]
+        if not loose:
+            return
+
+        def home(i, r) -> str | None:
+            """The 'other' row for row i, from its headings, its wording and the lines printed next to it."""
+            near = sorted(((abs(j - i), j) for j, x in enumerate(t.rows)
+                           if placed[x.key] is not None and not placed[x.key].is_subtotal))
+            by_heading = [placed[t.rows[j].key] for _, j in near if t.rows[j].heading == r.heading]
+            beside = by_heading or [placed[t.rows[j].key] for _, j in near]
+            if not beside or beside[0].statement == "pnl":
+                return "other_expenses" if beside and fsa.is_expense(beside[0].id) else None
+            words = f"{r.section} {r.heading}".lower()
+            side = ("liabilities" if "liabilit" in words and "asset" not in words else
+                    "assets" if "asset" in words and "liabilit" not in words else
+                    "assets" if beside[0].section.endswith("assets") else "liabilities")
+            text = f"{r.section} {r.label}".lower()
+            if re.search(r"non[\s-]?current|long[\s-]?term", text):
+                return f"other_non_current_{side}"
+            if re.search(r"\bcurrent|short[\s-]?term|held for sale", text):
+                return f"other_current_{side}"
+            pos = next((x.section for x in beside if x.section.endswith(side)), "")
+            return f"other_non_current_{side}" if pos.startswith("non_current") else f"other_current_{side}"
+
+        def short_by(target, members) -> dict[str, float]:
+            out = {}
+            for p, v in target.values.items():
+                parts = [abs(x.values[p]) if placed[x.key].statement == "pnl" else x.values[p]
+                         for x in members if x.values.get(p) is not None]
+                out[p] = abs(v) - abs(sum(parts))
+            return out
+        homes = {r.key: home(i, r) for i, r in loose}
+        targets = []
+        funding = {"equity", "non_current_liabilities", "current_liabilities"}
+        assets = next((r for r in t.rows if placed[r.key] is not None and placed[r.key].id == "total_assets"), None)
+        for i, r in enumerate(t.rows):
+            s = placed[r.key]
+            if (s is None and assets is not None and any(r.values.values()) and r.values.keys() == assets.values.keys()
+                    and reconcile.TOTAL_LABEL.match(r.label)
+                    and all(reconcile.close(v, assets.values[p], 0.5) for p, v in r.values.items())):
+                # "Total funding", "Total sources": a total equal to total assets in every year is the other side
+                targets.append((r, [x for x in t.rows if placed[x.key] is not None and not placed[x.key].is_subtotal
+                                    and placed[x.key].section in funding], funding))
+            elif s is not None and s.is_subtotal and s.statement == "bs":
+                secs = {"total_assets": {"non_current_assets", "current_assets"},
+                        "total_equity_and_liabilities": funding
+                        }.get(s.id, {s.section})
+                if s.id in ("total_assets", "total_equity_and_liabilities") or s.id == f"total_{s.section}":
+                    targets.append((r, [x for x in t.rows if placed[x.key] is not None and not placed[x.key].is_subtotal
+                                        and placed[x.key].section in secs], secs))
+            elif re.match(r"^\s*total\s+(?:operating\s+)?(?:expenses?|expenditure|costs?)\b", r.label, re.I):
+                targets.append((r, [x for x in t.rows[:i] if placed[x.key] is not None
+                                    and not placed[x.key].is_subtotal and fsa.is_expense(placed[x.key].id)], {"operating_expenses"}))
+        for target, members, secs in targets:
+            cands = [r for _, r in loose if homes[r.key] in by_id and by_id[homes[r.key]].section in secs
+                     and (row_map[r.key].fsa_id not in by_id)]
+            gap = short_by(target, members)
+            for group in ([cands] if cands else []) + [[c] for c in cands if len(cands) > 1]:
+                hit = [p for p, g in gap.items() if any(r.values.get(p) for r in group)
+                       and reconcile.close(g, sum(abs(r.values.get(p, 0.0)) if by_id[homes[r.key]].statement == "pnl"
+                                                  else r.values.get(p, 0.0) for r in group), 0.5)]
+                if not hit:
+                    continue
+                for r in group:
+                    d, to = row_map[r.key], by_id[homes[r.key]]
+                    d.fsa_id, d.statement, d.confidence = to.id, to.statement, "low"
+                    d.reasoning = (f"No row of its own on GT's sheet. '{target.label}' adds up only with it, so it is "
+                                   f"on {to.label}.")
+                break
 
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod
@@ -1226,12 +1594,25 @@ class DataEntryAgent(Agent):
                 else:
                     pending.append(row)
             if pending:
-                for row, (fid, conf, why, method) in zip(pending, self._llm_map(ctx, t, pending, notes, state)):
+                for row, (fid, conf, why, method) in zip(pending, self._llm_map(
+                        ctx, t, pending, notes, state, outline=self._outline(t, row_map))):
                     d = self._keep_section(row, self._decision(row, t, fid, method, conf, why, hint))
                     row_map[row.key] = d
                     decisions.append(d)
+            self._total_as_line(t, row_map)
+            self._place_leftovers(t, row_map, self._count_once(t, row_map))
         mapper.save_client_memory(state.deal.client, learned)
         return decisions, row_map
+
+    @staticmethod
+    def _outline(t, row_map) -> str:
+        """Every row label of the table in order, with the FSA line already settled: sent with each batch, so a
+        row is read against the whole table (its totals above all), not only against its own batch."""
+        out = []
+        for r in t.rows[:400]:
+            d = row_map.get(r.key)
+            out.append(f"- {r.label[:80]}" + (f" -> {d.fsa_id}" if d and d.fsa_id in fsa.by_id() else ""))
+        return "\n".join(out)
 
     @staticmethod
     def _keep_section(row: SourceRow, d: MappingDecision) -> MappingDecision:
@@ -1270,13 +1651,13 @@ class DataEntryAgent(Agent):
             sample=(f"{first[0]}: {first[1]:,.2f}" if first else None))
 
     def _llm_map(self, ctx, t: SourceTable, rows: list[SourceRow], notes: list[str], state,
-                 allowed_ids: set[str] | None = None, context: str = ""):
+                 allowed_ids: set[str] | None = None, context: str = "", outline: str = ""):
         from ppa.llm import budget
         from ppa.llm.provider import LLMError, LLMRequest, PolicyDenied
         from ppa.agents.data_entry.schema import RowMapping
         chunks = budget.batches(rows, RowMapping)
         if len(chunks) > 1:       # one reply stays under the output budget: map the rows in bounded batches
-            return [m for chunk in chunks for m in self._llm_map(ctx, t, chunk, notes, state, allowed_ids, context)]
+            return [m for chunk in chunks for m in self._llm_map(ctx, t, chunk, notes, state, allowed_ids, context, outline)]
         if allowed_ids is not None:
             allowed = [li for li in fsa.catalog() if li.id in allowed_ids]
         else:
@@ -1293,9 +1674,13 @@ class DataEntryAgent(Agent):
                 head = f"{sec} › {head}"
             lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '—'} | "
                          f"after: {r.next_label or '—'} | {vals}")
-        content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)})\n\n"
+        content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)}; "
+                   f"unit: {t.unit_evidence or t.unit or 'not stated'})\nTitle: {t.title[:200]}\n"
+                   + (f"Column headings: {t.heads[:400]}\n" if t.heads else "")
+                   + (f"Whose figures: {t.owner}\n" if t.owner else "") + "\n"
                    + (f"{context}\n\n" if context else "") +
-                   f"Canonical list:\n{canon}\n\nSource rows to map:\n" + "\n".join(lines))
+                   f"Canonical list:\n{canon}\n\nSource rows to map:\n" + "\n".join(lines)
+                   + (f"\n\nThe whole table, in order, for context only:\n{outline}" if outline else ""))
         fallback = [("unmapped" if not re.match(r"^\s*(total|profit|loss)", r.label, re.I) else "unmapped",
                      "low", "Not matched by synonyms; model unavailable.", "none") for r in rows]
         if ctx.llm is None:
@@ -1315,6 +1700,8 @@ class DataEntryAgent(Agent):
                 self._model_failures = []
             self._model_failures.append((t.where, str(exc)[:200]))
             return fallback
+        if res.data.table_is == "not_a_statement" and allowed_ids is None:
+            self._rejected.add(t.where)
         valid = {li.id for li in allowed}
         by_row = {m.row: m for m in res.data.mappings}
         out = []
@@ -1349,6 +1736,20 @@ class DataEntryAgent(Agent):
         for group, vs in votes.items():
             if len(vs) >= 2 and sum(1 for v in vs if v < 0) > len(vs) / 2:
                 flips[group] = True
+        # one tax line alone cannot vote: the client's own profit before and after tax says which way it goes
+        def line(fid):
+            return next((r for r in t.rows if (d := row_map.get(r.key)) and d.fsa_id == fid), None)
+        before, after = line("pbt"), line("pat")
+        taxes = [r for r in t.rows if (d := row_map.get(r.key)) and d.fsa_id in ("current_tax", "deferred_tax_expense")]
+        if before and after and taxes and not flips.get("_expenses"):
+            ways = []
+            for p in before.values:
+                tax = sum(r.values.get(p, 0.0) for r in taxes)
+                if p in after.values and tax:
+                    b, a = before.values[p], after.values[p]
+                    ways.append(reconcile.close(b + tax, a, 0.5) and not reconcile.close(b - tax, a, 0.5))
+            if ways and all(ways):
+                flips["tax"] = True
         if flips.get("_expenses") is None:
             flips.pop("_expenses", None)
         return flips

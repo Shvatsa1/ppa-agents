@@ -783,6 +783,7 @@ def _parse_list(text: str) -> list[float] | None:
 
 
 def _read_customers(state, ctx, notes):
+    from ppa.intake import reading
     from ppa.intake.customers import read_customer_file
     fye_month = 3
     if state.deal.fiscal_year_end and "-" in state.deal.fiscal_year_end:
@@ -791,33 +792,29 @@ def _read_customers(state, ctx, notes):
         except ValueError:
             fye_month = 3
     found = []
-    for record, sheets in _customer_sources(state):
+    for record in state.files:
+        if record.kind not in ("excel", "csv") or record.role not in ("customer_list", "client_data"):
+            continue
         path = ctx.inputs.path(record.name)
         if not path.exists():
             notes.append(f"{record.original_name} is not in the upload folder.")
             continue
         try:
-            read = read_customer_file(path, record.original_name, fye_month=fye_month, sheets=sheets)
+            chosen = reading.customer_sheets(state, record, ctx, "wacc", notes)
+            if not chosen:
+                continue
+            read = read_customer_file(path, record.original_name, fye_month=fye_month, sheets=chosen[0],
+                                      **reading.customer_skips(chosen[1]))
         except Exception as exc:
             notes.append(f"Could not read {record.original_name}: {type(exc).__name__}: {exc}")
             continue
-        if read.found:
-            found.append(read)
-    return found
-
-
-def _customer_sources(state):
-    out = []
-    for record in state.files:
-        if record.kind not in ("excel", "csv"):
+        if unclear := reading.unchecked_columns(chosen[1], read):
+            notes.append(f"{record.original_name}: not used: it is not clear that {', '.join(unclear)} holds amounts.")
             continue
-        if record.role == "customer_list":
-            out.append((record, None))
-        elif record.role == "client_data":
-            sheets = [s.name for s in record.sheets if s.classification == "customer_list"]
-            if sheets:
-                out.append((record, sheets))
-    return out
+        if read.found:
+            found.append((record, read, reading.company_of(chosen[1].values())))
+    own = reading.target_files(state, {r.name: (r.original_name, company) for r, _, company in found}, "wacc", notes)
+    return [read for record, read, _ in found if record.name in own]
 
 
 def _doc_pages(state, ctx):

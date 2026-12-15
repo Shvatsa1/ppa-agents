@@ -32,7 +32,7 @@ from ppa.agents.customer_relationships import tools
 from ppa.agents.customer_relationships.schema import LayoutGuess, PairJudgement
 from ppa.excel import attrition_cr
 from ppa.intake import names as names_mod
-from ppa.intake import units
+from ppa.intake import reading, units
 from ppa.state.models import CheckResult, DealState, Question, SourceRef, Val
 
 PROMPT = Path(__file__).with_name("prompt.md")
@@ -99,20 +99,18 @@ class CustomerRelationshipsAgent(Agent):
     description = "Customer-wise revenue → merged customer list → GT's Attrition sheet and CR inputs."
 
     # ------------------------------------------------------------------ inputs
-    @staticmethod
-    def customer_sources(state: DealState) -> list[tuple[object, list[str] | None]]:
-        """(FileRecord, sheets or None for the whole file)."""
+    def customer_sources(self, state: DealState, ctx: RunContext, notes: list[str],
+                         questions: list[Question]) -> list[tuple]:
+        """(FileRecord, sheets or None for the whole file, {sheet: what the table check found})."""
         out = []
         for f in state.files:
-            if f.kind not in ("excel", "csv"):
-                continue
-            if f.role == "customer_list":
-                out.append((f, None))
-            elif f.role == "client_data":
-                sheets = [s.name for s in f.sheets if s.classification == "customer_list"]
-                if sheets:
-                    out.append((f, sheets))
-        return out
+            if f.kind in ("excel", "csv") and f.role in ("customer_list", "client_data"):
+                found = reading.customer_sheets(state, f, ctx, self.name, notes, questions)
+                if found:
+                    out.append((f, *found))
+        own = reading.target_files(state, {f.name: (f.original_name, reading.company_of(checked.values()))
+                                           for f, _, checked in out}, self.name, notes, questions)
+        return [x for x in out if x[0].name in own]
 
     def precheck(self, state: DealState) -> str | None:
         return None                                   # missing inputs become questions in run()
@@ -126,7 +124,9 @@ class CustomerRelationshipsAgent(Agent):
         notes: list[str] = []
         prev = (state.intangibles or {}).get(NAME) or {}
 
-        sources = self.customer_sources(state)
+        sources = self.customer_sources(state, ctx, notes, questions)
+        if not sources and questions:          # a file is held: the question about it is the one to answer
+            return AgentResult(questions=questions, notes=notes, stopped=True)
         if not sources:
             questions.append(Question(
                 id=_qid("no_customer_file"), agent=self.name, field_path="files", blocking=True,
@@ -142,7 +142,8 @@ class CustomerRelationshipsAgent(Agent):
         file_info: list[dict] = []
         dropped: list[dict] = []
         blocked_by_model = False
-        for f, sheets in sources:
+        for f, sheets, checked in sources:
+            skips = reading.customer_skips(checked)
             path = ctx.inputs.path(f.name)
             if not path.exists():
                 notes.append(f"{f.original_name}: file missing from the upload folder.")
@@ -152,13 +153,35 @@ class CustomerRelationshipsAgent(Agent):
                 fx_q = _qid("fx", f.name)
                 fx_rate = _number(answers.get(fx_q) or "")
                 home = base_unit.split("_")[0]
-                read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate)
+                read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips)
+                if where := reading.unchecked_columns(checked, read):
+                    hold_q = reading.question_id("columns", f.name, tools.file_digest(path))
+                    if answers.get(hold_q) != reading.USE:
+                        notes.append(f"{f.original_name}: not used: it is not clear that {', '.join(where)} holds amounts.")
+                        if hold_q not in answers:
+                            questions.append(Question(
+                                id=hold_q, agent=self.name, field_path="files", blocking=False,
+                                options=[reading.USE, reading.LEAVE],
+                                text=f"{f.original_name} was not used: it is not clear that {', '.join(where)} holds "
+                                     "sales amounts. Use it?"))
+                        continue
+                if read.amount_options:       # two amounts a year, and the file does not say which is net of tax
+                    col_q = _qid("amount_column", f.name, tools.file_digest(path))
+                    options = [f"{h} ({x:,.2f})" for h, x in read.amount_options]
+                    if answers.get(col_q) in options:
+                        skips["amount_column"] = options.index(answers[col_q])
+                        read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips)
+                    else:
+                        questions.append(Question(
+                            id=col_q, agent=self.name, field_path="files", blocking=False, options=options,
+                            text=f"{f.original_name} gives more than one amount a year. Which column is revenue net "
+                                 "of tax? The first is used until you answer."))
                 amb_q = _qid("reading", f.name, tools.file_digest(path))
                 flip = _chosen(answers.get(amb_q), [AMBIG_KEEP, AMBIG_FLIP]) == AMBIG_FLIP
                 if flip and any(a["row"] is None for a in read.ambiguous):
                     first = read
                     read = tools.read_customer_file(
-                        path, f.original_name, sheets=sheets, home=home, fx=fx_rate,
+                        path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips,
                         include_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "excluded"},
                         exclude_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "kept"})
                     read.ambiguous = first.ambiguous

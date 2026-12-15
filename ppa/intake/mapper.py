@@ -25,6 +25,8 @@ def normalise_label(label: str) -> str:
     t = re.sub(r"\(\s*(?:refer\s+)?note\s*[\w.]+\s*\)|\bnote\s*\d+[\w.]*", " ", t)
     t = re.sub(r"^\s*(?:\(?[ivxlc]+\)|\(?[a-z]\)|\d+(?:\.\d+)*[.)]?|[-•*])\s+", "", t)   # numbering
     t = re.sub(r"^(?:less|add)\s*[:\-]\s*", "", t)
+    # a rate quoted in the name ("tax @ 25%", "interest (9.5%)") does not change what the line is
+    t = re.sub(r"(?:@|\bat\b)\s*\d+(?:\.\d+)?\s*%|\(\s*@?\s*\d+(?:\.\d+)?\s*%\s*\)", " ", t)
     t = t.replace("&", " and ")
     t = re.sub(r"[^a-z0-9 ]+", " ", t)
     return re.sub(r"\s+", " ", t).strip()

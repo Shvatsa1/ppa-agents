@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from ppa.intake import units
+from ppa.intake import columns, units
 from ppa.intake.periods import parse_period
 
 TOTAL_START = re.compile(r"^\s*(sub\s*-?\s*total|grand\s*total)\b", re.I)
@@ -112,6 +112,8 @@ class CustomerRead:
     ambiguous: list[dict] = field(default_factory=list)
     held: list[CustomerRow] = field(default_factory=list)  # rows excluded by default, includable on answer
     sheets_excluded: list[dict] = field(default_factory=list)   # {sheet, evidence, ambiguous}
+    # two amount columns a year and no word on which is net of tax: [(heading, total of the latest year)]
+    amount_options: list[tuple[str, float]] = field(default_factory=list)
     no_rate: list[str] = field(default_factory=list)       # row currencies with no exchange rate in the file
 
 
@@ -221,19 +223,49 @@ def _numbers_below(grid, hrow: int, c: int) -> int:
     return sum(1 for row in grid[hrow + 1:] if c < len(row) and parse_number(row[c]) is not None)
 
 
-def _best_columns(grid, hrow: int, cols: dict[int, int], mixed: bool) -> dict[int, int]:
+def _number(v) -> bool:
+    return parse_number(v) is not None
+
+
+def _heads(grid, hrow: int, cols) -> dict[int, str]:
+    first = min(cols, default=0)
+    return {c: columns.heading(grid, hrow, c, first, _number) for c in cols}
+
+
+def _amount_options(grid, hrow: int, cols: dict[int, int]) -> list[tuple[str, float]]:
+    """The amount columns of the latest year, when the headings leave more than one and do not say which is net of
+    tax. A billed and a converted amount are not such a choice: the currency column settles it."""
+    heads = _heads(grid, hrow, cols)
+    fy = max(cols.values(), default=None)
+    cs = columns.money_columns([c for c, y in cols.items() if y == fy], heads)
+    if len(cs) < 2 or any(CONVERTED_HEAD.search(heads[c]) for c in cs):
+        return []
+    sums = [sum(parse_number(r[c]) or 0.0 for r in grid[hrow + 1:] if c < len(r) and parse_number(r[c]) is not None)
+            for c in cs]
+    if min(_numbers_below(grid, hrow, c) for c in cs) == 0 or all(_close(sums[0], x) for x in sums[1:]):
+        return []
+    return [(heads[c], x) for c, x in zip(cs, sums)]
+
+
+def _best_columns(grid, hrow: int, cols: dict[int, int], mixed: bool, nth: int | None = None) -> dict[int, int]:
     """One column per year. A year can have two: the amount as billed and the same amount converted. The first
     is used unless it is mostly empty; in a file with a currency column, the converted one when it is filled."""
     by_year: dict[int, list[int]] = {}
     for c, fy in cols.items():
         by_year.setdefault(fy, []).append(c)
     out = {}
+    heads = _heads(grid, hrow, cols)
     for fy, cs in by_year.items():
+        cs = columns.money_columns(cs, heads)       # never a quantity; net of tax before gross
+        if not cs:
+            continue
         n = {c: _numbers_below(grid, hrow, c) for c in cs}
         top = max(n.values())
         pick = next((c for c in cs if n[c] >= 0.5 * top), cs[0])
         if mixed:
             pick = next((c for c in cs if CONVERTED_HEAD.search(_text(grid[hrow][c])) and n[c] >= 0.9 * top), pick)
+        if nth is not None and nth < len(cs):
+            pick = cs[nth]                           # the consultant's answer
         out[pick] = fy
     return dict(sorted(out.items()))
 
@@ -296,7 +328,7 @@ def _unit_from(texts: list[str]) -> str | None:
     return units.detect_unit([t for t in texts if t])
 
 
-def _find_wide(grid: list[list], fye_month: int):
+def _find_wide(grid: list[list], fye_month: int, nth: int | None = None, options: list | None = None):
     """(header row index, {col: fy}, [skipped headers]) with at least two distinct full actual years, best in
     the first 30 rows. Part-year (9M, H1, Q1, YTD) and budget / projected columns are skipped, not read."""
     best = (None, {}, [])
@@ -317,10 +349,15 @@ def _find_wide(grid: list[list], fye_month: int):
             cols[c] = fy
         # a header's year cells head columns of amounts; a data row whose cells merely contain years (an
         # invoice number "INV/2024-25/001", a Year column) heads columns of more periods and text
+        cols = columns.spread(grid, r, cols, _number, lambda v: bool(_period_of_header(v, fye_month)))
         cols = {c: fy for c, fy in cols.items() if _heads_amounts(grid, r, c, fye_month)}
         if len(set(cols.values())) >= 2 and len(set(cols.values())) > len(best[1]):
             mixed = any(isinstance(v, str) and CCY_HEAD.match(v) for v in row)
-            best = (r, _best_columns(grid, r, cols, mixed), skipped)
+            picked = _best_columns(grid, r, cols, mixed, nth)
+            if picked:
+                if options is not None:
+                    options[:] = [] if mixed else _amount_options(grid, r, cols)
+                best = (r, picked, skipped)
     return best
 
 
@@ -793,7 +830,11 @@ def _single_year(grid, sheet, fye_month):
         if len(set(cols.values())) != 1:
             continue
         mixed = any(isinstance(v, str) and CCY_HEAD.match(v) for v in row)
-        (acol, fy), = _best_columns(grid, r, cols, mixed).items()
+        picked = _best_columns(grid, r, columns.spread(grid, r, cols, _number,
+                                                       lambda v: bool(_period_of_header(v, fye_month))), mixed)
+        if len(picked) != 1:
+            continue
+        (acol, fy), = picked.items()
         ccol = _customer_col(grid, r, set(cols))
         if ccol is not None and _numbers_below(grid, r, acol):
             return fy, r, ccol, acol
@@ -896,14 +937,42 @@ def sheet_relations(sheet_rows: dict[str, list[CustomerRow]], doubtful: set | No
                       f"{len(sheet_rows[coarse])} rows match that sheet's rows")
                 out.append({"sheet": coarse, "other": fine, "evidence": ev, "ambiguous": True})
             excluded.add(coarse)
-    return out
+    return out + _sums_of_sheets({k: v for k, v in sheet_rows.items() if v and k not in excluded})
+
+
+def _sums_of_sheets(sheet_rows: dict[str, list[CustomerRow]]) -> list[dict]:
+    """A sheet whose yearly totals equal several other sheets added together (a state-wise page over two product
+    pages) is the same revenue again. The side with fewer rows is not read. Two years or more must agree."""
+    from itertools import combinations
+    totals = {k: _totals(v) for k, v in sheet_rows.items()}
+    for a, ta in totals.items():
+        years = [y for y, v in ta.items() if abs(v) > 1e-9]
+        others = [k for k in totals if k != a and not PART_YEAR.search(k)]
+        if len(years) < 2 or len(others) > 8:
+            continue
+        for n in range(len(others), 1, -1):
+            for group in combinations(others, n):
+                if not all(_close(ta.get(y, 0.0), sum(totals[g].get(y, 0.0) for g in group))
+                           for y in set(ta).union(*(totals[g] for g in group))):
+                    continue
+                parts = ", ".join(f"'{g}'" for g in group)
+                figures = ", ".join(f"FY{y} {ta[y]:,.2f}" for y in sorted(years)[:6])
+                if len(sheet_rows[a]) > sum(len(sheet_rows[g]) for g in group):
+                    return [{"sheet": g, "other": a, "ambiguous": False, "evidence":
+                             f"with {parts} together its yearly totals equal those of '{a}' ({figures})"} for g in group]
+                return [{"sheet": a, "other": group[0], "ambiguous": False, "evidence":
+                         f"its yearly totals equal those of {parts} added together ({figures}): the same revenue "
+                         "presented again"}]
+    return []
 
 
 # ----------------------------------------------------------------------------- entry point
 def read_customer_file(path: Path, original_name: str | None = None, fye_month: int = 3,
                        sheets: list[str] | None = None, include_sheets: set[str] | None = None,
                        exclude_sheets: set[str] | None = None, home: str = "INR",
-                       fx: float | None = None) -> CustomerRead:
+                       fx: float | None = None, skip_columns: dict[str, set[int]] | None = None,
+                       skip_rows: dict[str, set[int]] | None = None,
+                       amount_column: int | None = None) -> CustomerRead:
     """`home`: the deal's currency; amounts a currency column marks as foreign are converted to it at the
     file's own rate, else at `fx` (the consultant's). `include_sheets` / `exclude_sheets`: the consultant's answer to the per-file question, reversing the
     default for sheets the figures did not settle."""
@@ -919,7 +988,18 @@ def read_customer_file(path: Path, original_name: str | None = None, fye_month: 
         if not grid:
             continue
         sheet_ref = None if path.suffix.lower() == ".csv" else sheet
-        hrow, ycols, skipped = _find_wide(grid, fye_month)
+        # what the table check found: columns that are not amounts, rows that are not sales to customers
+        for c in (skip_columns or {}).get(sheet, ()):
+            for row in grid:
+                if c < len(row):
+                    row[c] = None
+        for r in (skip_rows or {}).get(sheet, ()):
+            if 0 < r <= len(grid) and any(_number(v) for v in grid[r - 1]):
+                label = next((_text(v) for v in grid[r - 1] if isinstance(v, str) and not _number(v)), "")
+                read.dropped.append(Dropped(name, sheet_ref, r, label, "not a sale to an outside customer"))
+                grid[r - 1] = [None] * len(grid[r - 1])
+        hrow, ycols, skipped = _find_wide(grid, fye_month, amount_column, options := [])
+        read.amount_options = read.amount_options or options
         top = [_text(v) for row in grid[:12] for v in row if isinstance(v, str)]
         if hrow is not None:
             ccol = _customer_col(grid, hrow, set(ycols))
