@@ -263,7 +263,8 @@ class DataEntryAgent(Agent):
                     raw_inputs[li.fallback_input][period].extend(entries)
                     pushed.add((li.fallback_input, period))
 
-        self._no_actuals_after_valuation(raw_inputs, state.deal.valuation_date, notes)
+        from ppa.state.dates import effective_valuation_date
+        self._no_actuals_after_valuation(raw_inputs, effective_valuation_date(state)[0], notes)
         self._one_source_per_year(fin_tables, raw_inputs, notes, row_map)
         self._lease_lines_counted_once(raw_inputs, notes)
 

@@ -78,6 +78,8 @@ class ConsiderationFvAgent(Agent):
         }
         questions = part_a["questions"] + part_b["questions"]
         notes = part_a["notes"] + part_b["notes"]
+        if provisional:
+            notes.append(f"The valuation date {date_text} is provisional.")
         if compared["status"] == "fail":
             notes.append(compared["message"])
         return AgentResult(updates={"consideration_fv": payload}, questions=questions, notes=notes)

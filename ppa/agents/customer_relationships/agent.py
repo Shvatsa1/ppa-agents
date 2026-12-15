@@ -123,6 +123,10 @@ class CustomerRelationshipsAgent(Agent):
         answers = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
+        from ppa.state.dates import effective_valuation_date
+        valuation_text, provisional = effective_valuation_date(state)
+        if provisional:
+            notes.append(f"The valuation date {valuation_text} is provisional.")
         prev = (state.intangibles or {}).get(NAME) or {}
 
         sources = self.customer_sources(state, ctx, notes, questions)
