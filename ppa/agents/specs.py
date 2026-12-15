@@ -340,7 +340,7 @@ SPECS: list[AgentSpec] = [
         reads=["files", "supporting", "financials", "intangibles.customer_relationships",
                "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end", "consideration"],
         writes=["intangibles.customer_contracts"],
-        required=["financials", "deal.fiscal_year_end"],
+        required=["financials"],
         purpose="Order-book revenue and the remaining term of signed customer contracts.",
         responsibilities=[
             "Read the order book and signed statements of work.",
@@ -359,7 +359,7 @@ SPECS: list[AgentSpec] = [
             In("SPA closing date", "agent:spa_reader", "consideration", "ISO date", False),
             In("Base unit", "deal", "deal.base_unit", "", False),
             In("Currency", "deal", "deal.currency", "", False),
-            In("Fiscal year-end", "deal", "deal.fiscal_year_end", "MM-DD", True),
+            In("Fiscal year-end", "deal", "deal.fiscal_year_end", "MM-DD", False),
         ],
         outputs=[
             Out("Customer contracts", "intangibles.customer_contracts", "order book and rows",

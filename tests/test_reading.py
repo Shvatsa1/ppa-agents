@@ -57,7 +57,7 @@ def deal(tmp_path, monkeypatch):
         store.create_deal(DealMeta(id="d", name="Example", base_unit="INR_mn"))
         add_local_file("d", tmp_path / "book.xlsx")
         with store.edit("d") as st:
-            st.files[0].role = role
+            st.files[0].role, st.files[0].role_set_by = role, "user"
         return asked
     return make
 

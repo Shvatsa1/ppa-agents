@@ -184,12 +184,16 @@ def test_merge_map_reused_and_rejections_remembered(customer_files, cr_llm):
     assert "confirmed_previous" in statuses and "rejected_previous" in statuses
 
 
-def test_customer_file_is_read_without_the_financial_statements(customer_files, cr_llm):
-    """Neither waits for the other: the split is read alone, and its share of revenue appears once both exist."""
+def test_customer_file_waits_for_financial_periods(customer_files, cr_llm):
+    """Customer history runs after Data Entry provides periods for the shared valuation-date fallback."""
     from ppa.agents.customer_relationships.coverage import revenue_coverage
     d = "cr-alone"
     store.create_deal(DealMeta(id=d, name="Synthetic", client="client-cr-alone", base_unit="INR_mn"))
     add_local_file(d, customer_files["per_sheet"], role="customer_list")          # in crore; the deal is in million
+    st = _run(d)
+    assert st.agents["customer_relationships"].status == "blocked"
+    with store.edit(d) as s:
+        s.financials.periods_actual = [f"FY{str(y)[2:]}A" for y in TOTAL]
     st = _run(d)
     assert st.agents["customer_relationships"].status == "done" and _cr(st)["years"] == sorted(TOTAL)
     assert revenue_coverage(st) == []

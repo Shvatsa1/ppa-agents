@@ -796,6 +796,10 @@ class DataEntryAgent(Agent):
                 interim.pop(key, None)
             table.interim = interim
             table.periods = [p for p in table.periods if not p.startswith("I:")] + list(interim)
+            for iso in interim.values():
+                message = f"Statement column {iso} was kept as interim, not a full year."
+                if message not in notes:
+                    notes.append(message)
         return tables
 
     # ------------------------------------------------------------------ what counts as a statement
