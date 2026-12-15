@@ -28,6 +28,10 @@ class SourceTabs:
         return any(r.get("file") == file and r.get("sheet") == sheet and
                    r.get("kind") in ("pnl", "bs", "notes") for r in self.records)
 
+    def _version(self, file, sheet):
+        return next((int(r.get("version") or 1) for r in self.records
+                     if r.get("file") == file and r.get("sheet") == sheet), 1)
+
     def add_statement_tables(self):
         from openpyxl.styles import Font, PatternFill
         from openpyxl.utils import get_column_letter
@@ -88,12 +92,12 @@ class SourceTabs:
             if sheet not in values:
                 return None
             src = values[sheet]
-            prefix = "FS_v1 " if self._is_statement(file, sheet) else "Client "
+            prefix = f"FS_v{self._version(file, sheet)} " if self._is_statement(file, sheet) else "Client "
             title = (prefix + re.sub(r"[\\/:*?\[\]]", "_", sheet))[:31]
             index = 2
             name = title
             while name.casefold() in {t.casefold() for t in self.workbook.sheetnames}:
-                name = f"{title} {index}"
+                name = f"{title[:27]} {index}"
                 index += 1
             dst = self.workbook.create_sheet(name)
             for row in src.iter_rows():

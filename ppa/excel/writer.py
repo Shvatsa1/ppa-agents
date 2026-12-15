@@ -414,7 +414,7 @@ def _build_missing_totals(ws, stmt: str, rows: dict[str, int], cols: list[int], 
             report.completed.append(f"{ws.title}!{L}{r}")
 
 
-def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
+def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | None = None) -> WriteReport:
     """GT's workbook + a Master Data sheet. FSA input cells become SUMIFS links to Master Data, so the FSA
     sheets always equal the client lines listed there. Nothing in GT's sheets is moved, renamed or
     restyled; only input cells (never formulas), the first-year cell and the revenue segment labels."""
@@ -437,8 +437,9 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
     # Master Data: one column per period, in GT's order (actuals, then projections)
     from ppa.excel.source_tabs import SourceTabs
     source_tabs = SourceTabs(wb, state, upload_dir)
-    md = _master_sheet(wb, state, masters, periods, keys, source_tabs)
+    md = _master_sheet(wb, state, masters, periods, keys)
     source_tabs.add_statement_tables()
+    _link_master_values(md, masters, periods, source_tabs)
     col_of_period = {p: 6 + i for i, p in enumerate(periods)}
     have = defaultdict(set)              # fsa id -> periods with a figure in Master Data
     for r in masters:
@@ -493,6 +494,26 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
                     continue
                 cell.value = name
                 report.renamed.append(f"{ws.title}!{cell.coordinate}")
+    _write_tallies(state, wb, source_tabs, actual, report)
+    linked = 0
+    total_figures = 0
+    for row in masters:
+        for p, val in (row.get("values") or {}).items():
+            if val is None: continue
+            total_figures += 1
+            refs = row.get("value_sources", {}).get(p, [])
+            formula = source_tabs.formula(refs, val)
+            if formula: linked += 1
+            elif refs:
+                report.notes.append(f"{row.get('label', 'Client line')} ({p}) stayed typed: source cell did not match after unit conversion.")
+    report.notes.append(f"Client table links: {linked}/{total_figures} figures ({linked / max(total_figures, 1):.1%}).")
+    if previous is not None and previous.exists():
+        old = load_workbook(previous, data_only=False)
+        from ppa.excel.attrition_cr import copy_sheet_whole
+        for old_ws in old.worksheets:
+            if old_ws.title.startswith("FS_v1 ") and old_ws.title not in wb.sheetnames:
+                copy_sheet_whole(old_ws, wb, old_ws.title)
+        old.close()
     wb.save(out_path)
     # store each formula's result too, so previews and Protected View show figures instead of 0
     from ppa.excel import calc
@@ -503,6 +524,113 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
     except Exception as exc:                       # the formulas are intact either way; Excel recalculates on open
         report.notes.append(f"Could not store formula results ({type(exc).__name__}); open in desktop Excel.")
     return report
+
+
+def _link_master_values(ws, masters, periods, source_tabs):
+    for i, row in enumerate(masters, 1):
+        r = MASTER_FIRST_ROW - 1 + i
+        for j, period in enumerate(periods):
+            value = (row.get("values") or {}).get(period)
+            if value is None: continue
+            formula = source_tabs.formula((row.get("value_sources") or {}).get(period, []), value)
+            if formula:
+                ws.cell(r, 6 + j).value = formula
+
+
+def _client_total(masters: list[dict], kind: str, period: str):
+    patterns = {
+        "pat": re.compile(r"\bprofit\b.*\b(?:year|period)\b|\bprofit after tax\b|\bnet profit\b", re.I),
+        "total_assets": re.compile(r"\btotal\s+assets\b", re.I),
+        "total_equity_liabilities": re.compile(r"\btotal\s+(?:equity\s*(?:and|&)\s*liabilit|liabilit\s*(?:and|&)\s*equity)", re.I),
+    }
+    rows = [m for m in masters if m.get("role") == "total" and m.get("statement") ==
+            ("pnl" if kind == "pat" else "bs") and patterns[kind].search(m.get("label", ""))]
+    if kind == "pat":
+        rows = [m for m in rows if not re.search(r"comprehensive|other comprehensive|non.controlling", m.get("label", ""), re.I)]
+        rows.sort(key=lambda m: (0 if re.search(r"profit for (the )?year", m.get("label", ""), re.I) else 1))
+    return next((m for m in rows if period in (m.get("values") or {})), None)
+
+
+def _write_tallies(state, wb, source_tabs, periods, report):
+    """Add checks to the explicitly blank GT cells and record their outcomes in deal state."""
+    from ppa.intake import fsa
+    fin = state.financials
+    rows_by_id = {}
+    for stmt in ("pnl", "bs"):
+        ws = wb[SHEET_NAMES[stmt]]
+        rows_by_id.update(_row_index(ws, stmt, 10, {}))
+    results = []
+    mapping = (("pat", "pnl", "pat", "PAT check", "pat"),
+               ("total_assets", "bs", "total_assets", "Total assets check", "total_assets"),
+               ("total_equity_liabilities", "bs", "total_equity_and_liabilities",
+                "Total equity and liabilities check", "total_equity_liabilities"))
+    for key, stmt, fsa_id, row_label, client_key in mapping:
+        ws = wb[SHEET_NAMES[stmt]]
+        fsa_row = rows_by_id.get(fsa_id)
+        check_row = None
+        if key == "pat":
+            check_row = next((r for r in range(1, ws.max_row + 1)
+                              if mapper.normalise_label(str(ws.cell(r, 2).value or "")) == "pat check"), None)
+        else:
+            check_row = ws.max_row + 1
+            ws.cell(check_row, 2, row_label)
+        for p in periods:
+            pcol = _period_columns(ws, 10, list(periods), [], report).get(p)
+            client = _client_total(fin.master_rows or [], client_key, p)
+            if client is None or not fsa_row or not pcol or not check_row:
+                results.append({"check": key, "period": p, "fsa": None, "client": None, "diff": None,
+                                "status": "not_checked", "client_cell": "", "likely": []})
+                continue
+            cell = ws.cell(check_row, pcol)
+            if key == "pat" and cell.value is not None:
+                # Template inputs are allowed only when blank; preserve any GT content.
+                continue
+            refs = client.get("value_sources", {}).get(p, [])
+            client_formula = source_tabs.formula(refs, client["values"][p])
+            if not client_formula:
+                results.append({"check": key, "period": p, "fsa": None, "client": client["values"][p],
+                                "diff": None, "status": "not_checked", "client_cell": "", "likely": []})
+                continue
+            fsa_cell = ws.cell(fsa_row, pcol).coordinate
+            client_expr = client_formula[1:]
+            cell.value = f"={fsa_cell}-({client_expr})"
+            cell.number_format = NUM_FMT
+            client_loc = source_tabs.statement_cells.get((refs[0].get("file") if refs else None,
+                         refs[0].get("sheet") if refs else None, refs[0].get("page") if refs else None,
+                         refs[0].get("cell") if refs else None))
+            client_cell = f"{client_loc[0].title}!{client_loc[0].cell(client_loc[1], client_loc[2]).coordinate}" if client_loc else ""
+            calc = fsa.compute_subtotals({fid: value.value for fid, val in fin.historicals.items()
+                                          if (value := val.get(p)) is not None})
+            fsa_value = calc.get(fsa_id)
+            client_value = client["values"][p]
+            diff = None if fsa_value is None else fsa_value - client_value
+            factors = [abs(x.get("multiplier") or 1) for x in refs]
+            tolerance = min(0.001 * abs(client_value), 0.5 * (sum(factors) or 1))
+            status = "not_checked" if diff is None else ("pass" if abs(diff) <= tolerance else "fail")
+            results.append({"check": key, "period": p, "fsa": fsa_value, "client": client_value,
+                            "diff": diff, "status": status, "client_cell": client_cell, "likely": []})
+    for check in {x["check"] for x in results}:
+        failed = [x for x in results if x["check"] == check and x["status"] == "fail"]
+        if not failed: continue
+        stmt = "pnl" if check == "pat" else "bs"
+        candidates = [(i, r) for i, r in enumerate(fin.master_rows or [], 1)
+                      if r.get("role") == "unused" and r.get("statement") == stmt]
+        target = {x["period"]: abs(x["diff"]) for x in failed}
+        tolerances = {x["period"]: min(0.001 * abs(x["client"] or 0), 0.5) for x in failed}
+        likely = []
+        for n, (i, row) in enumerate(candidates):
+            groups = [[(i, row)]]
+            groups.extend([[(i, row), (j, other)] for j, other in candidates[n + 1:]])
+            for group in groups:
+                if all(abs(sum(abs((r.get("values") or {}).get(p, 0)) for _, r in group) - amount)
+                       <= tolerances[p] + 1e-9 for p, amount in target.items()):
+                    likely.append({"rows": [f"{r.get('label')}|{r.get('sources')}" for _, r in group],
+                                   "labels": [r.get("label") for _, r in group]})
+                    if len(likely) >= 20: break
+            if len(likely) >= 20: break
+        for row in results:
+            if row["check"] == check and row["status"] == "fail": row["likely"] = likely
+    fin.tallies = results
 
 
 def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str], keys: dict[str, str], source_tabs=None):

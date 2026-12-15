@@ -509,7 +509,7 @@ def model_template(state, upload_dir: Path) -> Path:
 
 
 def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
-                   include_attrition: bool = True):
+                   include_attrition: bool = True, previous: Path | None = None):
     """Data Entry's sheets and Attrition on the template, in memory.
 
     No calculation settings, no save, and no stored formula results. `export_model` saves this;
@@ -531,7 +531,7 @@ def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
         if MASTER in de_wb.sheetnames:
             copy_sheet_whole(de_wb[MASTER], wb, MASTER)
         for sheet in de_wb.worksheets:
-            if sheet.title.startswith("Src - "):
+            if sheet.title == "Client data >>" or sheet.title.startswith(("FS_v", "Client ", "Src - ")):
                 if sheet.title in wb.sheetnames:
                     raise ValueError(f"Source sheet name conflicts with the model template: {sheet.title}")
                 copy_sheet_whole(sheet, wb, sheet.title)
@@ -549,6 +549,12 @@ def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
                 rep["notes"].append(why)
     else:
         rep["notes"].append("No Data Entry workbook yet: FSA sheets in the model are blank.")
+    if previous is not None and previous.exists():
+        old = load_workbook(previous, data_only=False)
+        for sheet in old.worksheets:
+            if sheet.title.startswith("FS_v1 ") and sheet.title not in wb.sheetnames:
+                copy_sheet_whole(sheet, wb, sheet.title)
+        old.close()
 
     # 4. Attrition and Inputs_v2
     customers = wbin.get("customers") or []
@@ -578,13 +584,14 @@ def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
 
 
 def export_model(state, upload_dir: Path, out_path: Path, de_output: Path | None, *,
-                 include_attrition: bool = True, before_save=None) -> dict:
+                 include_attrition: bool = True, before_save=None, previous: Path | None = None) -> dict:
     """Write the full model file. Returns a report dict (written cells, copies, notes).
 
     `before_save(wb, rep)`, when given, runs after Data Entry's sheets and Attrition are in place and
     before the calculation settings and the save.
     """
-    wb, rep = build_workbook(state, upload_dir, de_output, include_attrition=include_attrition)
+    wb, rep = build_workbook(state, upload_dir, de_output, include_attrition=include_attrition,
+                             previous=previous)
     if before_save is not None:
         before_save(wb, rep)
 

@@ -127,7 +127,7 @@ class MappingDecision(BaseModel):
     source: SourceRef
     source_label: str
     fsa_id: str | None                          # None = unmapped; "ignore" = deliberately skipped
-    method: Literal["client_memory", "synonym", "fuzzy", "llm", "user", "none"]
+    method: Literal["client_memory", "synonym", "schedule_iii", "fuzzy", "llm", "user", "none"]
     confidence: Confidence
     reasoning: str | None = None
     status: Status = "suggested"

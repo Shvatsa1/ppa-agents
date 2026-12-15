@@ -416,7 +416,7 @@ class DataEntryAgent(Agent):
                                             for t in segment_tables})) + "), for reference; not added to the FSA.")
         statement_tables = [self._table_record(t, next((f.fs_version for f in state.files
                                                          if f.original_name == t.file), 1))
-                            for t in [*fin_tables, *note_tables]]
+                            for t in [*fin_tables, *note_tables] if t.classification in ("pnl", "bs", "notes")]
         note_gaps = []
         for split in split_views:
             if split.get("status") == "kept":
@@ -1431,7 +1431,8 @@ class DataEntryAgent(Agent):
                     subs.append((sub, self._decision(sub, blk.table, fid, method, conf,
                                                      f"{blk.ref} of '{row.label}': {why}", li.statement)))
                     continue
-                m = mapper.deterministic_match(sub.label, li.statement, memory)
+                m = mapper.deterministic_match(sub.label, li.statement, memory,
+                                               getattr(sub, "section", "") or sub.heading)
                 if m and (m.method == "client_memory" or m.fsa_id in allowed):
                     seen[sk] = (m.fsa_id, m.confidence, m.reasoning, m.method)
                     subs.append((sub, self._decision(sub, blk.table, m.fsa_id, m.method, m.confidence,
@@ -1607,7 +1608,8 @@ class DataEntryAgent(Agent):
                         row_map[row.key] = d
                         decisions.append(d)
                         continue
-                m = mapper.deterministic_match(label_key, hint, memory) if label_key else None
+                m = mapper.deterministic_match(label_key, hint, memory,
+                                               getattr(row, "section", "") or row.heading) if label_key else None
                 if m is None and hint in ("pnl", None) and row.key in exceptional:
                     # a line printed under the statement's 'Exceptional item(s)' heading is that exceptional item
                     m = mapper.Match("exceptional_items", "synonym", "high",
@@ -1711,7 +1713,9 @@ class DataEntryAgent(Agent):
                    + (f"Column headings: {t.heads[:400]}\n" if t.heads else "")
                    + (f"Whose figures: {t.owner}\n" if t.owner else "") + "\n"
                    + (f"{context}\n\n" if context else "") +
-                   f"Canonical list:\n{canon}\n\nSource rows to map:\n" + "\n".join(lines)
+                   f"Canonical list:\n{canon}\n\n"
+                   + self._schedule_context(t, rows, allowed_ids)
+                   + "Source rows to map:\n" + "\n".join(lines)
                    + (f"\n\nThe whole table, in order, for context only:\n{outline}" if outline else ""))
         fallback = [("unmapped" if not re.match(r"^\s*(total|profit|loss)", r.label, re.I) else "unmapped",
                      "low", "Not matched by synonyms; model unavailable.", "none") for r in rows]
@@ -1746,6 +1750,19 @@ class DataEntryAgent(Agent):
             else:
                 out.append(("unmapped", "low", f"Model suggested unknown id '{m.fsa_id}'.", "llm"))
         return out
+
+    @staticmethod
+    def _schedule_context(t, rows, allowed_ids):
+        sections = {mapper.schedule_section(getattr(r, "section", "") or r.heading, t.classification)
+                    for r in rows}
+        sections.discard(None)
+        lines = []
+        for section in sorted(sections):
+            for item in mapper.schedule_items(t.classification, section):
+                if allowed_ids is not None and item.get("fsa_id") not in allowed_ids:
+                    continue
+                lines.append(f"{item['label']} | {item['section']} | {item['fsa_id']}")
+        return "Schedule III reference (use only when the statement section fits):\n" + "\n".join(lines) + "\n\n" if lines else ""
 
     @staticmethod
     def _sign_flips(t: SourceTable, row_map: dict[str, MappingDecision]) -> dict[str, bool]:

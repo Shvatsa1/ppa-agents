@@ -1,0 +1,44 @@
+# Schedule III, Companies Act 2013, Division II. Generic label map to GT FSA lines.
+version: 1
+items:
+  - {label: Revenue from operations, aliases: [Revenue from operations], statement: pnl, section: income, fsa_id: revenue_from_operations}
+  - {label: Other income, aliases: [Other income], statement: pnl, section: income, fsa_id: other_income}
+  - {label: Cost of materials consumed, aliases: [Materials consumed], statement: pnl, section: cogs, fsa_id: cogs}
+  - {label: Purchases of stock in trade, aliases: [Purchases of stock-in-trade], statement: pnl, section: cogs, fsa_id: cogs}
+  - {label: Changes in inventories of finished goods, work-in-progress and stock-in-trade, aliases: [Changes in inventories], statement: pnl, section: cogs, fsa_id: cogs}
+  - {label: Employee benefits expense, aliases: [Employee benefit expense], statement: pnl, section: operating_expenses, fsa_id: employee_costs}
+  - {label: Finance costs, aliases: [Finance cost], statement: pnl, section: finance, fsa_id: finance_costs}
+  - {label: Depreciation and amortisation expense, aliases: [Depreciation and amortization], statement: pnl, section: d_and_a, fsa_id: d_and_a}
+  - {label: Other expenses, aliases: [Other expenses], statement: pnl, section: operating_expenses, fsa_id: other_expenses}
+  - {label: Profit before exceptional items and tax, aliases: [Profit before exceptional items and tax], statement: pnl, section: profit, fsa_id: pbt}
+  - {label: Exceptional items, aliases: [Exceptional item], statement: pnl, section: profit, fsa_id: exceptional_items}
+  - {label: Profit before tax, aliases: [Profit before tax], statement: pnl, section: profit, fsa_id: pbt}
+  - {label: Current tax, aliases: [Current tax expense], statement: pnl, section: tax, fsa_id: current_tax}
+  - {label: Deferred tax, aliases: [Deferred tax expense], statement: pnl, section: tax, fsa_id: deferred_tax_expense}
+  - {label: Profit for the year, aliases: [Profit for the period], statement: pnl, section: profit, fsa_id: pat}
+  - {label: Property, plant and equipment, aliases: [Property plant and equipment], statement: bs, section: non_current_assets, fsa_id: ppe}
+  - {label: Capital work-in-progress, aliases: [Capital work in progress], statement: bs, section: non_current_assets, fsa_id: cwip}
+  - {label: Investment property, aliases: [Investment properties], statement: bs, section: non_current_assets, fsa_id: investment_properties}
+  - {label: Goodwill, aliases: [Goodwill], statement: bs, section: non_current_assets, fsa_id: goodwill_existing}
+  - {label: Other intangible assets, aliases: [Intangible assets], statement: bs, section: non_current_assets, fsa_id: intangible_assets}
+  - {label: Non-current investments, aliases: [Long term investments], statement: bs, section: non_current_assets, fsa_id: non_current_investments}
+  - {label: Deferred tax assets, aliases: [Deferred tax asset], statement: bs, section: non_current_assets, fsa_id: deferred_tax_assets}
+  - {label: Long-term loans and advances, aliases: [Long term loans and advances], statement: bs, section: non_current_assets, fsa_id: long_term_loans_and_advances}
+  - {label: Other non-current assets, aliases: [Other non current assets], statement: bs, section: non_current_assets, fsa_id: other_non_current_assets}
+  - {label: Inventories, aliases: [Inventory], statement: bs, section: current_assets, fsa_id: inventories}
+  - {label: Current investments, aliases: [Short term investments], statement: bs, section: current_assets, fsa_id: current_investments}
+  - {label: Trade receivables, aliases: [Trade debtors], statement: bs, section: current_assets, fsa_id: trade_receivables}
+  - {label: Cash and cash equivalents, aliases: [Cash equivalents], statement: bs, section: current_assets, fsa_id: cash_and_cash_equivalents}
+  - {label: Bank balances other than cash and cash equivalents, aliases: [Other bank balances], statement: bs, section: current_assets, fsa_id: cash_and_cash_equivalents}
+  - {label: Short-term loans and advances, aliases: [Short term loans and advances], statement: bs, section: current_assets, fsa_id: short_term_loans_and_advances}
+  - {label: Other current assets, aliases: [Other current assets], statement: bs, section: current_assets, fsa_id: other_current_assets}
+  - {label: Equity share capital, aliases: [Share capital], statement: bs, section: equity, fsa_id: share_capital}
+  - {label: Other equity, aliases: [Reserves and surplus], statement: bs, section: equity, fsa_id: reserves_and_surplus}
+  - {label: Long-term borrowings, aliases: [Long term borrowings], statement: bs, section: non_current_liabilities, fsa_id: long_term_borrowings}
+  - {label: Deferred tax liabilities, aliases: [Deferred tax liability], statement: bs, section: non_current_liabilities, fsa_id: deferred_tax_liabilities}
+  - {label: Other long-term liabilities, aliases: [Other long term liabilities], statement: bs, section: non_current_liabilities, fsa_id: other_non_current_liabilities}
+  - {label: Long-term provisions, aliases: [Non-current provisions], statement: bs, section: non_current_liabilities, fsa_id: long_term_provisions}
+  - {label: Short-term borrowings, aliases: [Short term borrowings], statement: bs, section: current_liabilities, fsa_id: short_term_borrowings}
+  - {label: Trade payables, aliases: [Trade creditors], statement: bs, section: current_liabilities, fsa_id: trade_payables}
+  - {label: Other current liabilities, aliases: [Current liabilities other], statement: bs, section: current_liabilities, fsa_id: other_current_liabilities}
+  - {label: Short-term provisions, aliases: [Current provisions], statement: bs, section: current_liabilities, fsa_id: short_term_provisions}

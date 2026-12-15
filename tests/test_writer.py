@@ -44,7 +44,7 @@ def test_generated_workbook_has_formulas_values_and_sources(filled_state):
     assert master_cell.data_type == "f"
     sheet, col, source_row = re.search(r"'([^']+)'!\$([A-Z]+)\$(\d+)", master_cell.value).groups()
     source = wb[sheet][f"{col}{source_row}"]
-    assert sheet.startswith("Src - ")
+    assert sheet.startswith("FS_v1 ")
     source.value *= 2
     assert linked_value(wb, "FSA -BS", f"C{r_rec}") == 320.0
 
@@ -61,7 +61,7 @@ def test_full_model_keeps_source_links(filled_state, tmp_path):
     export(state, store.upload_dir("w"), data_entry_output)
     export_model(state, store.upload_dir("w"), output, data_entry_output)
     wb = load_workbook(output)
-    assert any(name.startswith("Src - ") for name in wb.sheetnames)
+    assert any(name.startswith("FS_v1 ") for name in wb.sheetnames)
     assert linked_value(wb, "FSA -BS", "E31") == 160.0
     assert load_workbook(output, data_only=True)["FSA -BS"]["E31"].value == 160.0
 
