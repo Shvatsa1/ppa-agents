@@ -94,9 +94,9 @@ class CustomerRelationshipsAgent(Agent):
     name = NAME
     title = "Customer Attrition & Relationships"
     phase = 2
-    reads = ["files", "deal.base_unit"]
+    reads = ["files", "deal.base_unit", "financials", "supporting", "deal.valuation_date", "consideration"]
     writes = ["intangibles.customer_relationships"]
-    required = []
+    required = ["financials"]
     description = "Customer-wise revenue → merged customer list → GT's Attrition sheet and CR inputs."
 
     # ------------------------------------------------------------------ inputs
@@ -123,6 +123,10 @@ class CustomerRelationshipsAgent(Agent):
         answers = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
+        from ppa.state.dates import effective_valuation_date
+        valuation_text, provisional = effective_valuation_date(state)
+        if provisional:
+            notes.append(f"The valuation date {valuation_text} is provisional.")
         prev = (state.intangibles or {}).get(NAME) or {}
 
         sources = self.customer_sources(state, ctx, notes, questions)

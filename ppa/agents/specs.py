@@ -148,8 +148,8 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="customer_relationships", title="Customer Attrition & Relationships", phase=2,
-        reads=["files", "financials", "supporting", "deal.base_unit"],
-        writes=["intangibles.customer_relationships"], required=["financials", "supporting"],
+        reads=["files", "financials", "supporting", "deal.base_unit", "deal.valuation_date", "consideration"],
+        writes=["intangibles.customer_relationships"], required=["financials"],
         purpose="Turn the client's customer-wise revenue file (any layout) into GT's Attrition sheet, with "
                 "duplicate names merged, so the CR sheet values customer relationships by GT's formulas.",
         responsibilities=[
@@ -178,8 +178,10 @@ SPECS: list[AgentSpec] = [
             In("Customer-wise revenue", "upload:customer_list", "files", ".xlsx/.xls/.csv", False,
                "A customer sheet inside a client_data file, classified by Data Entry, is read too."),
             In("FSA total revenue by year", "agent:data_entry", "financials", "FSA P&L row 15", True),
-            In("Location of the customer list", "agent:data_entry", "supporting", "{customer_list}", True),
+            In("Location of the customer list", "agent:data_entry", "supporting", "{customer_list}", False),
             In("Base unit", "deal", "deal.base_unit", "unit code", False),
+            In("Valuation date", "deal", "deal.valuation_date", "ISO date", False),
+            In("SPA closing date", "agent:spa_reader", "consideration", "ISO date", False),
             In("Merge confirmations, threshold, attrition override, SG&A share", "analyst", None,
                "answers; Inputs_v2 C144, C145, C148", False),
         ],
@@ -303,7 +305,7 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="contributory_assets", title="Contributory Asset Charges", phase=2,
-        reads=["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date"],
+        reads=["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date", "consideration"],
         writes=["intangibles.workforce", "intangibles.contributory_assets"], required=["financials"],
         purpose="Workforce cost by grade, and the contributory asset charges the customer-relationship "
                 "calculation uses. An empty grade is reported; the template formulas are not changed.",
@@ -321,7 +323,8 @@ SPECS: list[AgentSpec] = [
             In("Financials", "agent:data_entry", "financials", "FSA grids", True),
             In("Base unit", "deal", "deal.base_unit", "", False),
             In("Currency", "deal", "deal.currency", "", False),
-            In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", False),
+            In("Valuation date", "deal", "deal.valuation_date", "ISO date", False),
+            In("SPA closing date", "agent:spa_reader", "consideration", "ISO date", False),
         ],
         outputs=[
             Out("Assembled workforce", "intangibles.workforce", "grades and value", "Appendix 2"),
@@ -338,7 +341,7 @@ SPECS: list[AgentSpec] = [
         reads=["files", "supporting", "financials", "intangibles.customer_relationships",
                "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end", "consideration"],
         writes=["intangibles.customer_contracts"],
-        required=["financials"],
+        required=["financials", "deal.fiscal_year_end"],
         purpose="Order-book revenue and the remaining term of signed customer contracts.",
         responsibilities=[
             "Read the order book and signed statements of work.",
@@ -350,10 +353,11 @@ SPECS: list[AgentSpec] = [
         inputs=[
             In("Order book", "upload:order_book", "files", "Excel", False),
             In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
-            In("Financials", "agent:data_entry", "financials", "FSA grids", False),
+            In("Financials", "agent:data_entry", "financials", "FSA grids", True),
             In("Customer relationships", "agent:customer_relationships", "intangibles.customer_relationships",
                "", False),
             In("Valuation date", "deal or derived from statements", "deal.valuation_date", "ISO date", False),
+            In("SPA closing date", "agent:spa_reader", "consideration", "ISO date", False),
             In("Base unit", "deal", "deal.base_unit", "", False),
             In("Currency", "deal", "deal.currency", "", False),
             In("Fiscal year-end", "deal", "deal.fiscal_year_end", "MM-DD", True),
@@ -371,7 +375,7 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="comparables", title="Comparables", phase=2,
-        reads=["files", "deal.valuation_date", "deal.currency", "financials", "consideration"],
+        reads=["files", "deal.valuation_date", "deal.currency", "financials", "supporting", "consideration"],
         writes=["comparables"], required=["financials"],
         purpose="Build the peer set from the analyst's Capital IQ / Bloomberg export and compute unlevered betas.",
         responsibilities=[
@@ -389,8 +393,9 @@ SPECS: list[AgentSpec] = [
             In("Peer export (Capital IQ / Bloomberg)", "upload:market_data", "files",
                ".xlsx/.csv with beta, debt, market cap, tax", False),
             In("Valuation date", "deal or derived from statements", "deal.valuation_date", "ISO date", False),
-            In("Financials", "agent:data_entry", "financials", "FSA grids", False),
+            In("Financials", "agent:data_entry", "financials", "FSA grids", True),
             In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
+            In("SPA closing date", "agent:spa_reader", "consideration", "ISO date", False),
             In("Deal currency", "deal", "deal.currency", "", False, "For currency mismatches in the export."),
             In("Target business description", "upload:client_data", "files", "Any", False,
                "For relevance of peers."),
@@ -473,13 +478,14 @@ SPECS: list[AgentSpec] = [
         inputs=[
             In("Unlevered beta, D/E", "agent:comparables", "comparables", "summary", False),
             In("Rf, ERP, size premium, CRP, IRP tables", "upload:market_data", "files", ".xlsx/.csv/.pdf", False),
-            In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", True,
+            In("Valuation date", "agent:spa_reader", "deal.valuation_date", "ISO date", False,
                "Analyst override wins."),
-            In("Revenue split by geography; tax rate", "agent:data_entry", "financials", "FSA grids", False,
+            In("Revenue split by geography; tax rate", "agent:data_entry", "financials", "FSA grids", True,
                "Geography split usually a question."),
             In("Customer relationships", "agent:customer_relationships", "intangibles.customer_relationships",
                "", False),
             In("Supporting schedules", "agent:data_entry", "supporting", "inventory", False),
+            In("SPA closing date", "agent:spa_reader", "consideration", "ISO date", False),
             In("Deal currency", "deal", "deal.currency", "e.g. INR", False,
                "Rf, ERP and CRP must be in the same currency as the cash flows."),
             In("CSRP, premiums over WACC per asset class", "analyst", None, "%", True),
@@ -558,7 +564,7 @@ SPECS: list[AgentSpec] = [
                 "with simulation settings; total consideration at fair value.",
         inputs=[
             In("Consideration components, payment dates, earn-out terms", "agent:spa_reader", "consideration",
-               "items, contingent_max, adjustments", False),
+               "items, contingent_max, adjustments", True),
             In("Valuation date", "deal or derived from statements", "deal.valuation_date", "ISO date", False),
             In("Base unit", "deal", "deal.base_unit", "", False),
             In("Currency", "deal", "deal.currency", "", False),

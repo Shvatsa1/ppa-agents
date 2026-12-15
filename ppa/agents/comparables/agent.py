@@ -40,7 +40,7 @@ class ComparablesAgent(Agent):
     title = "Comparables"
     phase = 2
     built = True
-    reads = ["files", "deal.valuation_date", "deal.currency", "financials", "consideration"]
+    reads = ["files", "deal.valuation_date", "deal.currency", "financials", "supporting", "consideration"]
     writes = ["comparables"]
     required = []
     description = "Listed peers, weekly betas and unlevered beta for the CIQ sheet."

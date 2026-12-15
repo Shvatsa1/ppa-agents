@@ -42,6 +42,8 @@ def parse_period(value, fye_month: int = 3) -> Period | None:
     if not isinstance(value, str):
         return None
     t = value.strip()
+    if t.startswith("I:"):
+        return None
     if not t or len(t) > 40:
         return None
     kind = None

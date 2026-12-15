@@ -91,7 +91,7 @@ class ContributoryAssetsAgent(Agent):
     title = "Contributory Asset Charges"
     phase = 2
     built = True
-    reads = ["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date"]
+    reads = ["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date", "consideration"]
     writes = ["intangibles.workforce", "intangibles.contributory_assets"]
     required = ["financials"]
 

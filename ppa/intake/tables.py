@@ -65,6 +65,7 @@ class SourceTable:
     unit: str | None
     unit_evidence: str | None
     periods: list[str]                    # GT labels, in source order
+    interim: dict[str, str] = field(default_factory=dict)  # I:date -> exact statement date
     rows: list[SourceRow] = field(default_factory=list)
     classification: str = "other"
     classification_confidence: str = "low"
@@ -316,9 +317,15 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
                     kinds[c] = "A" if w in ("actual", "actuals", "audited", "reported", "a") else "E"
     labels: dict[int, str] = {}
     by_label: dict[str, list[int]] = {}
+    dated_columns: dict[int, str] = {}
     seen_actual = False
     for c in sorted(pcols):
         p = pcols[c]
+        full_date = _full_date(grid[h][c])
+        if full_date:
+            dated_columns[c] = full_date
+            by_label[f"I:{full_date}"] = [c]
+            continue
         kind = p.kind or kinds.get(c)
         if kind == "A":
             seen_actual = True
@@ -414,7 +421,9 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
     if len(rows) < 2:
         return None
     return SourceTable(file=file, sheet=sheet, page=page, orientation="columns", unit=unit,
-                       unit_evidence=unit_ev, periods=list(labels.values()), rows=rows, title=title,
+                       unit_evidence=unit_ev, periods=list(labels.values()),
+                       interim={lab: lab[2:] for lab in labels.values() if lab.startswith("I:")},
+                       rows=rows, title=title,
                        footnotes=[x for x in trailing if len(x) > 12], remarks=remarks,
                        heads="; ".join(f"{lab}: {heads[c]}" for c, lab in labels.items()),
                        kinds_stated=any((pcols[c].kind or kinds.get(c)) for c in pcols))

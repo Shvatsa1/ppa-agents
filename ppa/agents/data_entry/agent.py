@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import re
 import uuid
 from collections import defaultdict
@@ -201,9 +202,17 @@ class DataEntryAgent(Agent):
         for t in fin_tables:
             unit = table_units[t.where]
             table_summaries.append({"where": t.where, "classification": t.classification, "orientation": t.orientation,
-                                    "unit": unit, "unit_evidence": t.unit_evidence, "periods": t.periods,
+                                    "unit": unit, "unit_evidence": t.unit_evidence, "periods": [p for p in t.periods if not p.startswith("I:")],
+                                    "interim": dict(t.interim),
+                                    "interim_values": {r.key: {p: v for p, v in r.values.items() if p.startswith("I:")}
+                                                       for r in t.rows if any(p.startswith("I:") for p in r.values)},
                                     "rows": len(t.rows)})
-            checks += reconcile.source_arithmetic(t, abs_tol=0.5)
+            import copy
+            annual_table = copy.deepcopy(t)
+            for annual_row in annual_table.rows:
+                annual_row.values = {p: v for p, v in annual_row.values.items() if not p.startswith("I:")}
+                annual_row.cells = {p: v for p, v in annual_row.cells.items() if not p.startswith("I:")}
+            checks += reconcile.source_arithmetic(annual_table, abs_tol=0.5)
             if unit is None:
                 continue
             flip = self._sign_flips(t, row_map)
@@ -215,6 +224,8 @@ class DataEntryAgent(Agent):
                 if li is None:
                     continue
                 for period, v in row.values.items():
+                    if period.startswith("I:"):
+                        continue
                     try:
                         val = units.convert(v, unit, base_unit)
                     except ValueError:
@@ -737,16 +748,34 @@ class DataEntryAgent(Agent):
 
     @staticmethod
     def _at_year_end(tables, deal, notes) -> list:
-        """A statement with one date, when the date is not the year-end (accounts drawn up at closing), is not
-        a year's figures and must not stand in a year's column. It is left out and named in the notes."""
-        month = int((getattr(deal, "fiscal_year_end", None) or "03-31")[:2])
-        out = []
-        for t in tables:
-            if t.one_period and t.as_at and int(t.as_at[5:7]) != month:
-                notes.append(f"{t.where} is dated {t.as_at}, which is not the company's year-end: not used as a year.")
-            else:
-                out.append(t)
-        return out
+        """Promote exact dated columns to annual periods only when they match the deal year-end."""
+        from datetime import date
+        fye = getattr(deal, "fiscal_year_end", None) or "03-31"
+        try:
+            month, day = map(int, fye.split("-"))
+        except (TypeError, ValueError):
+            month, day = 3, 31
+        for table in tables:
+            interim = dict(getattr(table, "interim", {}) or {})
+            for key, iso in list(interim.items()):
+                try:
+                    dated = date.fromisoformat(iso)
+                    annual = date(dated.year, month, day) == dated
+                except ValueError:
+                    annual = False
+                if not annual:
+                    continue
+                year = dated.year
+                period = f"FY{year % 100:02d}A"
+                for row in table.rows:
+                    if key in row.values:
+                        row.values[period] = row.values.pop(key)
+                        row.cells[period] = row.cells.pop(key, "")
+                table.periods = [period if p == key else p for p in table.periods]
+                interim.pop(key, None)
+            table.interim = interim
+            table.periods = [p for p in table.periods if not p.startswith("I:")] + list(interim)
+        return tables
 
     # ------------------------------------------------------------------ what counts as a statement
     @staticmethod
@@ -799,7 +828,7 @@ class DataEntryAgent(Agent):
                 if li is None:
                     continue
                 for p, v in r.values.items():
-                    if not v:
+                    if p.startswith("I:") or not v:
                         continue
                     has = seen[(li.statement, p[2:4], source_of[f"{t.file}|{t.sheet or t.page}"])]
                     if li.id in ends[li.statement]:
@@ -959,6 +988,8 @@ class DataEntryAgent(Agent):
         def short_by(target, members) -> dict[str, float]:
             out = {}
             for p, v in target.values.items():
+                if p.startswith("I:"):
+                    continue
                 parts = [abs(x.values[p]) if placed[x.key].statement == "pnl" else x.values[p]
                          for x in members if x.values.get(p) is not None]
                 out[p] = abs(v) - abs(sum(parts))
@@ -1067,7 +1098,7 @@ class DataEntryAgent(Agent):
                 d = row_map.get(row.key)
                 vals = {}
                 for p_, v in row.values.items():
-                    if p_ in skip:
+                    if p_.startswith("I:") or p_ in skip:
                         continue
                     try:
                         vals[p_] = round(units.convert(v, unit, base_unit), 6)
@@ -1227,7 +1258,8 @@ class DataEntryAgent(Agent):
 
         seen: dict[str, dict[str, float]] = defaultdict(dict)
         for t in tables:
-            latest = max(t.periods, key=lambda p: (p[2:4], p[-1] == "A"), default=None)
+            annual_periods = [p for p in t.periods if not p.startswith("I:")]
+            latest = max(annual_periods, key=lambda p: (p[2:4], p[-1] == "A"), default=None)
             for r in t.rows:
                 d = row_map.get(r.key)
                 li = by_id.get(d.fsa_id or "") if d else None
@@ -1308,6 +1340,8 @@ class DataEntryAgent(Agent):
                         or (d and (d.fsa_id or "").startswith("revenue"))):
                     continue
                 for p, v in r.values.items():
+                    if p.startswith("I:"):
+                        continue
                     ours = reported.get((norm(r.label), p)) if p in reported_periods else None
                     if ours is None:
                         continue
@@ -1451,6 +1485,8 @@ class DataEntryAgent(Agent):
                         subs = subs[:k]
                         break
             for p, fv in row.values.items():
+                if p.startswith("I:"):
+                    continue
                 vals = [s.values[p] for s, _ in subs if p in s.values]
                 if not vals:
                     continue
@@ -1644,7 +1680,7 @@ class DataEntryAgent(Agent):
 
     def _decision(self, row: SourceRow, t: SourceTable, fid, method, conf, why, hint) -> MappingDecision:
         li = fsa.by_id().get(fid or "")
-        first = next(iter(row.values.items()), None)
+        first = next(((p, v) for p, v in row.values.items() if not p.startswith("I:")), None)
         return MappingDecision(
             id=row.key, source=SourceRef(file=t.file, sheet=t.sheet, page=t.page,
                                          cell=row.key.rsplit("|", 1)[-1] if t.sheet else None),
@@ -1658,7 +1694,7 @@ class DataEntryAgent(Agent):
         from ppa.llm.provider import LLMError, LLMRequest, PolicyDenied
         from ppa.agents.data_entry.schema import RowMapping
         chunks = budget.batches(rows, RowMapping)
-        if len(chunks) > 1:       # one reply stays under the output budget: map the rows in bounded batches
+        if len(chunks) > 1:
             return [m for chunk in chunks for m in self._llm_map(ctx, t, chunk, notes, state, allowed_ids, context, outline)]
         if allowed_ids is not None:
             allowed = [li for li in fsa.catalog() if li.id in allowed_ids]
@@ -1667,15 +1703,40 @@ class DataEntryAgent(Agent):
                        if t.classification not in ("pnl", "bs") or li.statement == t.classification]
         canon = "\n".join(f"{li.id} | {li.label} | {li.statement} | {li.section}" + (" | subtotal" if li.is_subtotal else "")
                           for li in allowed)
+        # Answers are isolated by client and by every item of source/catalogue/prompt context that can
+        # affect the decision. Client choices are applied earlier in _map and therefore always win.
+        client = re.sub(r"[^A-Za-z0-9._-]+", "_", state.deal.client or state.deal.id).strip("._-") or state.deal.id
+        store_path = config.DATA_DIR / "clients" / client / "mapping_answers.json"
+        try:
+            saved = json.loads(store_path.read_text(encoding="utf-8")) if store_path.exists() else {}
+        except (OSError, ValueError):
+            saved = {}
+        prompt_version = hashlib.sha256(PROMPT.read_bytes()).hexdigest()
+        catalogue_version = hashlib.sha256(canon.encode("utf-8")).hexdigest()
+        def answer_key(row):
+            source = "\0".join((t.classification, mapper.normalise_label(row.label),
+                                 mapper.normalise_label(row.heading), mapper.normalise_label(getattr(row, "section", "")),
+                                 ",".join(sorted(li.id for li in allowed)), catalogue_version, prompt_version))
+            return hashlib.sha256(source.encode("utf-8")).hexdigest()
+        keys = [answer_key(row) for row in rows]
+        reused = {}
+        for i, key in enumerate(keys):
+            item = saved.get(key)
+            if isinstance(item, dict) and item.get("fsa_id") in {li.id for li in allowed} | {"unmapped", mapper.IGNORE}:
+                reused[i] = (item["fsa_id"], item.get("confidence", "low"), item.get("reasoning", ""), "llm")
+        if len(reused) == len(rows):
+            return [reused[i] for i in range(len(rows))]
+        pending_indexes = [i for i in range(len(rows)) if i not in reused]
+        pending_rows = [rows[i] for i in pending_indexes]
         lines = []
-        for i, r in enumerate(rows, 1):
+        for i, r in enumerate(pending_rows, 1):
             vals = ", ".join(f"{p}={v:,.1f}" for p, v in list(r.values.items())[:3])
-            head = r.heading or "—"
+            head = r.heading or "???"
             sec = getattr(r, "section", "")
             if sec and sec != r.heading:
-                head = f"{sec} › {head}"
-            lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '—'} | "
-                         f"after: {r.next_label or '—'} | {vals}")
+                head = f"{sec} ??? {head}"
+            lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '???'} | "
+                         f"after: {r.next_label or '???'} | {vals}")
         content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)}; "
                    f"unit: {t.unit_evidence or t.unit or 'not stated'})\nTitle: {t.title[:200]}\n"
                    + (f"Column headings: {t.heads[:400]}\n" if t.heads else "")
@@ -1683,39 +1744,58 @@ class DataEntryAgent(Agent):
                    + (f"{context}\n\n" if context else "") +
                    f"Canonical list:\n{canon}\n\nSource rows to map:\n" + "\n".join(lines)
                    + (f"\n\nThe whole table, in order, for context only:\n{outline}" if outline else ""))
-        fallback = [("unmapped" if not re.match(r"^\s*(total|profit|loss)", r.label, re.I) else "unmapped",
-                     "low", "Not matched by synonyms; model unavailable.", "none") for r in rows]
+        fallback = [("unmapped", "low", "Not matched by synonyms; model unavailable.", "none") for _ in pending_rows]
+        valid_for_store = [False] * len(pending_rows)
         if ctx.llm is None:
-            return fallback
-        self._model_calls = getattr(self, "_model_calls", 0) + 1
-        try:
-            res = ctx.llm.complete(LLMRequest(
-                agent=self.name, purpose=f"map {len(rows)} rows · {t.where}", role="mapping",
-                system_prompt_file=PROMPT, user_content=content, schema=MappingBatch,
-                cwd=ctx.llm_dir(self.name, re.sub(r"[^A-Za-z0-9]+", "_", t.where)[:60])))
-        except PolicyDenied as exc:
-            notes.append(f"Model call blocked by policy for {t.where}: {exc}. Rows left for the analyst.")
-            return fallback
-        except LLMError as exc:
-            notes.append(f"Model unavailable for {t.where} ({exc}). Rows left for the analyst.")
-            if not hasattr(self, "_model_failures"):
-                self._model_failures = []
-            self._model_failures.append((t.where, str(exc)[:200]))
-            return fallback
-        if res.data.table_is == "not_a_statement" and allowed_ids is None:
-            self._rejected.add(t.where)
-        valid = {li.id for li in allowed}
-        by_row = {m.row: m for m in res.data.mappings}
-        out = []
-        for i, _ in enumerate(rows, 1):
-            m = by_row.get(i)
-            if m is None:
-                out.append(("unmapped", "low", "Model returned no mapping for this row.", "llm"))
-            elif m.fsa_id in valid or m.fsa_id in ("unmapped", mapper.IGNORE):
-                out.append((m.fsa_id, m.confidence, m.reasoning, "llm"))
+            result = fallback
+        else:
+            self._model_calls = getattr(self, "_model_calls", 0) + 1
+            try:
+                res = ctx.llm.complete(LLMRequest(
+                    agent=self.name, purpose=f"map {len(pending_rows)} rows ?? {t.where}", role="mapping",
+                    system_prompt_file=PROMPT, user_content=content, schema=MappingBatch,
+                    cwd=ctx.llm_dir(self.name, re.sub(r"[^A-Za-z0-9]+", "_", t.where)[:60])))
+            except PolicyDenied as exc:
+                notes.append(f"Model call blocked by policy for {t.where}: {exc}. Rows left for the analyst.")
+                result = fallback
+            except LLMError as exc:
+                notes.append(f"Model unavailable for {t.where} ({exc}). Rows left for the analyst.")
+                if not hasattr(self, "_model_failures"):
+                    self._model_failures = []
+                self._model_failures.append((t.where, str(exc)[:200]))
+                result = fallback
             else:
-                out.append(("unmapped", "low", f"Model suggested unknown id '{m.fsa_id}'.", "llm"))
-        return out
+                if res.data.table_is == "not_a_statement" and allowed_ids is None:
+                    self._rejected.add(t.where)
+                valid = {li.id for li in allowed}
+                by_row = {m.row: m for m in res.data.mappings}
+                result = []
+                for i, _ in enumerate(pending_rows, 1):
+                    m = by_row.get(i)
+                    if m is None:
+                        result.append(("unmapped", "low", "Model returned no mapping for this row.", "llm"))
+                    elif m.fsa_id in valid or m.fsa_id in ("unmapped", mapper.IGNORE):
+                        result.append((m.fsa_id, m.confidence, m.reasoning, "llm"))
+                        valid_for_store[i - 1] = True
+                    else:
+                        result.append(("unmapped", "low", f"Model suggested unknown id '{m.fsa_id}'.", "llm"))
+                # Only validated model answers are persisted. Missing/invalid responses remain eligible next run.
+                for row, key, answer, valid_answer in zip(pending_rows, [keys[i] for i in pending_indexes], result, valid_for_store):
+                    fid, conf, why, method = answer
+                    if valid_answer and method == "llm":
+                        saved[key] = {"fsa_id": fid, "confidence": conf, "reasoning": why}
+                if len(saved) and any(method == "llm" for _, _, _, method in result):
+                    try:
+                        store_path.parent.mkdir(parents=True, exist_ok=True)
+                        temp = store_path.with_suffix(".tmp")
+                        temp.write_text(json.dumps(saved, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+                        temp.replace(store_path)
+                    except OSError:
+                        pass
+        mapped = dict(reused)
+        for i, item in zip(pending_indexes, result):
+            mapped[i] = item
+        return [mapped[i] for i in range(len(rows))]
 
     @staticmethod
     def _sign_flips(t: SourceTable, row_map: dict[str, MappingDecision]) -> dict[str, bool]:
