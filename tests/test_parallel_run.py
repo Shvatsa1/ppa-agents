@@ -173,3 +173,13 @@ def test_total_comprehensive_income_adds_the_profit_line_above_it():
                                   unit_evidence=None, periods=["FY26A"], rows=rows)
     assert not [c for c in source_arithmetic(statement(140.0), 0.5) if c.status == "fail"]
     assert [c for c in source_arithmetic(statement(190.0), 0.5) if c.status == "fail"]
+
+
+def test_working_notes_are_not_on_the_agent_board_but_a_blocked_reason_is():
+    from ppa.state.models import AgentState
+    store.create_deal(DealMeta(id="nt", name="nt"))
+    with store.edit("nt") as s:
+        s.agents["spa_reader"] = AgentState(status="done", notes=["row 47 not read: working note"])
+        s.agents["dcf"] = AgentState(status="blocked", notes=["Reason it could not run.", "second working note"])
+    page = TestClient(app).get("/deals/nt/panel/agents").text
+    assert "working note" not in page and "Reason it could not run." in page

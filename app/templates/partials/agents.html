@@ -9,11 +9,8 @@
       <p class="what">{{ a.plain }}</p>
       {% if a.reads_plain %}<p class="muted small" style="margin:4px 0 0">Reads: {{ a.reads_plain }}</p>{% endif %}
       {% if a.error %}<div class="callout bad" style="margin-top:10px">{{ a.error }}</div>{% endif %}
-      {% if a.notes %}
-      <ul>{% for n in a.notes[:6] %}<li>{{ n }}</li>{% endfor %}</ul>
-      {% if a.notes | length > 6 %}<details><summary class="muted small">{{ a.notes | length - 6 }} more notes</summary>
-        <ul>{% for n in a.notes[6:] %}<li>{{ n }}</li>{% endfor %}</ul></details>{% endif %}
-      {% endif %}
+      {# An agent's working notes stay in the saved deal. Only why it could not run is shown. #}
+      {% if a.status == "blocked" and a.notes %}<p class="muted small" style="margin:8px 0 0">{{ a.notes[0] }}</p>{% endif %}
     </div>
     <div class="side">
       {% if a.built %}
