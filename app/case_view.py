@@ -24,7 +24,8 @@ def match_label(method: str | None) -> str:
             "fuzzy": "Similar name", "none": "Rule", "user": "Set by analyst"}.get(method, "Rule")
 
 
-def attention_view(case_data) -> dict:
+def attention_view(case_data, decisions: dict | None = None) -> dict:
+    decisions = decisions or {}
     checks = case_data.financials.checks
     questions = [q for q in case_data.questions if not q.answer]
     names = {
@@ -62,7 +63,17 @@ def attention_view(case_data) -> dict:
         if check.period:
             item["periods"].append(check.period)
     failures = list(failures_by_cause.values())
+    for item in failures:
+        item["key"] = item["name"]
+        item["decision"] = decisions.get(item["key"])
     all_checked = bool(checks) and all(r["result"] != "Not checked" for r in rows[:-1])
     all_pass = all_checked and not failures
-    return {"fixes": failures, "questions": questions, "checks": rows, "all_pass": all_pass,
-            "nothing_to_fix": not failures and not questions}
+    with_client = [{"name": key, "reason": value.get("reason", "")}
+                   for key, value in decisions.items() if value.get("action") == "client"]
+    kept = [{"name": key, "reason": value.get("reason", "")}
+            for key, value in decisions.items() if value.get("action") == "keep"]
+    waiting = case_data.supporting.get("waiting_for_files", [])
+    return {"fixes": [item for item in failures if not item["decision"]], "questions": questions,
+            "with_client": with_client, "kept": kept, "waiting": waiting,
+            "checks": rows, "all_pass": all_pass,
+            "nothing_to_fix": not [item for item in failures if not item["decision"]] and not questions}

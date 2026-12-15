@@ -102,7 +102,7 @@ def test_pane_never_claims_pass_when_checks_are_missing_or_fail():
 
 def test_rendered_copy_has_no_internal_terms():
     paths = [APP_DIR / "templates" / "case.html", *sorted((APP_DIR / "templates" / "case").glob("*.html")),
-             APP_DIR / "static" / "workbook.js"]
+             APP_DIR / "templates" / "deals.html", APP_DIR / "static" / "workbook.js"]
     source = "\n".join(p.read_text(encoding="utf-8") for p in paths)
     fragments = re.findall(r">([^<>]+)<|textContent\s*=\s*['\"]([^'\"]+)", source)
     copy = " ".join(a or b for a, b in fragments)

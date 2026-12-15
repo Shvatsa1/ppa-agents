@@ -112,7 +112,7 @@
     } catch (error) { showDialog('Update workbook', `<p role="alert">${esc(error.message)}</p><div class="dialog-actions"><button data-close>Not now</button></div>`); }
   };
   document.addEventListener('click', async event => {
-    const target = event.target.closest('[data-action],[data-close],[data-draft],[data-confirm-download],[data-row-action],[data-row],[data-update],[data-confirm-map],[data-confirm-all]');
+    const target = event.target.closest('[data-action],[data-close],[data-draft],[data-confirm-download],[data-row-action],[data-row],[data-update],[data-confirm-map],[data-confirm-all],[data-check-action]');
     if (!target) return;
     const action = target.dataset.action;
     if (target.matches('[data-close]')) { dialog?.close(); return; }
@@ -134,6 +134,19 @@
           button.outerHTML = '<span class="badge">Confirmed</span>';
         } catch (error) { say(error.message); target.disabled = false; return; }
       }
+      return;
+    }
+    if (target.matches('[data-check-action]')) {
+      const action = target.dataset.checkAction;
+      const reason = action === 'keep' ? (window.prompt('Reason') || '').trim() : '';
+      if (action === 'keep' && !reason) return;
+      try {
+        const response = await fetch(`/deals/${encodeURIComponent(id)}/attention/decision`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, key: target.dataset.checkKey, reason }) });
+        const body = await response.json(); if (!response.ok) throw new Error(body.detail || body.message || 'The check could not be saved.');
+        location.reload();
+      } catch (error) { say(error.message); }
       return;
     }
     if (target.matches('[data-confirm-download]')) {
@@ -286,16 +299,20 @@
   const loadSheet = async name => {
     const r = await fetch(`${url}/sheet/${encodeURIComponent(name)}`);
     if (!r.ok) throw new Error((await r.json()).message || 'Could not open this sheet.');
-    return r.json();
+    const data = await r.json();
+    Object.values(data.cells || {}).forEach(cell => {
+      if (!cell.options) cell.options = cell.dropdown || cell.validation?.values || data.fsa_lines;
+    });
+    return data;
   };
   const gridData = data => {
-    const cells = {}, styles = {};
+    const cells = {}, styleIds = {}, generatedStyles = {};
     const colors = { input: '#FFFCEB', changed: '#E6DAF5', attention: '#F9D6D6', formula: '#FFFFFF' };
     const styleFor = cell => {
       const original = data.styles?.[cell.style_id] || data.styles?.[String(cell.style_id)] || {};
       const key = `${cell.style_id || 0}:${cell.flag === 'attention' ? 'attention' : cell.changed ? 'changed' : cell.kind}`;
-      if (styles[key]) return styles[key].id;
-      const id = Object.keys(styles).length + 1;
+      if (styleIds[key]) return styleIds[key];
+      const id = Object.keys(generatedStyles).length + 1;
       const font = original.font || {}, fill = original.fill || {}, alignment = original.alignment || {};
       const foreground = font.color?.rgb || font.color || '#231F20';
       const background = cell.flag === 'attention' ? colors.attention : cell.changed ? colors.changed :
@@ -304,11 +321,12 @@
         s: border[name].style === 'thin' ? 1 : border[name].style === 'medium' ? 2 : 0,
         cl: { rgb: border[name].color?.rgb || '#CCC4BD' },
       } : undefined;
-      styles[key] = { id, value: { ff: font.name || 'Arial', fs: font.sz || 10,
-        bl: !!font.b, it: !!font.i, cl: { rgb: String(foreground).replace(/^FF(?=[0-9A-F]{6}$)/i, '#') },
+      generatedStyles[id] = { ff: font.name || font.family || 'Arial', fs: font.sz || font.size || 10,
+        bl: !!(font.b ?? font.bold), it: !!(font.i ?? font.italic), cl: { rgb: String(foreground).replace(/^FF(?=[0-9A-F]{6}$)/i, '#') },
         bg: { rgb: background }, ht: alignment.horizontal === 'right' ? 3 : alignment.horizontal === 'center' ? 2 : 1,
         vt: 2, n: { pattern: cell.number_format || original.number_format || 'General' },
-        bd: { t: side('top'), b: side('bottom'), l: side('left'), r: side('right') } } };
+        bd: { t: side('top'), b: side('bottom'), l: side('left'), r: side('right') } };
+      styleIds[key] = id;
       return id;
     };
     Object.entries(data.cells || {}).forEach(([ref, cell]) => {
@@ -331,8 +349,8 @@
     const freeze = data.freeze_panes ? { xSplit: data.freeze_panes.column || 0,
       ySplit: data.freeze_panes.row || 0, startRow: data.freeze_panes.row || 0,
       startColumn: data.freeze_panes.column || 0 } : {};
-    return { id: data.name, name: data.name, cellData: cells, rowData: height, columnData: width,
-      mergeData: merges, freeze, rowCount: data.max_row || 100, columnCount: data.max_column || 20 };
+    return { sheet: { id: data.name, name: data.name, cellData: cells, rowData: height, columnData: width,
+      mergeData: merges, freeze, rowCount: data.max_row || 100, columnCount: data.max_column || 20 }, styles: generatedStyles };
   };
   const open = async name => {
     try {
@@ -349,7 +367,8 @@
           presets: [U.UniverSheetsCorePreset({ container: 'grid', toolbar: false, formulaBar: false, footer: false, contextMenu: false })] });
         book = result.univerAPI;
       }
-      book.createWorkbook({ id: data.name, name: data.name, sheetOrder: [data.name], sheets: { [data.name]: gridData(data) }, styles: data.styles || {} });
+      const rendered = gridData(data);
+      book.createWorkbook({ id: data.name, name: data.name, sheetOrder: [data.name], sheets: { [data.name]: rendered.sheet }, styles: rendered.styles });
       opened.add(name);
       document.querySelectorAll('#sheet-tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.sheet === name)));
       connectGridEvents();
@@ -376,6 +395,25 @@
     eventHooks = true;
     const event = book.Event.SelectionChanged;
     if (!event) return;
+    const beforeEdit = book.Event.BeforeSheetEditStart;
+    if (beforeEdit) book.addEvent(beforeEdit, info => {
+      const row = Number(info?.row ?? 0) + 1, col = Number(info?.column ?? 0) + 1;
+      let letters = ''; for (let n = col; n; n = Math.floor((n - 1) / 26)) letters = String.fromCharCode(65 + (n - 1) % 26) + letters;
+      const ref = `${letters}${row}`, cell = sheetData.get(active)?.cells?.[ref];
+      if (readOnly || cell?.locked || cell?.kind !== 'input') {
+        info.cancel = true; say(readOnly ? 'This workbook is locked for editing.' : cell?.locked ? 'Locked' : 'This cell is calculated.');
+        return;
+      }
+      if (Array.isArray(cell.options) && cell.options.length) {
+        info.cancel = true;
+        const options = cell.options.map(option => typeof option === 'object' ? option.value ?? option.label : option);
+        showDialog('FSA line', `<input id="fsa-search" type="search" placeholder="Search" aria-label="Search lines"><div class="fsa-options">${options.map(option => `<button type="button" data-fsa-option="${esc(option)}">${esc(option)}</button>`).join('')}</div>`);
+        dialogContent.querySelector('#fsa-search').addEventListener('input', event => dialogContent.querySelectorAll('[data-fsa-option]').forEach(button => { button.hidden = !button.textContent.toLowerCase().includes(event.target.value.toLowerCase()); }));
+        dialogContent.querySelectorAll('[data-fsa-option]').forEach(button => button.addEventListener('click', () => {
+          dialog.close(); window.caseWorkbook.save(active, ref, button.dataset.fsaOption).catch(error => say(error.message));
+        }));
+      }
+    });
     try { book.addEvent(event, info => {
       const range = info?.selections?.[0]?.range || info?.range;
       if (!range) return;
@@ -402,16 +440,22 @@
     if (changed && !book.__caseSaveHook) {
       book.__caseSaveHook = true;
       try { book.addEvent(changed, info => {
-        const ref = info?.cell || info?.range || info?.params?.cell;
-        const value = info?.value ?? info?.params?.value ?? info?.cellValue;
-        if (typeof ref === 'string' && value !== undefined) {
-          const cell = sheetData.get(active)?.cells?.[ref];
-          if (cell?.kind === 'input' && !cell.locked && !readOnly) window.caseWorkbook.save(active, ref, value).then(() => {
-            cell.value = value; cell.display = String(value); showCell(active, ref);
-          }).catch(() => {
-            const prior = cellValue(cell), range = book.getWorkbook?.(active)?.getActiveSheet?.()?.getRange?.(ref);
-            range?.setValue?.(prior);
-          });
+        const sheetName = info?.worksheet?.getName?.() || active;
+        for (const range of info?.effectedRanges || []) {
+          const startRow = range.getRow?.() ?? 0, startColumn = range.getColumn?.() ?? 0;
+          const values = range.getValues?.() || [[range.getValue?.()]];
+          for (let r = 0; r < values.length; r++) for (let c = 0; c < (values[r] || []).length; c++) {
+            let letters = ''; for (let n = startColumn + c + 1; n; n = Math.floor((n - 1) / 26)) letters = String.fromCharCode(65 + (n - 1) % 26) + letters;
+            const ref = `${letters}${startRow + r + 1}`, cell = sheetData.get(sheetName)?.cells?.[ref], value = values[r][c];
+            if (cell?.kind === 'input' && !cell.locked && !readOnly) window.caseWorkbook.save(sheetName, ref, value).then(body => {
+              if (body.cells) applyCells(sheetName, body.cells);
+              else { cell.value = value; cell.display = String(value); }
+              showCell(sheetName, ref);
+            }).catch(() => {
+              const prior = cellValue(cell), target = book.getWorkbook?.(sheetName)?.getActiveSheet?.()?.getRange?.(ref);
+              target?.setValue?.(prior);
+            });
+          }
         }
       }); } catch (_) { /* Requests stay serialized by the workbook service. */ }
     }
@@ -473,12 +517,10 @@
           event.preventDefault(); request('/redo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
             .then(() => location.reload()).catch(error => say(error.message));
         }
-        if (event.key === 'Delete') {
-          const cell = sheetData.get(active)?.cells?.[lastCell];
-          if (cell?.kind === 'input' && !cell.locked && !readOnly) {
-            event.preventDefault(); window.caseWorkbook.save(active, lastCell, null).catch(error => say(error.message));
-          }
-        }
+      });
+      grid.addEventListener('contextmenu', event => {
+        if (!sheetData.get(active)?.rows_addable) return;
+        event.preventDefault(); document.getElementById('row-actions').click();
       });
     } catch (err) { say(err.message || 'Could not load the workbook.'); }
   };

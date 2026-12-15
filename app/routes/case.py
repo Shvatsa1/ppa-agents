@@ -1,6 +1,8 @@
 """Compact case screens for the current deal state and workbook interface."""
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -35,6 +37,11 @@ def case_page(request: Request, deal_id: str, view: str = "", agent: str = "data
     selected_questions = [q for q in state.questions if not q.answer and q.agent == agent]
     result_rows = results_view(state, board)
     selected_result = next((r for r in result_rows if r["name"] == agent), None)
+    action_file = store.deal_dir(deal_id) / "screen_decisions.json"
+    try:
+        decisions = json.loads(action_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        decisions = {}
     mapping_options = fsa_option_labels(state)
     mapping_options["unmapped"] = "Not used"
     mapping_options["ignore"] = "Not used"
@@ -47,7 +54,7 @@ def case_page(request: Request, deal_id: str, view: str = "", agent: str = "data
         "match_label": match_label,
         "mapping_options": mapping_options,
         "selected_result": selected_result,
-        "attention": attention_view(state),
+        "attention": attention_view(state, decisions),
         "mappings": state.mapping_log,
         "map_confirm_count": sum(1 for m in state.mapping_log if m.confidence != "high" and m.fsa_id not in (None, "unmapped", "ignore")),
         "map_used_count": sum(1 for m in state.mapping_log if m.fsa_id and m.fsa_id not in ("unmapped", "ignore")),
@@ -59,6 +66,29 @@ def case_page(request: Request, deal_id: str, view: str = "", agent: str = "data
         "screen_css": asset("workbook.css"), "grid_css": asset("grid/univer.css"),
         "grid_js": asset("grid/univer.js"), "screen_js": asset("workbook.js"),
     })
+
+
+@router.post("/deals/{deal_id}/attention/decision")
+async def attention_decision(deal_id: str, request: Request):
+    _state(deal_id)
+    body = await request.json()
+    action, key = body.get("action"), str(body.get("key", "")).strip()
+    reason = str(body.get("reason", "")).strip()
+    if action not in ("client", "keep") or not key:
+        raise HTTPException(400, "Choose an action for this check.")
+    if action == "keep" and not reason:
+        raise HTTPException(422, "Add a reason to keep this check.")
+    path = store.deal_dir(deal_id) / "screen_decisions.json"
+    try:
+        decisions = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        decisions = {}
+    decisions[key] = {"action": action, "reason": reason}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(decisions, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(path)
+    return {"ok": True}
 
 
 @router.post("/deals/{deal_id}/build")
