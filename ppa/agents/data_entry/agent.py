@@ -76,8 +76,9 @@ class DataEntryAgent(Agent):
     FEW_QUESTIONS = True
 
     def precheck(self, state: DealState) -> str | None:
-        if not any("client_data" in f.uses and f.kind in ("excel", "csv", "pdf") for f in state.files):
-            return "Upload at least one client financials file (Excel, CSV or PDF)." + waiting(state)
+        if not any("client_data" in f.uses and f.kind in ("excel", "csv", "pdf", "word", "html")
+                   and not f.superseded_by for f in state.files):
+            return "Upload at least one client financials file (Excel, CSV, PDF or Word)." + waiting(state)
         return None
 
     # ------------------------------------------------------------------ run
@@ -95,9 +96,9 @@ class DataEntryAgent(Agent):
         read_files: list[tuple] = []                        # (file, its tables, questions about them)
         self._companies: dict[str, str] = {}                # file -> the company its tables are printed for
         read_ahead([(ctx.inputs.path(f.name), f.original_name) for f in state.files
-                    if "client_data" in f.uses and f.kind == "pdf"])
+                    if "client_data" in f.uses and f.kind == "pdf" and not f.superseded_by])
         for f in state.files:
-            if "client_data" not in f.uses or f.kind not in ("excel", "csv", "pdf"):
+            if "client_data" not in f.uses or f.kind not in ("excel", "csv", "pdf", "word", "html") or f.superseded_by:
                 continue
             try:
                 digest = hashlib.sha256(ctx.inputs.path(f.name).read_bytes()).hexdigest()
@@ -413,9 +414,22 @@ class DataEntryAgent(Agent):
             notes.append("Revenue by segment listed in Master Data as reported ("
                          + ", ".join(sorted({units.LABELS.get(t.unit or "", t.unit or "unit not stated")
                                             for t in segment_tables})) + "), for reference; not added to the FSA.")
+        statement_tables = [self._table_record(t, next((f.fs_version for f in state.files
+                                                         if f.original_name == t.file), 1))
+                            for t in [*fin_tables, *note_tables]]
+        note_gaps = []
+        for split in split_views:
+            if split.get("status") == "kept":
+                for period in split.get("kept_periods", []):
+                    vals = split.get("gap_values", {}).get(period, {})
+                    note_gaps.append({"note": split.get("note_ref"), "face_line": split.get("face_label"),
+                                      "period": period, "note_total": vals.get("note"),
+                                      "face_amount": vals.get("face"), "file": split.get("face_file"),
+                                      "page": split.get("face_page")})
         fin = Financials(historicals=hist, projections=proj, periods_actual=periods_a, periods_estimate=periods_e,
                          unit=base_unit, checks=checks, tables=table_summaries, note_splits=split_views,
-                         segment_labels=seg_plan.labels, master_rows=master)
+                         segment_labels=seg_plan.labels, master_rows=master,
+                         statement_tables=statement_tables, note_gaps=note_gaps)
         found = {k: len(v) for k, v in supporting.items() if k in SUPPORTING_TYPES and v}
         if found:
             notes.append("Supporting schedules found: " + ", ".join(
@@ -447,6 +461,14 @@ class DataEntryAgent(Agent):
             options=["Re-run now"]))
         return AgentResult(updates={"financials": empty, "mapping_log": decisions, "supporting": supporting},
                            questions=kept, notes=[stop] + notes, stopped=True)
+
+    @staticmethod
+    def _table_record(t: SourceTable, version: int) -> dict:
+        return {"file": t.file, "sheet": t.sheet, "page": t.page, "kind": t.classification,
+                "title": t.title, "note_number": None, "note_title": None, "unit": t.unit,
+                "periods": list(t.periods), "version": version,
+                "rows": [{"label": r.label, "heading": r.heading, "note": r.note,
+                          "values": dict(r.values), "cells": dict(r.cells)} for r in t.rows]}
 
     @staticmethod
     def _one_figure_per_document(by_table, statement_groups, fid, period, picks) -> list:

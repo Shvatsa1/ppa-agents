@@ -436,7 +436,9 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
 
     # Master Data: one column per period, in GT's order (actuals, then projections)
     from ppa.excel.source_tabs import SourceTabs
-    md = _master_sheet(wb, state, masters, periods, keys, SourceTabs(wb, state, upload_dir))
+    source_tabs = SourceTabs(wb, state, upload_dir)
+    md = _master_sheet(wb, state, masters, periods, keys, source_tabs)
+    source_tabs.add_statement_tables()
     col_of_period = {p: 6 + i for i, p in enumerate(periods)}
     have = defaultdict(set)              # fsa id -> periods with a figure in Master Data
     for r in masters:

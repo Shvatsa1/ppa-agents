@@ -113,6 +113,8 @@ class FileRecord(BaseModel):
     file_kind: str | None = None
     reason: str | None = None
     helps_with: str | None = None
+    fs_version: int = 1
+    superseded_by: str | None = None
 
     @property
     def uses(self) -> set[str]:
@@ -158,6 +160,10 @@ class Financials(BaseModel):
     note_splits: list[dict[str, Any]] = []      # face lines broken down from the notes to accounts
     segment_labels: dict[str, str] = {}         # revenue segment id -> the client's revenue stream name
     master_rows: list[dict[str, Any]] = []      # Master Data sheet: every client line, its FSA line, figures
+    statement_tables: list[dict[str, Any]] = []
+    note_gaps: list[dict[str, Any]] = []
+    tallies: list[dict[str, Any]] = []
+    closing_balance_sheet: dict[str, Any] | None = None
 
 
 class ConsiderationItem(BaseModel):

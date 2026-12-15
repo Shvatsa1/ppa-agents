@@ -497,6 +497,39 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
             notes.append(f"{display_name}: figures but no table with years on page(s) "
                          f"{', '.join(str(p) for p in unread[:30])}{' and others' if len(unread) > 30 else ''}.")
         tables.extend(_statements_only(read, display_name, notes))
+    elif ext == ".docx":
+        from docx import Document
+        doc = Document(str(path))
+        for i, table in enumerate(doc.tables, 1):
+            grid = [[cell.text.strip() for cell in row.cells] for row in table.rows]
+            t = extract_grid(grid, display_name, f"Table {i}", None,
+                             lambda r, c: f"table{i}!{get_column_letter(c + 1)}{r + 1}")
+            if t:
+                tables.append(_classify(t, None))
+    elif ext in (".html", ".htm"):
+        from html.parser import HTMLParser
+
+        class Tables(HTMLParser):
+            def __init__(self):
+                super().__init__(); self.tables = []; self.table = None; self.row = None; self.cell = None
+            def handle_starttag(self, tag, attrs):
+                if tag == "table": self.table = []
+                elif tag == "tr" and self.table is not None: self.row = []
+                elif tag in ("td", "th") and self.row is not None: self.cell = ""
+            def handle_data(self, data):
+                if self.cell is not None: self.cell += data
+            def handle_endtag(self, tag):
+                if tag in ("td", "th") and self.row is not None and self.cell is not None:
+                    self.row.append(re.sub(r"\\s+", " ", self.cell).strip()); self.cell = None
+                elif tag == "tr" and self.table is not None and self.row is not None:
+                    self.table.append(self.row); self.row = None
+                elif tag == "table" and self.table is not None:
+                    self.tables.append(self.table); self.table = None
+        parser = Tables(); parser.feed(path.read_text(encoding="utf-8", errors="replace"))
+        for i, grid in enumerate(parser.tables, 1):
+            t = extract_grid(grid, display_name, f"Table {i}", None,
+                             lambda r, c: f"table{i}!{get_column_letter(c + 1)}{r + 1}")
+            if t: tables.append(_classify(t, None))
     _unit_from_document(tables)
     return tables, notes
 
