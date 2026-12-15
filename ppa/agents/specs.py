@@ -336,7 +336,7 @@ SPECS: list[AgentSpec] = [
     AgentSpec(
         name="customer_contracts", title="Customer Contracts", phase=2,
         reads=["files", "supporting", "financials", "intangibles.customer_relationships",
-               "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end"],
+               "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end", "consideration"],
         writes=["intangibles.customer_contracts"],
         required=["financials"],
         purpose="Order-book revenue and the remaining term of signed customer contracts.",
@@ -371,7 +371,7 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="comparables", title="Comparables", phase=2,
-        reads=["files", "deal.valuation_date", "deal.currency", "financials", "supporting"],
+        reads=["files", "deal.valuation_date", "deal.currency", "financials", "consideration"],
         writes=["comparables"], required=["financials"],
         purpose="Build the peer set from the analyst's Capital IQ / Bloomberg export and compute unlevered betas.",
         responsibilities=[
@@ -453,7 +453,7 @@ SPECS: list[AgentSpec] = [
     ),
     AgentSpec(
         name="wacc", title="WACC", phase=2,
-        reads=["files", "deal.valuation_date", "deal.currency", "financials",
+        reads=["files", "deal.valuation_date", "deal.currency", "financials", "consideration",
                "intangibles.customer_relationships", "supporting", "comparables"],
         writes=["wacc"], required=["financials"],
         purpose="Assemble cost of equity and cost of debt inputs; the template computes WACC.",
@@ -594,7 +594,7 @@ SPECS: list[AgentSpec] = [
         name="dcf", title="DCF / BEV", phase=2,
         reads=["financials", "files", "deal.valuation_date", "deal.base_unit", "consideration",
                "consideration_fv", "comparables", "wacc"], writes=["dcf"],
-        required=["financials", "deal.valuation_date"],
+        required=["financials"],
         purpose="Business enterprise value from the projections, and the IRR implied by the price.",
         responsibilities=[
             "Write projection drivers: revenue, EBITDA, D&A, capex, change in NWC, tax (with loss carry-forward), "
