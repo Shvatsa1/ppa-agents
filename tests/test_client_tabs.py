@@ -189,9 +189,9 @@ def test_interim_balance_sheet_fills_the_ytd_column_and_stays_interim(tmp_path):
     state.deal.valuation_date = "2026-09-30"
     state.financials.statement_tables.append({"file": "interim.pdf", "sheet": None, "page": 2,
         "as_at": "2026-09-30", "kind": "bs", "title": "Balance sheet", "unit": "INR_lakh",
-        "periods": ["I:2026-09-30"], "version": 1, "rows": [{"label": "Trade receivables",
-        "heading": "Current assets", "note": None, "values": {"I:2026-09-30": 250},
-        "cells": {"I:2026-09-30": "receivables"}, "fsa_id": "trade_receivables",
+        "periods": ["FY26A"], "version": 1, "rows": [{"label": "Trade receivables",
+        "heading": "Current assets", "note": None, "values": {"FY26A": 250},
+        "cells": {"FY26A": "receivables"}, "fsa_id": "trade_receivables",
         "master_fsa_id": "trade_receivables", "client_multiplier": 0.01, "is_total": False}]})
     out = _export_gt_template(state, tmp_path, "closing")
     wb = load_workbook(out, data_only=False)

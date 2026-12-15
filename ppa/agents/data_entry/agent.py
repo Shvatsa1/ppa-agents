@@ -150,6 +150,7 @@ class DataEntryAgent(Agent):
             tables.extend(t for t in found if f.name in own or t.sheet in typed)
             questions.extend(asked if f.name in own or not found else [])
         tables = self._one_scope(tables, notes)
+        statement_tab_tables = [t for t in tables if t.classification in ("pnl", "bs", "notes")]
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
@@ -160,12 +161,22 @@ class DataEntryAgent(Agent):
         fin_tables = [t for t in tables if t.classification != "cashflow"]
         supporting = self._supporting(state)
         if not fin_tables and any(f.name not in own for f, found, _ in read_files if found):
-            return AgentResult(updates={"supporting": supporting}, questions=questions, notes=notes)
+            saved_tables = [self._table_record(t, next((f.fs_version for f in state.files
+                                                         if f.original_name == t.file), 1))
+                            for t in statement_tab_tables]
+            return AgentResult(updates={"supporting": supporting,
+                                        "financials": Financials(statement_tables=saved_tables)},
+                               questions=questions, notes=notes)
         if not fin_tables:
             questions.append(Question(id=_qid("no_tables"), agent=self.name, field_path="financials",
                                       blocking=True, text="No financial tables with year columns were found in "
                                       "the uploaded files. Which file holds the P&L and balance sheet?"))
-            return AgentResult(updates={"supporting": supporting}, questions=questions, notes=notes)
+            saved_tables = [self._table_record(t, next((f.fs_version for f in state.files
+                                                         if f.original_name == t.file), 1))
+                            for t in statement_tab_tables]
+            return AgentResult(updates={"supporting": supporting,
+                                        "financials": Financials(statement_tables=saved_tables)},
+                               questions=questions, notes=notes)
         ctx.log(f"found {len(fin_tables)} table(s): " + "; ".join(t.where for t in fin_tables))
 
         # 2. units
@@ -414,6 +425,9 @@ class DataEntryAgent(Agent):
         master += self._segment_rows(segment_tables, periods_a, periods_e)
         master += self._scenario_rows(scenario_tables, fin_tables, periods_a)
         master += explained_gaps
+        for r in master:
+            r.setdefault("key", f"{r.get('statement', 'other')}:{mapper.normalise_label(r.get('label', ''))}:"
+                         f"{r.get('sources', '')}")
         if segment_tables:
             notes.append("Revenue by segment listed in Master Data as reported ("
                          + ", ".join(sorted({units.LABELS.get(t.unit or "", t.unit or "unit not stated")
@@ -421,16 +435,15 @@ class DataEntryAgent(Agent):
         statement_tables = [self._table_record(
                                 t, next((f.fs_version for f in state.files if f.original_name == t.file), 1),
                                 row_map, table_units.get(t.where), base_unit)
-                            for t in [*fin_tables, *note_tables] if t.classification in ("pnl", "bs", "notes")]
+                            for t in statement_tab_tables if t.classification in ("pnl", "bs", "notes")]
         note_gaps = []
         for split in split_views:
-            if split.get("status") == "kept":
-                for period in split.get("kept_periods", []):
-                    vals = split.get("gap_values", {}).get(period, {})
-                    note_gaps.append({"note": split.get("note_ref"), "face_line": split.get("face_label"),
-                                      "period": period, "note_total": vals.get("note"),
-                                      "face_amount": vals.get("face"), "file": split.get("face_file"),
-                                      "page": split.get("face_page")})
+            for period in split.get("kept_periods", []):
+                vals = split.get("gap_values", {}).get(period, {})
+                note_gaps.append({"note": split.get("note_ref"), "face_line": split.get("face_label"),
+                                  "period": period, "note_total": vals.get("note"),
+                                  "face_amount": vals.get("face"), "file": split.get("face_file"),
+                                  "page": split.get("face_page")})
         fin = Financials(historicals=hist, projections=proj, periods_actual=periods_a, periods_estimate=periods_e,
                          unit=base_unit, checks=checks, tables=table_summaries, note_splits=split_views,
                          segment_labels=seg_plan.labels, master_rows=master,
@@ -455,7 +468,8 @@ class DataEntryAgent(Agent):
         stop = (f"Stopped: the model could not be reached for {n_fail} of {n_calls} mapping call(s) "
                 f"(first error: {reason}). No FSA figures were written. Re-run once the model is available.")
         empty = Financials(unit=fin.unit, tables=fin.tables, periods_actual=fin.periods_actual,
-                           periods_estimate=fin.periods_estimate)
+                           periods_estimate=fin.periods_estimate, statement_tables=fin.statement_tables,
+                           note_splits=fin.note_splits, note_gaps=fin.note_gaps)
         kept = [q for q in questions if q.id.startswith(_qid("unit"))]
         kept.append(Question(
             # a new id every run, so an answer given while the model was still down never unblocks a later run

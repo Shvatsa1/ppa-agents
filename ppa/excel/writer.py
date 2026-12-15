@@ -515,8 +515,9 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
             refs = [{**ref, "period": ref.get("period", p)} for ref in row.get("value_sources", {}).get(p, [])]
             formula = source_tabs.formula(refs, val)
             if formula: linked += 1
-            elif refs:
-                report.notes.append(f"{row.get('label', 'Client line')} ({p}) stayed typed: source cell did not match after unit conversion.")
+            else:
+                why = "source cell did not match after unit conversion" if refs else "source cell was not retained"
+                report.notes.append(f"{row.get('label', 'Client line')} ({p}) stayed typed: {why}.")
     report.notes.append(f"Client table links: {linked}/{total_figures} figures ({linked / max(total_figures, 1):.1%}).")
     if previous is not None and previous.exists():
         old = load_workbook(previous, data_only=False)
@@ -609,9 +610,10 @@ def _add_closing_balance_sheet(state):
         multiplier = float(row.get("client_multiplier") or 1.0)
         value = round(float(amount) * multiplier, 6)
         source = {"file": rec.get("file"), "sheet": rec.get("sheet"), "page": rec.get("page"),
-                  "cell": row.get("cells", {}).get(source_period), "period": key,
+                  "cell": row.get("cells", {}).get(source_period), "period": source_period,
                   "value": value, "multiplier": multiplier}
-        state.financials.master_rows.append({"statement": "bs", "fsa_id": fid if mapped else None,
+        master_key = f"bs:{mapper.normalise_label(row.get('label', ''))}:{rec.get('file')}"
+        state.financials.master_rows.append({"key": master_key, "statement": "bs", "fsa_id": fid if mapped else None,
             "label": row.get("label") or "", "heading": row.get("heading") or "",
             "sources": rec.get("file", "") + (f" p.{rec.get('page')}" if rec.get("page") else ""),
             "review": "Closing balance sheet", "role": "input" if mapped and not row.get("is_total") else "total",
@@ -643,7 +645,8 @@ def _client_total(masters: list[dict], kind: str, period: str):
     rows = [m for m in masters if m.get("role") == "total" and m.get("statement") ==
             ("pnl" if kind == "pat" else "bs") and patterns[kind].search(m.get("label", ""))]
     if kind == "pat":
-        rows = [m for m in rows if not re.search(r"comprehensive|other comprehensive|non.controlling", m.get("label", ""), re.I)]
+        rows = [m for m in rows if not re.search(
+            r"comprehensive|attributable|owners?|non.controlling|nci", m.get("label", ""), re.I)]
         rows.sort(key=lambda m: (0 if re.search(r"profit for (the )?year", m.get("label", ""), re.I) else 1))
     return next((m for m in rows if period in (m.get("values") or {})), None)
 
@@ -669,7 +672,10 @@ def _write_tallies(state, wb, source_tabs, periods, report, closing_key=None):
             check_row = next((r for r in range(1, ws.max_row + 1)
                               if mapper.normalise_label(str(ws.cell(r, 2).value or "")) == "pat check"), None)
         else:
-            check_row = ws.max_row + 1
+            last_used = max((r for r in range(1, ws.max_row + 1)
+                             if any(ws.cell(r, c).value is not None for c in range(1, ws.max_column + 1))),
+                            default=0)
+            check_row = last_used + 1
             ws.cell(check_row, 2, row_label)
         for p in periods:
             pcol = _period_columns(ws, 10, [x for x in periods if not str(x).startswith("I:")], [], report).get(p)
@@ -737,7 +743,8 @@ def _write_tallies(state, wb, source_tabs, periods, report, closing_key=None):
             for group in groups:
                 if all(abs(sum(abs((r.get("values") or {}).get(p, 0)) for _, r in group) - amount)
                        <= tolerances[p] + 1e-9 for p, amount in target.items()):
-                    likely.append({"rows": [f"{r.get('label')}|{r.get('sources')}" for _, r in group],
+                    likely.append({"rows": [r.get("key") or f"{r.get('statement')}:{mapper.normalise_label(r.get('label', ''))}:{r.get('sources')}"
+                                               for _, r in group],
                                    "labels": [r.get("label") for _, r in group]})
                     if len(likely) >= 20: break
             if len(likely) >= 20: break
