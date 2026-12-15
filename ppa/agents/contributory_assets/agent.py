@@ -117,7 +117,11 @@ class ContributoryAssetsAgent(Agent):
         if dupes:
             notes.append(f"{dupes} rows repeat an employee id already counted; the later rows were left out.")
 
-        valuation = T.parse_date(state.deal.valuation_date)
+        from ppa.state.dates import effective_valuation_date
+        date_text, provisional = effective_valuation_date(state)
+        valuation = T.parse_date(date_text)
+        if provisional:
+            notes.append(f"The valuation date {date_text} is provisional.")
         if state.deal.valuation_date and valuation is None:
             notes.append("The valuation date could not be read, so joining and exit dates were not applied.")
         include_contractors = (answers.get("contributory_assets:contractors") or "").lower().startswith("include")

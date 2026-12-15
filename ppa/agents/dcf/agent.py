@@ -30,12 +30,16 @@ class DcfAgent(Agent):
     reads = ["financials", "files", "deal.valuation_date", "deal.base_unit", "consideration",
              "consideration_fv", "comparables", "wacc"]
     writes = ["dcf"]
-    required = ["financials", "deal.valuation_date"]
+    required = ["financials"]
 
     def run(self, state, ctx) -> AgentResult:
         notes: list[str] = []
         questions: list[Question] = []
         checks: list[dict] = []
+        from ppa.state.dates import effective_valuation_date
+        valuation_text, provisional = effective_valuation_date(state)
+        if provisional:
+            notes.append(f"The valuation date {valuation_text} is provisional.")
         periods = tax.projection_periods(state.financials)
         _projection_checks(periods, questions, checks)
 
@@ -284,7 +288,8 @@ def _tax_range(tax_rate, questions, checks) -> None:
 
 def _resolve_loss(state, findings):
     answer = _answered(state, "dcf:opening_tax_loss")
-    valuation = tax.parse_valuation_date(state.deal.valuation_date)
+    from ppa.state.dates import effective_valuation_date
+    valuation = tax.parse_valuation_date(effective_valuation_date(state)[0])
     chosen, reason = tax.choose_loss(findings["losses"], valuation)
     unit = state.deal.base_unit or "INR_mn"
     notes = []

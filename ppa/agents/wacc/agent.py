@@ -99,23 +99,26 @@ class WaccAgent(Agent):
     title = "WACC"
     phase = 2
     built = True
-    reads = ["files", "deal.valuation_date", "deal.currency", "financials",
+    reads = ["files", "deal.valuation_date", "deal.currency", "financials", "consideration",
              "intangibles.customer_relationships", "supporting", "comparables"]
     writes = ["wacc"]
-    required = ["deal.valuation_date"]
+    required = []
 
     def run(self, state, ctx: RunContext) -> AgentResult:
-        as_of = _date(state.deal.valuation_date)
+        from ppa.state.dates import effective_valuation_date
+        date_text, provisional = effective_valuation_date(state)
+        as_of = _date(date_text)
         if as_of is None:
-            return AgentResult(questions=[_q(
-                "wacc:valuation_date", "deal.valuation_date",
-                "The valuation date is not set, so no market rate can be chosen.")],
-                notes=["No valuation date."])
+            questions = [] if any(q.field_path == "deal.valuation_date" for q in state.questions) else [_q(
+                "deal:valuation_date", "deal.valuation_date", "The valuation date is not set, so no market rate can be chosen.")]
+            return AgentResult(questions=questions, notes=["No valuation date."])
         cfg = load_yaml("wacc")
         policy_cfg = (load_yaml("gt_policy").get("discount_rates") or {})
         answered = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
+        if provisional:
+            notes.append(f"The valuation date {date_text} is provisional.")
         checks: list[dict] = []
         root = self._pack(questions, notes)
 

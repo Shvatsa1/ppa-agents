@@ -92,15 +92,16 @@ class CustomerContractsAgent(Agent):
     phase = 2
     built = True
     reads = ["files", "supporting", "financials", "intangibles.customer_relationships",
-             "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end"]
+             "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end", "consideration"]
     writes = ["intangibles.customer_contracts"]
-    required = ["deal.valuation_date", "deal.fiscal_year_end"]
+    required = []
     description = "Order-book revenue in the stub period, in thousands of the deal currency."
 
     def precheck(self, state: DealState) -> str | None:
-        valuation = _as_date(state.deal.valuation_date)
+        from ppa.state.dates import effective_valuation_date
+        valuation = _as_date(effective_valuation_date(state)[0])
         if valuation is None:
-            return "Needs a valuation date."
+            return None
         if not state.deal.fiscal_year_end:
             return "Needs the fiscal year-end (MM-DD)."
         if stub_window(valuation, state.deal.fiscal_year_end) is None:
@@ -111,8 +112,12 @@ class CustomerContractsAgent(Agent):
         answers = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
-        valuation = _as_date(state.deal.valuation_date)
-        stub = stub_window(valuation, state.deal.fiscal_year_end)
+        from ppa.state.dates import effective_valuation_date
+        valuation_text, provisional = effective_valuation_date(state)
+        valuation = _as_date(valuation_text)
+        if provisional:
+            notes.append(f"The valuation date {valuation_text} is provisional.")
+        stub = stub_window(valuation, state.deal.fiscal_year_end) if valuation else None
         base_unit = state.deal.base_unit or "INR_mn"
         deal_ccy = currency_of(base_unit) or state.deal.currency or "INR"
 

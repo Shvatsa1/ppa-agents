@@ -40,9 +40,9 @@ class ComparablesAgent(Agent):
     title = "Comparables"
     phase = 2
     built = True
-    reads = ["files", "deal.valuation_date", "deal.currency"]
+    reads = ["files", "deal.valuation_date", "deal.currency", "financials", "consideration"]
     writes = ["comparables"]
-    required = ["deal.valuation_date"]
+    required = []
     description = "Listed peers, weekly betas and unlevered beta for the CIQ sheet."
     reader = None
     screener = None
@@ -51,11 +51,16 @@ class ComparablesAgent(Agent):
         notes: list[str] = []
         questions: list[Question] = []
         settings = settings_from(ctx.options, _texts(state, "beta_settings"))
-        valuation = _parse_date(state.deal.valuation_date)
+        from ppa.state.dates import effective_valuation_date
+        valuation_text, provisional = effective_valuation_date(state)
+        valuation = _parse_date(valuation_text)
         if valuation is None:
-            questions.append(_question("valuation_date", "deal.valuation_date", True,
-                                       "What is the valuation date? Enter it as YYYY-MM-DD."))
+            if not any(q.field_path == "deal.valuation_date" for q in state.questions):
+                questions.append(_question("deal:valuation_date", "deal.valuation_date", True,
+                                           "What is the valuation date? Enter it as YYYY-MM-DD."))
             return AgentResult(questions=questions, notes=["Valuation date is missing."])
+        if provisional:
+            notes.append(f"The valuation date {valuation.isoformat()} is provisional.")
 
         reader = self.reader or PackReader()
         screener = self.screener or LiveScreener()
