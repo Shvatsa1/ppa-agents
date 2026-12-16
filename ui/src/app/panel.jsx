@@ -14,9 +14,10 @@ export default function AgentPanel({ d, only, onFold, onMapping }) {
   const id = d.deal.id;
   const board = only ? d.board.filter(a => a.name === only) : d.board;
   const first = board.find(a => a.open_questions);
-  const auto = deOpen(d) || !first ? 'data_entry' : first.name;
+  const live = d.running && board.find(a => a.status === 'running');
+  const auto = live ? live.name : deOpen(d) || !first ? 'data_entry' : first.name;
   const [picked, setPicked] = useState(() => { try { return localStorage.getItem(`ppa:${id}:agent`) || ''; } catch { return ''; } });
-  const shown = only || (board.some(a => a.name === picked) ? picked : auto);
+  const shown = only || (picked === '-' ? '' : board.some(a => a.name === picked) ? picked : auto);
   const pick = name => { setPicked(name); try { localStorage.setItem(`ppa:${id}:agent`, name); } catch { /* private mode */ } };
   useEffect(() => {                                  // a cell's card asks for one card: show its agent and open it
     const on = e => {
@@ -30,17 +31,25 @@ export default function AgentPanel({ d, only, onFold, onMapping }) {
     document.body.addEventListener('show-card', on);
     return () => document.body.removeEventListener('show-card', on);
   });
-  const a = board.find(x => x.name === shown) || board[0];
-  if (!a) return null;
+  if (!board.length) return null;
+  if (only) return <section className="agentp" id="agent-panel"><Agent d={d} a={board[0]} only={only} onMapping={onMapping} /></section>;
   return <section className="agentp" id="agent-panel">
-    {board.length > 1 && <div className="ap-pick"><select aria-label="Agent" value={a.name} onChange={e => pick(e.target.value)}>
-      {board.map(x => { const k = openCount(d, x); return <option key={x.name} value={x.name}>{x.title}{k ? ` · ${k} open` : ''}</option>; })}
-    </select></div>}
-    <Agent key={a.name} d={d} a={a} only={only} onFold={onFold} onMapping={onMapping} />
+    {onFold && <div className="ap-top"><button className="iconbtn" type="button" aria-label="Hide the agent panel" title="Hide the agent panel" onClick={onFold}><Icon name="arrow-left" /></button></div>}
+    <ul className="ap-agents">{board.map(x => {
+      const on = x.name === shown, busy = d.running && ['queued', 'running'].includes(x.status), k = openCount(d, x);
+      return <li key={x.name} className={on ? 'on' : ''}>
+        <button className="ap-row" type="button" aria-expanded={on} onClick={() => pick(on ? '-' : x.name)}>
+          <Icon name="chevron-right" cls="chev" /><span className="nm">{x.title}</span>
+          {!!k && !busy && <Badge tone="amber">{k} open</Badge>}
+          {x.status !== 'not_run' && <Badge dot tone={busy ? 'brand' : x.tone}>{busy ? 'Running' : x.status_label}</Badge>}
+        </button>
+        {on && <Agent d={d} a={x} listed onMapping={onMapping} />}
+      </li>;
+    })}</ul>
   </section>;
 }
 
-function Agent({ d, a, only, onFold, onMapping }) {
+function Agent({ d, a, only, listed, onMapping }) {
   const id = d.deal.id, de = a.name === 'data_entry';
   const busy = d.running && ['queued', 'running'].includes(a.status);
   const st = busy ? 'running' : a.status;
@@ -56,11 +65,11 @@ function Agent({ d, a, only, onFold, onMapping }) {
   const answered = d.answered.filter(q => q.agent === a.name);
   const p = { later, toggle };
   return <div className="ap-agent" data-agent={a.name}>
-    <header className="ap-hd"><div><h3>{a.title} agent</h3>
-      <p>{busy ? (de ? 'Reading and mapping the files' : 'Running') : a.last_run ? `Last run ${when(a.last_run)}` : 'Not run yet'}</p></div>
-      {st !== 'not_run' && <Badge dot tone={busy ? 'brand' : a.tone}>{busy ? 'Running' : a.status_label}</Badge>}
-      {!only && onFold && <button className="iconbtn" type="button" aria-label="Hide the agent panel" title="Hide the agent panel" onClick={onFold}><Icon name="arrow-left" /></button>}
-    </header>
+    {listed ? <p className="ap-when">{busy ? (de ? 'Reading and mapping the files' : 'Running') : a.last_run ? `Last run ${when(a.last_run)}` : 'Not run yet'}</p>
+      : <header className="ap-hd"><div><h3>{a.title} agent</h3>
+        <p>{busy ? (de ? 'Reading and mapping the files' : 'Running') : a.last_run ? `Last run ${when(a.last_run)}` : 'Not run yet'}</p></div>
+        {st !== 'not_run' && <Badge dot tone={busy ? 'brand' : a.tone}>{busy ? 'Running' : a.status_label}</Badge>}
+      </header>}
     {a.error && <div className="callout rose"><Icon name="circle-x" /><div className="callout-body"><strong>The run failed</strong>{a.error}</div></div>}
 
     {!busy && a.last_run && !a.error && <>
@@ -91,10 +100,10 @@ function Agent({ d, a, only, onFold, onMapping }) {
       <ul className="ap-list">{d.passed.map((g, n) => <li key={n}><Icon name="circle-check" cls="emerald" /><span>{g.title}{g.where && <small>{g.where}</small>}</span></li>)}</ul></details>}
     {!!answered.length && !d.running && <details className="ap-fold"><summary><Icon name="chevron-right" cls="chev" />Answered<span className="n">{answered.length}</span></summary>
       <ul className="ap-list">{answered.map(q => <li key={q.id}><Icon name="check" /><span>{q.title || (q.text.length > 110 ? q.text.slice(0, 109) + '…' : q.text)}<small>{q.answer}</small></span></li>)}</ul></details>}
-    <details className="ap-fold" open={busy || !a.last_run}><summary><Icon name="chevron-right" cls="chev" />{busy ? 'What the agent is doing' : 'What the agent did'}</summary>
+    {(de || !!a.notes?.length) && <details className="ap-fold" open={busy || !a.last_run}><summary><Icon name="chevron-right" cls="chev" />{busy ? 'What the agent is doing' : 'What the agent did'}</summary>
       {de && <ol className="cot">{d.run_steps.map((s, n) => <li key={n} className={`cot-step ${s.status}`}><span className="cot-mark"><Icon name={MARK[s.status]} cls={s.status === 'active' ? 'spin' : ''} /></span>
         <div className="cot-body"><div className="cot-label">{s.label}</div><div className="cot-desc">{s.desc}</div></div></li>)}</ol>}
       {!!a.notes?.length && <ul className="ap-notes">{a.notes.map((n, k) => <li key={k}>{n}</li>)}</ul>}
-    </details>
+    </details>}
   </div>;
 }
