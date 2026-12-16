@@ -24,6 +24,18 @@ def match_label(method: str | None) -> str:
             "fuzzy": "Similar name", "none": "Rule", "user": "Set by analyst"}.get(method, "Rule")
 
 
+# the line of GT's statement a check is about: (words in the check, words in the line, tab)
+_LINES = (("pbt", "pbt|profit before tax", "FSA-PL"), ("pat", "pat|profit after tax", "FSA-PL"),
+          ("ebitda", "ebitda", "FSA-PL"), ("revenue", "total revenue", "FSA-PL"),
+          ("total assets", "total assets", "FSA -BS"), ("balance", "total assets", "FSA -BS"),
+          ("liabilities", "total liabilities|total equity", "FSA -BS"))
+
+
+def _where(name: str) -> tuple[str, str]:
+    words = name.lower()
+    return next(((line, tab) for key, line, tab in _LINES if key in words), ("", ""))
+
+
 def attention_view(case_data, decisions: dict | None = None) -> dict:
     decisions = decisions or {}
     checks = case_data.financials.checks
@@ -65,6 +77,7 @@ def attention_view(case_data, decisions: dict | None = None) -> dict:
     failures = list(failures_by_cause.values())
     for item in failures:
         item["key"] = item["name"]
+        item["find"], item["sheet"] = _where(item["name"])
         item["decision"] = decisions.get(item["key"])
     all_checked = bool(checks) and all(r["result"] != "Not checked" for r in rows[:-1])
     all_pass = all_checked and not failures

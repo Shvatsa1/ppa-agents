@@ -22,6 +22,9 @@ def answer(request: Request, deal_id: str, qid: str, answer: str = Form(...)):
     if q is None:
         raise HTTPException(404)
     changed = runner.answer_question(deal_id, qid, answer)
+    from ppa.workbook import store as workbook
+    if workbook.exists(deal_id):
+        workbook.write(deal_id, "answering.json", {"question": qid})
     runner.start_run(deal_id, runner.targets_after_answer(q.agent, changed))
     resp = templates.TemplateResponse(request, "partials/questions.html", workspace_context(store.load(deal_id)))
     resp.headers["HX-Trigger"] = "agents-changed"

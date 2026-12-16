@@ -59,6 +59,8 @@ async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(
             note_model_upload(state, rec, dest)
             store.log_event(state, RunEvent(kind="upload", message=rec.original_name,
                                             data={"kind": rec.kind, "role": rec.role}))
+    from ppa.workbook import store as workbook
+    (workbook.folder(deal_id) / "answering.json").unlink(missing_ok=True)      # new files are confirmed first
     about.start(deal_id)
     return _files_panel(request, deal_id)
 

@@ -286,6 +286,18 @@
     event.preventDefault(); event.stopImmediatePropagation(); paste(event.clipboardData.getData('text/plain'));
   }, true);
 
+  const find = async (name, words) => {
+    try {
+      const data = await load(name), wanted = new RegExp(`\\b(${words})\\b`, 'i');
+      const at = Object.keys(data.cells).map(Number).sort((a, b) => a - b).find(r => typeof data.cells[r][2]?.v === 'string' && wanted.test(data.cells[r][2].v));
+      const filled = at ? Object.keys(data.cells[at]).map(Number).filter(c => c > 2 && c <= 8 && typeof data.cells[at][c].v === 'number' && data.cells[at][c].v) : [];
+      await go(name, at ? `${letters(filled.length ? Math.max(...filled) : 3)}${at}` : null);
+    } catch (error) { say(error.message); }
+  };
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-find]'); if (button) find(button.dataset.findSheet, button.dataset.find);
+  });
+
   // ---------------------------------------------------------------------------------------------- opening
   window.caseGrid = {
     go,
@@ -294,8 +306,9 @@
     book: () => api,
   };
   (async () => {
+    const wait = document.createElement('div'); wait.className = 'grid-wait'; wait.textContent = 'Opening the workbook…'; box.append(wait);
     try {
-      const meta = await request('');
+      let meta = await request('');
       $('sheet-tabs').replaceChildren(...meta.tabs.map(tab => {
         const b = document.createElement('button');
         b.type = 'button'; b.dataset.sheet = tab.name; b.textContent = tab.name; b.setAttribute('role', 'tab');
@@ -303,13 +316,20 @@
       }));
       start(); showMeta(meta);
       const wanted = decodeURIComponent(location.hash.slice(1)).match(/^(.+)!([A-Z]+\d+)$/);
+      wait.remove();
       await go(wanted?.[1] || (meta.tabs.find(t => t.name === 'Summary') || meta.tabs[0]).name, wanted?.[2], false);
       let running = meta.running;
       if (running) say('New client files are being read.');
       window.setInterval(async () => {
         if (document.hidden || editing) return;
-        try { const now = await request(''); if (running && !now.running) say(''); running = now.running; showMeta(now); } catch (_) { /* tried again on the next tick */ }
+        try {
+          const now = await request('');
+          if (running && !now.running) say('');
+          const moved = now.base !== meta.base || (now.editor && now.count !== state().meta.count);
+          running = now.running; meta = now; showMeta(now);
+          if (moved) { const here = active, ref = `${letters(col)}${row}`; sheets.clear(); active = ''; await go(here, ref, false); }
+        } catch (_) { /* tried again on the next tick */ }
       }, 8000);
-    } catch (error) { say(error.message); }
+    } catch (error) { wait.remove(); say(error.message); }
   })();
 })();

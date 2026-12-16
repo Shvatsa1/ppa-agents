@@ -181,16 +181,31 @@ def _ask(calls: list[tuple[list[str], str]], name: str, llm, agent: str, cwd: Pa
         by_no = {r.table: r for r in res.data.tables}
         if missing := [r for i, r in enumerate(refs, 1) if i not in by_no]:
             raise LLMError(f"no answer for {', '.join(missing)} in {name}")
-        plain = re.sub(r"\W+", " ", text).lower()
         for i, r in enumerate(refs, 1):
-            quote = re.sub(r"\W+", " ", by_no[i].evidence).strip().lower()
             out[r] = Reading(reading=by_no[i], several_companies=res.data.several_companies,
                              named=_printed(by_no[i].entity, text.split("\n\n", 1)[-1]),
-                             quoted=bool(quote) and quote in plain).model_dump()
+                             quoted=quoted(by_no[i].evidence, text)).model_dump()
     several = any(v["several_companies"] for v in out.values())
     for v in out.values():
         v["several_companies"] = several
     return {"tables": out, "exchanges": exchanges}
+
+
+def quoted(evidence: str, text: str) -> bool:
+    """Whether the words given as evidence are printed in the text. Several short quotes may be given together, and a
+    long heading may be broken up by its neighbours on the page: most of its three-word runs must still be there."""
+    def plain(x: str) -> str:
+        return re.sub(r"\W+", " ", x).strip().lower()
+    body = f" {plain(text)} "
+
+    def found(piece: str) -> bool:
+        if f" {piece} " in body:
+            return True
+        words = piece.split()
+        runs = [" ".join(words[i:i + 3]) for i in range(len(words) - 2)]
+        return len(words) >= 6 and sum(f" {r} " in body for r in runs) >= 0.75 * len(runs)
+    pieces = [p for p in (plain(x) for x in re.split(r";|\.\.\.|…|\n", evidence or "")) if p]
+    return bool(pieces) and all(found(p) for p in pieces)
 
 
 def _printed(name: str | None, text: str) -> bool:

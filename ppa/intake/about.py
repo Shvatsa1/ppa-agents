@@ -138,7 +138,7 @@ def _scanned(path: Path, count: int) -> list[tuple[int, str]]:
 # ---------------------------------------------------------------------------------------------------- asking
 def ask(path: Path, record: FileRecord, llm, cwd: Path) -> FileAbout | None:
     """The checked reply, or None when too little of the file can be seen. Raises LLMError."""
-    from ppa.intake.reading import _MODEL_SETTINGS
+    from ppa.intake.reading import _MODEL_SETTINGS, quoted
     from ppa.llm.provider import LLMRequest
     text, enough = preview(path, record)
     if not enough:
@@ -154,10 +154,7 @@ def ask(path: Path, record: FileRecord, llm, cwd: Path) -> FileAbout | None:
                                        schema=FileAbout, cwd=cwd)).data.model_dump()
     got = FileAbout.model_validate(pdf_cache.cached("about", path, key, (__file__,), call))
 
-    def plain(x: str) -> str:
-        return re.sub(r"\W+", " ", x).strip().lower()
-    quotes = [q for q in (plain(x) for x in re.split(r";|\.\.\.|…|\n", got.evidence)) if q]   # several short quotes may be given
-    if not quotes or any(q not in plain(prompt) for q in quotes):
+    if not quoted(got.evidence, prompt):
         got.confidence = "low"
     return got
 

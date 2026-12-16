@@ -39,8 +39,11 @@ def model_written(deal_id: str, relative: str) -> None:
             return
         store.write(deal_id, "candidate.json", {"path": relative, "at": store.now(),
                                                 "version": changes.current(deal_id)["n"]})
-        if not preview(deal_id)["rows"]:              # nothing for the user to decide: take the sources and tabs along
-            apply(deal_id, {}, "", version=False)
+        answering = store.read(deal_id, "answering.json") is not None
+        (store.folder(deal_id) / "answering.json").unlink(missing_ok=True)
+        rows = preview(deal_id)["rows"]
+        if not rows or answering and not any(r["typed"] for r in rows):
+            apply(deal_id, {}, "", version=False)     # nothing to decide, or only what the user just answered
 
 
 def waiting(deal_id: str) -> bool:
@@ -131,7 +134,8 @@ def preview(deal_id: str) -> dict:
         op = typed.get((r["sheet"], json.dumps(r["line"]) if r.get("line") else r["cell"]))
         if op:
             r["typed"], r["edit"] = True, op["id"]
-            r["current"] = view.shown(from_json(op["value"]), "#,##0.0####") or "blank"
+            fmt = "#,##0.0" if r["sheet"] == MASTER else new.wb[r["sheet"]][r["cell"]].number_format
+            r["current"] = view.shown(from_json(op["value"]), "0.00%" if op.get("percent") else fmt) or "blank"
     after = Case(deal_id, base=path, records=now.records)
     before = {h["label"]: h["text"] for h in view.headline(now)}
     moves = [{"label": h["label"], "current": before.get(h["label"], ""), "new": h["text"]}
