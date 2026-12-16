@@ -267,6 +267,11 @@ def _resolve_tax(state, candidates):
         one = picked[0]
         value = _val(one["rate"], "suggested", one["reasoning"], one["sources"])
     else:
+        # no single stated rate: the average effective rate (tax expense / PBT) over the historical and projected
+        # years is written. It is a variable input, confirmed with the others on screen; no question is raised.
+        avg = _average_effective_rate(state)
+        if avg is not None:
+            return _val(avg, "filled", "Average of tax expense / PBT over the historical and projected years."), None
         value = _val(None, "suggested", "Pick a corporate tax rate. Nothing is written until you do.")
     question = _q(
         "dcf:tax_rate", "dcf.tax_rate", False,
@@ -274,6 +279,25 @@ def _resolve_tax(state, candidates):
         "Effective tax rate as confirmed by the management. Pick one, or type a rate.",
         options=[c["option"] for c in candidates] or None)
     return value, question
+
+
+def _average_effective_rate(state) -> float | None:
+    """Mean of tax / PBT across every year with a positive PBT and a tax figure, historicals and projections."""
+    from ppa.intake import fsa
+    fin = state.financials
+    rates = []
+    for grid in (fin.historicals or {}, fin.projections or {}):
+        periods = {p for line in grid.values() for p in (line or {})}
+        for p in periods:
+            vals = {fid: float(v.value) for fid, line in grid.items()
+                    if (v := (line or {}).get(p)) is not None and v.value is not None}
+            subs = fsa.compute_subtotals(vals)
+            pbt, tx = vals.get("pbt", subs.get("pbt")), vals.get("total_tax", subs.get("total_tax"))
+            has_tax = any(k in vals for k in ("current_tax", "deferred_tax_expense", "deferred_tax_credit", "total_tax"))
+            if pbt and pbt > 0 and tx is not None and has_tax:
+                rates.append(tx / pbt)
+    rates = [r for r in rates if 0 <= r <= 0.6]
+    return round(sum(rates) / len(rates), 4) if rates else None
 
 
 def _tax_range(tax_rate, questions, checks) -> None:

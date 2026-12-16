@@ -146,8 +146,10 @@ def _setting_values(comp: dict) -> list:
     settings = comp.get("settings") or {}
     window = settings.get("default_window_years")
     sources = comp.get("sources") or []
-    source_text = "; ".join(
-        f"{s.get('file')}: {s.get('quote')}" if isinstance(s, dict) else str(s) for s in sources)
+    # what the reader can check: the prices used and the peers. Never a file path or a store of ours.
+    syms = [str(s.get("quote")) for s in sources
+            if isinstance(s, dict) and str(s.get("file") or "").startswith("screener/") and s.get("quote")]
+    source_text = "Weekly closing prices" + (f": {', '.join(syms)}" if syms else "")
     return [
         _serial(comp.get("as_of")),
         f"{window} years" if window else "",

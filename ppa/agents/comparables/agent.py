@@ -879,8 +879,7 @@ def _comparison(export_rows, candidates, settings, index_used) -> list[dict]:
 
 
 def _sources(reader, included, as_of) -> list[dict]:
-    label = reader.pack_label() if hasattr(reader, "pack_label") else "pack.sqlite"
-    out = [{"file": label, "quote": f"weekly closes through {as_of or 'the valuation date'}"}]
+    out = [{"file": "Market prices", "quote": f"weekly closes through {as_of or 'the valuation date'}"}]
     for candidate in included:
         out.append({"file": f"screener/{candidate['symbol']}", "quote": candidate["symbol"]})
     return out

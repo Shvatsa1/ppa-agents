@@ -76,6 +76,30 @@ class LLMRequest:
     call_id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
 
 
+def _validate(schema: type[BaseModel], payload):
+    """Validate the reply. A text longer than its field allows (a quote copied in full) is cut to the limit rather
+    than failing the whole reply; every other fault fails as before."""
+    try:
+        return schema.model_validate(payload)
+    except ValidationError as exc:
+        errs = exc.errors()
+        if not errs or any(e.get("type") != "string_too_long" for e in errs) or not isinstance(payload, (dict, list)):
+            raise
+        import copy
+        fixed = copy.deepcopy(payload)
+        for e in errs:
+            node, loc = fixed, list(e["loc"])
+            try:
+                for k in loc[:-1]:
+                    node = node[k]
+                limit = int((e.get("ctx") or {}).get("max_length") or 0)
+                if limit and isinstance(node[loc[-1]], str):
+                    node[loc[-1]] = node[loc[-1]][:limit]
+            except (KeyError, IndexError, TypeError):
+                raise exc
+        return schema.model_validate(fixed)
+
+
 def _with_images(prompt: str, images: list, kind: str):
     """The user message: the prompt alone, or the page images followed by the prompt."""
     if not images:
@@ -192,7 +216,7 @@ class LLMClient:
                        "duration_ms": raw.duration_ms or int((time.monotonic() - t0) * 1000)}
             try:
                 payload = raw.payload if raw.payload is not None else extract_json(raw.text)
-                data = req.schema.model_validate(payload)
+                data = _validate(req.schema, payload)
             except (ValidationError, LLMError) as exc:
                 feedback = str(exc)
                 self._log(req, record | {"ok": False, "error": f"validation: {feedback[:300]}"})

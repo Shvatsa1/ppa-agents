@@ -16,7 +16,8 @@ class LayoutGuess(BaseModel):
 class PairVerdict(BaseModel):
     pair: int = Field(description="Pair number from the input list")
     verdict: Literal["same", "different", "unsure"]
-    reason: str = Field(max_length=300)
+    confidence: Literal["high", "medium", "low"] = "medium"
+    reason: str = Field(default="", max_length=300, description="Leave empty")
 
 
 class PairJudgement(BaseModel):
