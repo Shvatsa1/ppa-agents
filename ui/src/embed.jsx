@@ -5,7 +5,7 @@ import { call, enc, person } from './api.js';
 import { Ask, Screen } from './parts.jsx';
 import Workbook from './workbook.jsx';
 
-export default function Embedded({ id, first, onCell }) {
+export default function Embedded({ id, first, onCell, onSheet }) {
   const [data, setData] = useState(null), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(null), [cell, setCell] = useState(null);
   const api = `/api/deals/${enc(id)}`;
@@ -31,7 +31,7 @@ export default function Embedded({ id, first, onCell }) {
   const ask = (title, label) => new Promise(done => setAsking({ title, label, done: v => { setAsking(null); done(v); } }));
   const act = async work => { try { setNotice(''); await work(); await refresh(); return true; } catch (e) { setNotice(e.message); return false; } };
   const screen = {
-    id, api, data, refresh, act, ask, setNotice, setView: () => {}, onCell,
+    id, api, data, refresh, act, ask, setNotice, setView: () => {}, onCell, onSheet,
     openEvidence: href => window.htmx?.ajax('GET', href, { target: '#drawer-body' }),
     showCell: (sheet, words) => setCell({ sheet, words }),
     needName: async () => {

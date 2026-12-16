@@ -69,6 +69,86 @@ def _question(q) -> dict:
             "answer": _opt(q.answer) if q.answer else None}
 
 
+# The workbook sheet each agent's questions belong to, when the question names no cell.
+AGENT_SHEET = {"data_entry": "FSA-PL", "customer_relationships": "Attrition", "spa_reader": "Consideration",
+               "consideration_fv": "Consideration", "contributory_assets": "Appendix 2",
+               "customer_contracts": "Order book details", "comparables": "CIQ", "wacc": "WACC_US", "dcf": "DCF",
+               "mpeem": "CR", "rfr": "Brand", "fair_value": "Summary", "assembly": "Summary",
+               "identification": "Summary"}
+
+
+def _where(refs: dict, fid: str | None, period: str | None = None) -> tuple[str | None, str | None]:
+    """The sheet and cell of an FSA line in the workbook, for one period or its latest."""
+    if not fid:
+        return None, None
+    ref = refs.get((fid, period)) if period else None
+    if ref is None:
+        ref = next((v for (f, _), v in sorted(refs.items(), key=lambda kv: str(kv[0][1]), reverse=True) if f == fid), None)
+    if not ref or "!" not in ref:
+        return None, None
+    sheet, _, cell = ref.rpartition("!")
+    return sheet.strip("'"), cell
+
+
+def sheet_items(state, ctx) -> list[dict]:
+    """Questions and judgements, each placed on the sheet (and cell, where known) it is about.
+
+    kind "question": what the user must answer or fix (agent questions, failed checks, moved edits, an agent that
+    stopped for want of a file). kind "judgement": a call an agent made with less than full confidence (a mapping
+    it was unsure of, a customer row left out or a name merged without an exact match, a peer included at the
+    lowest similarity it accepts, a deal term read with low or medium confidence)."""
+    refs = ctx["cell_refs"]
+    out: list[dict] = []
+
+    def add(kind, typ, sheet, cell, ident, title, detail="", agent=None):
+        out.append({"kind": kind, "type": typ, "sheet": sheet or "Summary", "cell": cell, "id": ident,
+                    "title": title, "detail": detail, "agent": agent})
+    for q in ctx["open_questions"]:
+        add("question", "question", AGENT_SHEET.get(q.agent), None, q.id, q.title or q.text, agent=q.agent)
+    for i in ctx["issues_open"]:
+        sheet, cell = _where(refs, i.fid)
+        add("question", "issue", sheet or "FSA-PL", cell, i.key, i.title, agent="data_entry")
+    for e in ctx["moved_edits"]:
+        sheet, cell = _where(refs, e.fsa_id, e.period)
+        add("question", "edit", sheet or "FSA-PL", cell, e.id, e.line_label or e.fsa_id, agent="data_entry")
+    asking = {q.agent for q in ctx["open_questions"]}
+    for name, run in (state.agents or {}).items():
+        reason = run.error or (run.notes[0] if run.notes else None)
+        if run.status == "blocked" and reason and name not in asking:     # stopped for want of a file: say which
+            add("question", "blocked", AGENT_SHEET.get(name), None, f"blocked:{name}", reason, agent=name)
+    for r in ctx["review"]["review"]:
+        m = r["m"]
+        if m is None:
+            continue
+        sheet, cell = _where(refs, m.fsa_id, r.get("period"))
+        add("judgement", "mapping", sheet or "FSA-PL", cell, m.id, m.source_label,
+            _fsa_words(m.reasoning or ""), agent="data_entry")
+    cr = (state.intangibles or {}).get("customer_relationships") or {}
+    for d in cr.get("dropped") or []:
+        add("judgement", "dropped", "Attrition", None, f"dropped:{d.get('file')}|{d.get('sheet')}|{d.get('row')}",
+            str(d.get("label") or ""), str(d.get("reason") or ""), agent="customer_relationships")
+    for m in cr.get("merge_map") or []:
+        if str(m.get("status", "")).startswith("auto") and m.get("status") != "auto_exact":
+            add("judgement", "merge", "Attrition", None, f"merge:{m.get('a')}|{m.get('b')}",
+                f"{m.get('a')} + {m.get('b')}", str(m.get("reason") or ""), agent="customer_relationships")
+    comp = state.comparables if isinstance(state.comparables, dict) else (jsonable_encoder(state.comparables) or {})
+    for c in comp.get("candidates") or []:
+        try:
+            low = c.get("include") and int(c.get("similarity") or 0) == 3
+        except (TypeError, ValueError):
+            low = False
+        if low:
+            add("judgement", "peer", "CIQ", None, f"peer:{c.get('symbol')}", str(c.get("name") or c.get("symbol")),
+                str(c.get("reason") or ""), agent="comparables")
+    con = state.consideration if isinstance(state.consideration, dict) else (jsonable_encoder(state.consideration) or {})
+    for n, it in enumerate(con.get("items") or []):
+        a = it.get("amount") or {}
+        if a.get("status") == "filled" and a.get("confidence") in ("low", "medium"):
+            add("judgement", "term", "Consideration", None, f"term:{n}", str(it.get("description") or it.get("type")),
+                str(a.get("reasoning") or ""), agent="spa_reader")
+    return out
+
+
 def _edit(e, labels) -> dict:
     d = jsonable_encoder(e)
     d["name"] = e.line_label or labels.get(e.fsa_id, e.fsa_id)
@@ -156,6 +236,7 @@ def page(deal_id: str) -> dict:
         "cell_refs": {f"{k[0]}|{k[1]}": v for k, v in ctx["cell_refs"].items()},
         "fsa": {"labels": labels, "items": ctx["line_items"]},
         "mapping": mapping, "splits": splits,
+        "sheet_items": sheet_items(state, ctx),
         "methods": METHOD_LABEL,
     })
 

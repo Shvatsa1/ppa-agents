@@ -326,21 +326,12 @@ class CustomerRelationshipsAgent(Agent):
                                    float(override_rate) if isinstance(override_rate, (int, float)) else None) \
             if len(years) >= 2 else None
 
-        # consultant inputs
+        # consultant inputs: the SG&A share (Inputs_v2!C148, read by CR!D94) is a variable input the consultant
+        # sets in the workbook, not a question; order backlog belongs to the Customer Contracts agent.
         sga_q = _qid("sga_share")
         sga = overrides.get("C148")
         if sga is None and answers.get(sga_q):
             sga = _pct(answers[sga_q])
-        if sga is None:
-            questions.append(Question(
-                id=sga_q, agent=self.name, field_path="intangibles.customer_relationships.sga_share", blocking=False,
-                text="What share of selling and marketing expenses is not needed to serve existing customers? It "
-                     "is used in the customer relationships valuation. Enter a percentage, for example 40%."))
-        questions.append(Question(
-            id=_qid("order_backlog"), agent=self.name, field_path="intangibles.customer_relationships", blocking=False,
-            text="Is there contracted order backlog at the valuation date? Until an order book is provided, "
-                 "customer relationships revenue is not reduced for backlog.",
-            options=["No contracted backlog", "Yes, an order book will be provided"]))
 
         checks = self._checks(rows, years, stats, merge_map)
         state_out = self._state(rows, years, base_unit, threshold, rule, stats, checks, merge_map,

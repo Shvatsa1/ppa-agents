@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import Embedded from '../embed.jsx';
 import { AgentList, AgentPage } from './agents.jsx';
-import AgentPanel, { deOpen } from './panel.jsx';
+import SheetPanel from './sheetpanel.jsx';
 import CellCard from './cellcard.jsx';
 import Documents from './documents.jsx';
 import LineMapping from './mapping.jsx';
 import { Icon, Link, act, enc, getJson, navigate, openEvidence, post, useDeal } from './util.jsx';
 
-const TABS = [['documents', 'Documents', 'file-text'], ['workspace', 'Workbook', 'table-2'], ['agents', 'Agents', 'list-checks']];
+// Agents are how the work is split, not something the user deals with: their pages stay reachable by address
+// (?step=agents) for us, off the tabs.
+const TABS = [['documents', 'Documents', 'file-text'], ['workspace', 'Workbook', 'table-2']];
 
 export default function Deal({ id, query }) {
   const { data: d, error } = useDeal(id);
@@ -44,7 +46,7 @@ export default function Deal({ id, query }) {
       <DealBar d={d} />
     </div></section>
     <nav className="decktabs" aria-label="Deal">{TABS.map(([key, title, ic]) => {
-      const open = key === 'workspace' ? d.questions.length + deOpen(d) : key === 'agents' ? d.board.reduce((n, a) => n + a.open_questions, 0) : 0;
+      const open = key === 'workspace' ? (d.sheet_items || []).filter(x => x.kind === 'question').length : 0;
       const [t, tone] = key === 'documents' ? [d.files.length || '', '']
         : key === 'workspace' && d.running ? ['Running', 'brand'] : [open ? `${open} open` : '', 'amber'];
       return <Link key={key} href={`/deals/${enc(id)}?step=${key}`} aria-current={key === step || (key === 'agents' && step === 'mapping') ? 'page' : undefined}>
@@ -93,7 +95,7 @@ function DealBar({ d }) {
 // Questions above; the picked cell's source below, half each. The grid fills the rest.
 function WorkbookTab({ d, first, onMapping }) {
   const id = d.deal.id;
-  const [folded, setFolded] = useState(false), [card, setCard] = useState(null), [at, setAt] = useState(null);
+  const [folded, setFolded] = useState(false), [card, setCard] = useState(null), [at, setAt] = useState(null), [sheet, setSheet] = useState('');
   const load = useCallback(async (sheet, ref) => {
     setAt({ sheet, ref });
     try { setCard(await getJson(`/api/page/deals/${enc(id)}/cell?sheet=${enc(sheet)}&ref=${enc(ref)}`)); }
@@ -106,13 +108,13 @@ function WorkbookTab({ d, first, onMapping }) {
   }, [at, load]);
   return <div className={`split-ws${folded ? ' folded' : ''}`}>
     {folded ? <button className="ap-unfold" type="button" onClick={() => setFolded(false)}>
-      Agent panel{d.questions.length + deOpen(d) ? ` · ${d.questions.length + deOpen(d)} waiting` : ''}</button>
-      : <aside className="ap ap-split" aria-label="Agent panel">
-        <div className="ap-q"><AgentPanel d={d} onFold={() => setFolded(true)} onMapping={onMapping} /></div>
+      Questions{(d.sheet_items || []).length ? ` · ${(d.sheet_items || []).length}` : ''}</button>
+      : <aside className="ap ap-split" aria-label="Questions and inputs">
+        <div className="ap-q"><SheetPanel d={d} sheet={sheet} onFold={() => setFolded(true)} onMapping={onMapping} /></div>
         <div className="cell-slot">{card && <CellCard d={d} c={card} onClose={() => { setCard(null); setAt(null); }} />}</div>
       </aside>}
     <section className="sheet wb" id="wb-root" aria-label="Workbook">
-      <Embedded id={id} first={first} onCell={load} />
+      <Embedded id={id} first={first} onCell={load} onSheet={setSheet} />
     </section>
   </div>;
 }

@@ -110,6 +110,29 @@ def home(deal_id: str, request: Request):
     return _guarded(deal_id, lambda: _meta(deal_id, _open(deal_id), _user(request)))
 
 
+@router.get("/inputs")
+def inputs(deal_id: str):
+    """Variable inputs and recreated client-data sheets, each with whether the user has confirmed it."""
+    from ppa.workbook import confirm
+    return _guarded(deal_id, lambda: {"items": confirm.items(_open(deal_id))})
+
+
+@router.post("/inputs/confirm")
+async def confirm_input(deal_id: str, request: Request):
+    from ppa.workbook import confirm
+    body = await request.json()
+    user = _user(request)
+
+    def work():
+        case = _open(deal_id)
+        try:
+            confirm.confirm(case, str(body.get("key") or ""), user, undo=bool(body.get("undo")))
+        except KeyError:
+            raise EditRefused("This input is not in the workbook.")
+        return {"items": confirm.items(case)}
+    return _guarded(deal_id, work)
+
+
 @router.get("/sheet/{name:path}")
 def sheet(deal_id: str, name: str, full: int = 0):
     def work():

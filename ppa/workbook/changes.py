@@ -112,9 +112,15 @@ def save_workbook(case: Case, path: Path, version: int | None, with_changes: boo
     props.append(IntProperty(name="Version", value=version or 0))
     wb.calculation.fullCalcOnLoad = True
     wb.calculation.iterate = True
+    from ppa.workbook import confirm
+    try:
+        stamped = confirm.stamp(case)
+    except Exception:                       # the record of confirmations must never stop a save
+        stamped = []
     try:
         wb.save(path)
     finally:
+        confirm.unstamp(stamped)
         if sheet is not None:
             wb.remove(sheet)
     results: dict[str, dict[str, object]] = {}

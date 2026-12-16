@@ -53,15 +53,17 @@ export function QuestionCard({ d, q, open, later, toggle }) {
       e.preventDefault();
       act(() => post(`/deals/${enc(d.deal.id)}/questions/${enc(q.id)}/answer`, { answer: pick, other }));
     }}>
-      <fieldset><legend>Your answer</legend>
+      {q.options.length ? <fieldset><legend>Your answer</legend>
         {q.options.map(o => <label key={o.value} className="opt"><input type="radio" name="answer" value={o.value}
           checked={pick === o.value} onChange={() => setPick(o.value)} /><span>{o.label}</span></label>)}
         <label className="opt other"><input type="radio" name="answer" value="__other" checked={pick === '__other'}
-          onChange={() => setPick('__other')} /><span>{q.options.length ? 'Something else' : 'Your answer'}</span></label>
+          onChange={() => setPick('__other')} /><span>Something else</span></label>
         <textarea className="other-text" rows="2" placeholder="Saved as a note for the reviewer" value={other}
           onChange={e => { setOther(e.target.value); setPick('__other'); }} />
       </fieldset>
-      <div className="q-actions"><button className="btn small primary" type="submit" disabled={d.running}>Save and re-run</button>
+        : <label className="q-value"><span>Your answer</span>
+          <textarea rows="2" value={other} onChange={e => setOther(e.target.value)} /></label>}
+      <div className="q-actions"><button className="btn small primary" type="submit" disabled={d.running || (!q.options.length && !other.trim())}>Save and re-run</button>
         <Later id={`q:${q.id}`} later={later} toggle={toggle} /></div>
     </form>
   </Card>;

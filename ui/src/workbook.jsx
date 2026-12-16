@@ -34,6 +34,7 @@ export default function Workbook({ wanted, embedded, first }) {
     ['workbook-changed', 'agents-done', 'deal-changed'].forEach(n => document.body.addEventListener(n, again));
     return () => { delete window.wbGoto; ['workbook-changed', 'agents-done', 'deal-changed'].forEach(n => document.body.removeEventListener(n, again)); };
   }, [embedded, first]);
+  useEffect(() => { if (embedded && active && screen.onSheet) screen.onSheet(active); }, [embedded, active]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {                                  // the selected cell's source, in the panel's cell card
     if (!embedded || !active || !cell.ref || !screen.onCell) return;
     const wait = setTimeout(() => screen.onCell(active, cell.ref), 150);
@@ -59,7 +60,7 @@ export default function Workbook({ wanted, embedded, first }) {
         <button className="btn small" onClick={() => setPanel('changes')}>Download</button>
         {meta.status !== 'In review' && <button className="btn small primary" disabled={meta.filling || !!stepping} onClick={() => step('send')}>{stepping === 'send' && <span className="spin on" />}Send for review</button>}</>}
     </div>
-    {meta?.filling && <div className="band"><span className="spin on" /><span>Agents are still filling the workbook · {over} of {data.agents.length} done. You can edit it when they finish.</span><span className="sp" /><button className="btn small" onClick={() => screen.setView('agents')}>See agents</button></div>}
+    {meta?.filling && <div className="band"><span className="spin on" /><span>Agents are still filling the workbook · {over} of {data.agents.length} done. You can edit it when they finish.</span><span className="sp" />{!embedded && <button className="btn small" onClick={() => screen.setView('agents')}>See agents</button>}</div>}
     {meta?.running && !meta.filling && <div className="band"><span className="spin on" /><span>New client files are being read.</span></div>}
     {meta?.editor && <div className="band warn">Being edited by {meta.editor}. You can view the workbook.</div>}
     {meta?.status === 'In review' && <div className="band"><b>In review</b><span className="sp" /><button className="btn small" disabled={!!stepping} onClick={() => step('return')}>Request changes</button><button className="btn small primary" disabled={!!stepping} onClick={() => step('approve')}>{stepping === 'approve' && <span className="spin on" />}Approve</button></div>}
