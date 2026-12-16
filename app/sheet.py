@@ -283,12 +283,29 @@ def open_workbook(state: DealState) -> Workbook | None:
     return wb
 
 
+_indexing: set[str] = set()
+
+
 def ensure_indexed(state: DealState) -> DealState:
-    """A workbook written before the preview existed has no cell index: write it again once, from the saved state."""
+    """A workbook written before the preview existed has no cell index: write it again once, from the saved state.
+    That takes as long as writing the workbook (every client file becomes tabs), so it runs in the background and
+    the page opens at once; cell cards appear when it is done."""
+    import threading
+    deal_id = state.deal.id
     wb = open_workbook(state)
-    if wb is None or wb.index or runner.is_running(state.deal.id):
+    if wb is None or wb.index or runner.is_running(deal_id) or deal_id in _indexing:
         return state
-    return runner.rewrite_workbook(state.deal.id)
+    _indexing.add(deal_id)
+
+    def work():
+        try:
+            runner.rewrite_workbook(deal_id)
+        except Exception:                       # the page works without the index; a re-run writes it
+            pass
+        finally:
+            _indexing.discard(deal_id)
+    threading.Thread(target=work, name=f"index-{deal_id}", daemon=True).start()
+    return state
 
 
 def what(wb: Workbook, sheet: str, ref: str) -> list | None:
