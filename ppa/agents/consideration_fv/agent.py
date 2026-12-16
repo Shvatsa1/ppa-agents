@@ -31,17 +31,15 @@ class ConsiderationFvAgent(Agent):
     reads = ["consideration", "deal.valuation_date", "deal.base_unit", "deal.currency",
              "financials", "comparables", "wacc", "files"]
     writes = ["consideration_fv"]
-    required = ["deal.valuation_date"]
+    required = []
 
     def run(self, state: DealState, ctx: RunContext) -> AgentResult:
-        if not state.deal.valuation_date:
-            return AgentResult(questions=[Question(
-                id=f"{AGENT}:valuation_date", agent=self.name, field_path="deal.valuation_date",
-                blocking=True, text="A valuation date is required before consideration can be mapped.")])
-
+        from ppa.state.dates import effective_valuation_date
+        date_text, provisional = effective_valuation_date(state)
+        missing_date = date_text is None
         settings = load_settings()
         kd_rates = _answered_rates(state)
-        part_a = build_part_a(state, kd_rates, _rf_rates(state), settings, ust_hint(state.deal.valuation_date))
+        part_a = build_part_a(state, kd_rates, _rf_rates(state), settings, ust_hint(date_text))
         model = read_assembled(state, ctx)
         # The payment discount uses the consultant's cost of debt once it has been answered.
         kd_for_sim = [row["value"] for row in part_a["acquirer_kd"]]
@@ -76,6 +74,14 @@ class ConsiderationFvAgent(Agent):
         }
         questions = part_a["questions"] + part_b["questions"]
         notes = part_a["notes"] + part_b["notes"]
+        if missing_date:
+            notes.append("Valuation date is missing; date-dependent discounts remain open.")
+            if not any(q.field_path == "deal.valuation_date" and not q.answer for q in state.questions):
+                questions.append(Question(id="deal:valuation_date", agent=self.name,
+                                          field_path="deal.valuation_date", blocking=True,
+                                          text="A valuation date is needed to value consideration."))
+        if provisional:
+            notes.append(f"The valuation date {date_text} is provisional.")
         if compared["status"] == "fail":
             notes.append(compared["message"])
         return AgentResult(updates={"consideration_fv": payload}, questions=questions, notes=notes)

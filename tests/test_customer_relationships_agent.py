@@ -185,7 +185,7 @@ def test_merge_map_reused_and_rejections_remembered(customer_files, cr_llm):
 
 
 def test_customer_file_is_read_without_the_financial_statements(customer_files, cr_llm):
-    """Neither waits for the other: the split is read alone, and its share of revenue appears once both exist."""
+    """Customer history is calculated without FSA totals, then checked when one is available."""
     from ppa.agents.customer_relationships.coverage import revenue_coverage
     d = "cr-alone"
     store.create_deal(DealMeta(id=d, name="Synthetic", client="client-cr-alone", base_unit="INR_mn"))

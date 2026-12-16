@@ -76,9 +76,9 @@ def _revenue(state, amount):
                      sources=[SourceRef(file="fsa.xlsx", sheet="P&L", cell="C10")])}}
 
 
-def test_precheck_requires_a_real_year_end():
-    assert AGENT.precheck(_deal(valuation_date=None))
-    assert AGENT.precheck(_deal(fiscal_year_end=None))
+def test_precheck_does_not_stop_work_for_missing_optional_dates():
+    assert AGENT.precheck(_deal(valuation_date=None)) is None
+    assert AGENT.precheck(_deal(fiscal_year_end=None)) is None
     assert AGENT.precheck(_deal(fiscal_year_end="13-40"))
     assert AGENT.precheck(_deal()) is None
 

@@ -371,7 +371,8 @@ def _b2_rows(tranches, state, questions, notes) -> list[dict]:
 
 def _volatility_question(state) -> Question:
     from ppa.agents.consideration_fv.volatility import fixed_cost_share, peer_indications
-    valuation = parse_date(state.deal.valuation_date)
+    from ppa.state.dates import effective_valuation_date
+    valuation = parse_date(effective_valuation_date(state)[0])
     ind = peer_indications(state, valuation)
     bits = []
     if ind["revenue_growth"] is not None:
@@ -391,7 +392,8 @@ def _volatility_question(state) -> Question:
 
 
 def _value(tranches, state, settings, kd_rates, model, sigma_revenue, questions, notes):
-    valuation = parse_date(state.deal.valuation_date)
+    from ppa.state.dates import effective_valuation_date
+    valuation = parse_date(effective_valuation_date(state)[0])
     if valuation is None:
         return None, {}, ["Earn-out not valued: valuation date is missing."]
     factor = _leverage_factor(model)

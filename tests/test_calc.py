@@ -52,7 +52,7 @@ def test_results_stored_in_file_and_formulas_kept(tmp_path):
     p = tmp_path / "o.xlsx"
     wb.save(p)
     stats = cache_values(p, wb)
-    assert stats == {"cached": 9, "errors": 4, "skipped": 0}
+    assert stats == {"cached": 13, "errors": 4, "skipped": 0}
     vals, forms = load_workbook(p, data_only=True)["FSA-PL"], load_workbook(p)["FSA-PL"]
     assert vals["C15"].value == 105 and vals["C17"].value == 65
     assert vals["C19"].value == "#DIV/0!"

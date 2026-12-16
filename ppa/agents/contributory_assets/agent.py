@@ -91,9 +91,9 @@ class ContributoryAssetsAgent(Agent):
     title = "Contributory Asset Charges"
     phase = 2
     built = True
-    reads = ["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date"]
+    reads = ["files", "supporting", "financials", "deal.base_unit", "deal.currency", "deal.valuation_date", "consideration"]
     writes = ["intangibles.workforce", "intangibles.contributory_assets"]
-    required = ["financials"]
+    required = ["files"]
 
     def run(self, state, ctx) -> AgentResult:
         answers = {q.id: q.answer for q in state.questions if q.answer}
@@ -117,7 +117,11 @@ class ContributoryAssetsAgent(Agent):
         if dupes:
             notes.append(f"{dupes} rows repeat an employee id already counted; the later rows were left out.")
 
-        valuation = T.parse_date(state.deal.valuation_date)
+        from ppa.state.dates import effective_valuation_date
+        date_text, provisional = effective_valuation_date(state)
+        valuation = T.parse_date(date_text)
+        if provisional:
+            notes.append(f"The valuation date {date_text} is provisional.")
         if state.deal.valuation_date and valuation is None:
             notes.append("The valuation date could not be read, so joining and exit dates were not applied.")
         include_contractors = (answers.get("contributory_assets:contractors") or "").lower().startswith("include")

@@ -50,13 +50,16 @@ def header_writes(state: DealState) -> list[CellWrite]:
         writes.append(CellWrite("Inputs_v2", "C20", deal.acquirer, agent="deal", state_path="deal.acquirer"))
     if deal.target:
         writes.append(CellWrite("Inputs_v2", "C21", deal.target, agent="deal", state_path="deal.target"))
-    valuation = _parse_date(deal.valuation_date or "")
+    from ppa.state.dates import effective_valuation_date
+    date_text, provisional = effective_valuation_date(state)
+    valuation = _parse_date(date_text or "")
     if valuation is not None:
+        fmt = '"Not given: using "dd-mmm-yyyy' if provisional else "dd-mmm-yyyy"
         writes.append(CellWrite(
-            "Inputs_v2", "C23", excel_serial(valuation), number_format="dd-mmm-yyyy",
+            "Inputs_v2", "C23", excel_serial(valuation), number_format=fmt,
             agent="deal", state_path="deal.valuation_date"))
-    if valuation is not None and deal.fiscal_year_end:
-        nxt = next_fiscal_year_end(valuation, deal.fiscal_year_end)
+    if valuation is not None:
+        nxt = next_fiscal_year_end(valuation, deal.fiscal_year_end or "03-31")
         if nxt is not None:
             writes.append(CellWrite(
                 "Inputs_v2", "C24", excel_serial(nxt), number_format="dd-mmm-yyyy",

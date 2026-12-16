@@ -57,7 +57,7 @@ def deal(tmp_path, monkeypatch):
         store.create_deal(DealMeta(id="d", name="Example", base_unit="INR_mn"))
         add_local_file("d", tmp_path / "book.xlsx")
         with store.edit("d") as st:
-            st.files[0].role, st.files[0].role_set_by = role, "user"
+            st.files[0].role, st.files[0].role_set_by, st.files[0].held = role, "user", False
         return asked
     return make
 
@@ -123,7 +123,7 @@ def test_quantity_columns_named_by_the_model_are_skipped(deal):
     deal({"Parties": WIDE}, {"Parties": answer("customer_revenue", "Sales by party", columns=said)}, role="customer_list")
     s = runner.run_agent("d", "customer_relationships")
     text = str(_customers(s))
-    assert "70" in text and "950" not in text
+    assert "70" in text and "950" not in text, (s.questions, s.agents.get("customer_relationships"))
 
 
 def test_a_column_the_model_did_not_explain_holds_the_table(deal):
@@ -223,7 +223,7 @@ def _two_companies(tmp_path, monkeypatch, names, target="", acquirer=""):
         for r in [[n], PNL[0], PNL[1], ["Revenue from operations", 100 + 900 * i, 120 + 900 * i], *PNL[3:]]:
             wb.active.append(r)
         wb.save(tmp_path / f"file{i}.xlsx")
-        add_local_file("d", tmp_path / f"file{i}.xlsx")
+        add_local_file("d", tmp_path / f"file{i}.xlsx", role="client_data")
     with store.edit("d") as st:
         for f in st.files:
             f.role, f.role_set_by = "client_data", "user"

@@ -92,17 +92,18 @@ class CustomerContractsAgent(Agent):
     phase = 2
     built = True
     reads = ["files", "supporting", "financials", "intangibles.customer_relationships",
-             "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end"]
+             "deal.valuation_date", "deal.base_unit", "deal.currency", "deal.fiscal_year_end", "consideration"]
     writes = ["intangibles.customer_contracts"]
-    required = ["deal.valuation_date", "deal.fiscal_year_end"]
+    required = ["files"]
     description = "Order-book revenue in the stub period, in thousands of the deal currency."
 
     def precheck(self, state: DealState) -> str | None:
-        valuation = _as_date(state.deal.valuation_date)
+        from ppa.state.dates import effective_valuation_date
+        valuation = _as_date(effective_valuation_date(state)[0])
         if valuation is None:
-            return "Needs a valuation date."
+            return None
         if not state.deal.fiscal_year_end:
-            return "Needs the fiscal year-end (MM-DD)."
+            return None
         if stub_window(valuation, state.deal.fiscal_year_end) is None:
             return "The fiscal year-end is not a calendar day (MM-DD)."
         return None
@@ -111,8 +112,17 @@ class CustomerContractsAgent(Agent):
         answers = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
-        valuation = _as_date(state.deal.valuation_date)
-        stub = stub_window(valuation, state.deal.fiscal_year_end)
+        from ppa.state.dates import effective_valuation_date
+        valuation_text, provisional = effective_valuation_date(state)
+        valuation = _as_date(valuation_text)
+        if provisional:
+            notes.append(f"The valuation date {valuation_text} is provisional.")
+        elif valuation is None:
+            notes.append("The valuation date is missing; stub revenue remains open.")
+            if not any(q.field_path == "deal.valuation_date" and not q.answer for q in state.questions):
+                questions.append(self._q("deal:valuation_date", "deal.valuation_date",
+                                         "What is the valuation date? Enter it as YYYY-MM-DD."))
+        stub = stub_window(valuation, state.deal.fiscal_year_end) if valuation else None
         base_unit = state.deal.base_unit or "INR_mn"
         deal_ccy = currency_of(base_unit) or state.deal.currency or "INR"
 
@@ -130,7 +140,7 @@ class CustomerContractsAgent(Agent):
             return AgentResult(questions=questions, notes=notes or ["No order book was found."])
 
         fraction = _fraction(answers.get(Q_PERIOD, ""))
-        if answers.get(Q_PERIOD) and fraction is None:
+        if answers.get(Q_PERIOD) and fraction is None and stub is not None:
             questions.append(self._q(Q_PERIOD, "intangibles.customer_contracts.total_stub", False,
                                      "The reply was not a share of the stub. Are the undated amounts all within "
                                      f"the stub ({stub.start.isoformat()} to {stub.end.isoformat()}), or what "
@@ -140,15 +150,15 @@ class CustomerContractsAgent(Agent):
             use_lone_total(table)
             splits.append(split_table(table, stub, fraction if fraction is not None else None))
         undated = sum(item.undated_source for item in splits)
-        if undated and fraction is None and not answers.get(Q_PERIOD):
+        if undated and fraction is None and not answers.get(Q_PERIOD) and stub is not None:
             self._ask(questions, self._q(Q_PERIOD, "intangibles.customer_contracts.total_stub", False,
                                          "The order book has amounts with no period. Are they all within the stub "
                                          f"({stub.start.isoformat()} to {stub.end.isoformat()}), or what share of "
                                          "them falls in the stub?", ["All within the stub"]))
 
-        decisions = [self._unit(table, split, state, base_unit, deal_ccy, answers, questions)
+        decisions = [self._unit(table, split, state, base_unit, deal_ccy, answers, questions, stub)
                      for table, split in zip(tables, splits)]
-        ready = undated == 0 or fraction is not None
+        ready = (undated == 0 or fraction is not None) and stub is not None
         ready = ready and all(item.unit and item.fx is not None for item in decisions) and not any(
             q.id in (Q_PERIOD, Q_UNIT, Q_FX) and not q.answer for q in questions)
         # A question appended this run has no answer yet.
@@ -280,7 +290,7 @@ class CustomerContractsAgent(Agent):
             notes.append(f"Columns in {original} ({sheet}) were taken from the layout reading.")
         return table
 
-    def _unit(self, table, split, state, base_unit, deal_ccy, answers, questions):
+    def _unit(self, table, split, state, base_unit, deal_ccy, answers, questions, stub=None):
         printed = split.source_sum("stub") + split.undated_source
         caption = table.unit if table.unit in FACTORS else None
         source_ccy = currency_of(caption) or sniff_currency(table.captions) or deal_ccy
@@ -308,8 +318,8 @@ class CustomerContractsAgent(Agent):
                 unit = None
                 self._ask(questions, self._unit_question("No unit is written on the order book."))
             else:
-                benchmark = stub_benchmark(_last_revenue(state), stub_window(
-                    _as_date(state.deal.valuation_date), state.deal.fiscal_year_end), state.deal.fiscal_year_end)
+                benchmark = (stub_benchmark(_last_revenue(state), stub, state.deal.fiscal_year_end)
+                             if stub is not None and state.deal.fiscal_year_end else None)
                 label = LABELS.get(base_unit, base_unit)
                 if benchmark is None:
                     unit = None
