@@ -1,9 +1,24 @@
 ﻿import random
 from datetime import date, datetime, time
 
+import pytest
 from openpyxl import Workbook
+from openpyxl import load_workbook
 
 from ppa.excel.calc import recalculate, recalculate_after
+
+
+def _desktop_excel_available():
+    try:
+        from ppa.excel import recalc
+        if not recalc.available():
+            return False
+        import xlwings as xw
+        app = xw.App(visible=False, add_book=False)
+        app.quit()
+        return True
+    except Exception:
+        return False
 
 
 def test_excel_dates_arithmetic_comparison_and_general_text():
@@ -79,3 +94,39 @@ def test_gt_template_function_shapes():
     assert vals[(ws.title, 25, 1)] == 3
     assert vals[(ws.title, 27, 1)] == 10*20 + 2*3 + 4*5
     assert vals[(ws.title, 31, 1)] == "yes"
+
+
+@pytest.mark.skipif(not _desktop_excel_available(), reason="desktop Excel is not available")
+def test_optional_template_comparison_with_desktop_excel(tmp_path, record_property):
+    from ppa.excel import attrition_cr, recalc
+
+    path = tmp_path / "template_with_sample_inputs.xlsx"
+    wb = load_workbook(attrition_cr.MODEL_TEMPLATE, data_only=False)
+    try:
+        inputs = wb["Inputs_v2"]
+        inputs["C23"] = date(2025, 6, 30)
+        inputs["C24"] = date(2026, 3, 31)
+        pl = wb["FSA-PL"]
+        for cell, value in (("C10", 2020), ("C12", 100), ("C27", 20)):
+            if not (isinstance(pl[cell].value, str) and pl[cell].value.startswith("=")):
+                pl[cell] = value
+        wb.save(path)
+        python_values = recalculate(wb).values
+    finally:
+        wb.close()
+    excel_values = recalc.recalc_xlwings(path, save=False)
+    differences, compared = [], 0
+    for (sheet, row, col), value in python_values.items():
+        excel = excel_values.get(sheet, {}).get((row, col))
+        if excel is None:
+            continue
+        compared += 1
+        equal = (abs(float(value) - float(excel)) <= 1e-9
+                 if isinstance(value, (int, float)) and isinstance(excel, (int, float))
+                 else value == excel)
+        if not equal:
+            differences.append((sheet, row, col, value, excel))
+    record_property("desktop_excel_compared_cells", compared)
+    record_property("desktop_excel_differing_cells", len(differences))
+    print(f"Python/Excel comparison: {compared} formula cells, {len(differences)} differ; sample {differences[:5]}")
+    assert compared > 0

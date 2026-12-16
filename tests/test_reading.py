@@ -142,7 +142,7 @@ def test_a_customer_column_the_model_did_not_explain_holds_the_file(deal):
 def test_a_filename_tag_does_not_replace_the_check(deal):
     deal({"Parties": PARTIES}, {}, role="customer_list", fail=True)
     s = runner.run_agent("d", "customer_relationships")
-    assert "Gamma Mart" not in str(_customers(s)) and any("could not check" in q.text for q in s.questions)
+    assert "Gamma Mart" not in str(_customers(s)) and any("could not be confirmed" in q.text for q in s.questions)
 
 
 def test_net_and_gross_match_however_the_year_is_written():
