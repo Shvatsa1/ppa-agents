@@ -72,7 +72,23 @@ class LLMRequest:
     model: str | None = None                     # overrides the role default
     max_budget_usd: float | None = None
     web: bool = False                            # let the model search the web (OpenAI's own endpoint only)
+    images: list = field(default_factory=list)   # PNG bytes shown with the prompt (a scanned page); not Claude Code
     call_id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+
+
+def _with_images(prompt: str, images: list, kind: str):
+    """The user message: the prompt alone, or the page images followed by the prompt."""
+    if not images:
+        return prompt
+    import base64
+    parts = []
+    for img in images:
+        data = base64.b64encode(img).decode("ascii")
+        parts.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+                     if kind == "anthropic" else
+                     {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
+    parts.append({"type": "text", "text": prompt})
+    return parts
 
 
 @dataclass
@@ -193,6 +209,8 @@ class LLMClient:
         try:
             if req.web and self.provider.name not in ("openai_compat", "azure_openai", "mock"):
                 raise LLMError(f"web search is not available with {self.provider.name}")
+            if req.images and self.provider.name not in ("openai_compat", "azure_openai", "anthropic", "mock"):
+                raise LLMError(f"page images cannot be read with {self.provider.name}")
             raw = self.provider.attempt(req, prompt, schema_json)
         except Exception as exc:
             self._exchange(req, attempt, prompt, schema_json, error=f"{type(exc).__name__}: {exc}")
@@ -213,6 +231,14 @@ class LLMClient:
                    "call_id": req.call_id, "attempt": attempt, "provider": self.provider.name,
                    "role": req.role, "system_prompt": system, "prompt": prompt, "schema": schema_json,
                    "error": error}
+            if req.images:            # the images themselves, beside the exchange
+                d = Path(req.cwd) / "exchanges"
+                d.mkdir(parents=True, exist_ok=True)
+                rec["images"] = []
+                for k, img in enumerate(req.images):
+                    f = d / f"{req.call_id}-{attempt}-image{k}.png"
+                    f.write_bytes(img)
+                    rec["images"].append(f.name)
             if raw is not None:
                 rec |= {"model": raw.model, "raw_text": raw.text, "raw_payload": raw.payload,
                         "extra": raw.extra}
@@ -381,7 +407,8 @@ class AnthropicProvider:
         try:
             resp = self.client.messages.parse(
                 model=model, max_tokens=16000, system=system or "You return JSON only.",
-                messages=[{"role": "user", "content": prompt}], output_format=req.schema)
+                messages=[{"role": "user", "content": _with_images(prompt, req.images, "anthropic")}],
+                output_format=req.schema)
         except a.PermissionDeniedError as exc:
             raise PolicyDenied(str(exc)) from exc
         except a.APIStatusError as exc:
@@ -510,7 +537,7 @@ class OpenAIProvider:
         kwargs: dict[str, Any] = {
             "model": model, self.token_param: 16000,
             "messages": [{"role": "system", "content": system or "You return JSON only."},
-                         {"role": "user", "content": prompt}]}
+                         {"role": "user", "content": _with_images(prompt, req.images, "openai")}]}
         fmt = self._response_format(req, schema_json)
         if fmt:
             kwargs["response_format"] = fmt

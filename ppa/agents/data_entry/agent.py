@@ -138,6 +138,7 @@ class DataEntryAgent(Agent):
                 continue
             asked: list[Question] = []
             found, file_notes = self._checked(ctx, state, f, found, file_notes, overrides, answers, asked)
+            found += self._scanned_pages(ctx, f, found, notes, asked)
             for n in [n for n in file_notes if n.startswith(TRIAL_BALANCE)]:
                 where = n[len(TRIAL_BALANCE):]
                 file_notes.remove(n)
@@ -731,6 +732,29 @@ class DataEntryAgent(Agent):
                                                "balance sheet. Is it the target's own statement?",
                                           options=[self.USE, self.LEAVE]))
         return out
+
+    def _scanned_pages(self, ctx, f, found, notes, questions) -> list[SourceTable]:
+        """Pages of a PDF that are pictures: the model transcribes them (ppa/intake/scanned.py). Without a model
+        that reads images, the pages are named in a question."""
+        from ppa.intake import scanned
+        path = ctx.inputs.path(f.name)
+        if path.suffix.lower() != ".pdf":
+            return []
+        try:
+            pages = scanned.picture_pages(path)
+        except Exception:
+            return []
+        if not pages:
+            return []
+        tables, failed = ([], pages) if ctx.llm is None else scanned.read(
+            path, f.original_name, ctx.llm, self.name,
+            ctx.llm_dir(self.name, "scanned_" + re.sub(r"[^A-Za-z0-9]+", "_", f.name)[:50]), pages)
+        if failed:
+            shown = ", ".join(str(p) for p in failed[:8]) + (" ..." if len(failed) > 8 else "")
+            questions.append(Question(id=_qid("scanned", f.name), agent=self.name, field_path="files", blocking=False,
+                                      text=f"{f.original_name}: pages {shown} are scanned images and could not be "
+                                           "read. Upload a text PDF or an Excel copy if these pages hold statements."))
+        return tables
 
     def _checked(self, ctx, state, f, found, file_notes, overrides, answers, questions):
         """Only tables that are the target's own statements go on. What a table is and whose it is comes from the
