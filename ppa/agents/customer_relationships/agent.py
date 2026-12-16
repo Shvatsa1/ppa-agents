@@ -46,6 +46,15 @@ UNIT_OPTIONS = [("INR", "₹ (absolute rupees)"), ("INR_thousand", "₹ thousand
                 ("INR_crore", "₹ crore"), ("INR_mn", "₹ million"), ("USD_mn", "USD million")]
 
 
+SKIP = object()          # a file the reading plan says is not customer revenue: left out, with the reason noted
+REVIEW_USE, REVIEW_LEAVE = "Use it as read", "Leave this file out"
+
+
+def _fye_month(state: DealState) -> int:
+    m = re.match(r"\s*(\d{1,2})", state.deal.fiscal_year_end or "")
+    return int(m.group(1)) if m and 1 <= int(m.group(1)) <= 12 else 3
+
+
 def _qid(*parts: str) -> str:
     return NAME + ":" + ":".join(re.sub(r"\s+", "_", str(p)) for p in parts)
 
@@ -125,6 +134,8 @@ class CustomerRelationshipsAgent(Agent):
         notes: list[str] = []
         prev = (state.intangibles or {}).get(NAME) or {}
 
+        self._planned: set[str] = set()              # files the model's reading plan was asked about
+        self._plan_problems: dict[str, list[str]] = {}
         sources = self.customer_sources(state, ctx, notes, questions)
         if not sources and questions:          # a file is held: the question about it is the one to answer
             return AgentResult(questions=questions, notes=notes, stopped=True)
@@ -154,38 +165,42 @@ class CustomerRelationshipsAgent(Agent):
                 fx_q = _qid("fx", f.name)
                 fx_rate = _number(answers.get(fx_q) or "")
                 home = base_unit.split("_")[0]
-                read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips)
-                if where := reading.unchecked_columns(checked, read):
-                    hold_q = reading.question_id("columns", f.name, tools.file_digest(path))
-                    if answers.get(hold_q) != reading.USE:
-                        notes.append(f"{f.original_name}: not used: it is not clear that {', '.join(where)} holds amounts.")
-                        if hold_q not in answers:
-                            questions.append(Question(
-                                id=hold_q, agent=self.name, field_path="files", blocking=False,
-                                options=[reading.USE, reading.LEAVE],
-                                text=f"{f.original_name} was not used: it is not clear that {', '.join(where)} holds "
-                                     "sales amounts. Use it?"))
-                        continue
-                if read.amount_options:       # two amounts a year, and the file does not say which is net of tax
-                    col_q = _qid("amount_column", f.name, tools.file_digest(path))
-                    options = [f"{h} ({x:,.2f})" for h, x in read.amount_options]
-                    if answers.get(col_q) in options:
-                        skips["amount_column"] = options.index(answers[col_q])
-                        read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips)
-                    else:
-                        questions.append(Question(
-                            id=col_q, agent=self.name, field_path="files", blocking=False, options=options,
-                            text=f"{f.original_name} gives more than one amount a year. Which column is revenue net "
-                                 "of tax? The first is used until you answer."))
                 amb_q = _qid("reading", f.name, tools.file_digest(path))
                 flip = _chosen(answers.get(amb_q), [AMBIG_KEEP, AMBIG_FLIP]) == AMBIG_FLIP
-                if flip and any(a["row"] is None for a in read.ambiguous):
-                    first = read
-                    read = tools.read_customer_file(
-                        path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips,
-                        include_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "excluded"},
-                        exclude_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "kept"})
-                    read.ambiguous = first.ambiguous
+                read = self._read_by_plan(state, ctx, path, f, answers, notes, questions)
+                if read is SKIP:
+                    continue
+                if read is None:
+                    read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips)
+                    if where := reading.unchecked_columns(checked, read):
+                        hold_q = reading.question_id("columns", f.name, tools.file_digest(path))
+                        if answers.get(hold_q) != reading.USE:
+                            notes.append(f"{f.original_name}: not used: it is not clear that {', '.join(where)} holds amounts.")
+                            if hold_q not in answers:
+                                questions.append(Question(
+                                    id=hold_q, agent=self.name, field_path="files", blocking=False,
+                                    options=[reading.USE, reading.LEAVE],
+                                    text=f"{f.original_name} was not used: it is not clear that {', '.join(where)} holds "
+                                         "sales amounts. Use it?"))
+                            continue
+                    if read.amount_options:       # two amounts a year, and the file does not say which is net of tax
+                        col_q = _qid("amount_column", f.name, tools.file_digest(path))
+                        options = [f"{h} ({x:,.2f})" for h, x in read.amount_options]
+                        if answers.get(col_q) in options:
+                            skips["amount_column"] = options.index(answers[col_q])
+                            read = tools.read_customer_file(path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips)
+                        else:
+                            questions.append(Question(
+                                id=col_q, agent=self.name, field_path="files", blocking=False, options=options,
+                                text=f"{f.original_name} gives more than one amount a year. Which column is revenue net "
+                                     "of tax? The first is used until you answer."))
+                    if flip and any(a["row"] is None for a in read.ambiguous):
+                        first = read
+                        read = tools.read_customer_file(
+                            path, f.original_name, sheets=sheets, home=home, fx=fx_rate, **skips,
+                            include_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "excluded"},
+                            exclude_sheets={a["sheet"] for a in first.ambiguous if a["row"] is None and a["default"] == "kept"})
+                        read.ambiguous = first.ambiguous
             except Exception as exc:                           # one unreadable file must not sink the run
                 notes.append(f"Could not read {f.original_name}: {type(exc).__name__}: {exc}")
                 continue
@@ -195,16 +210,20 @@ class CustomerRelationshipsAgent(Agent):
                     id=fx_q, agent=self.name, field_path="files", blocking=False,
                     text=f"{f.original_name} is in {', '.join(read.no_rate)}, but the deal is in {ulabel}. What "
                          f"exchange rate should convert it (rupees per one unit of the file's currency)?"))
-            if not read.found:
+            if not read.found and f.name not in self._planned:
                 read, failed = self._layout_by_model(ctx, path, f.original_name, notes)
                 blocked_by_model |= failed
-                if read is None or not read.found:
-                    questions.append(Question(
-                        id=_qid("layout", f.name), agent=self.name, field_path="files", blocking=True,
-                        text=f"Customer names and yearly revenue could not be located in {f.original_name}. "
-                             f"Which sheet holds them, and which columns hold the customer name and each "
-                             f"year's revenue?"))
-                    continue
+            if read is None or not read.found:
+                found_wrong = self._plan_problems.get(f.name)
+                questions.append(Question(
+                    id=_qid("layout", f.name), agent=self.name, field_path="files", blocking=True,
+                    text=(f"{f.original_name} could not be read as customer revenue: "
+                          + "; ".join(found_wrong[:4]) + ". Which sheets hold revenue by customer, and which "
+                          "columns hold the customer name and the revenue?") if found_wrong else
+                         (f"Customer names and yearly revenue could not be located in {f.original_name}. "
+                          f"Which sheet holds them, and which columns hold the customer name and each "
+                          f"year's revenue?")))
+                continue
             unit, basis = read.unit, read.unit_basis
             if unit and unit.split("_")[0] != base_unit.split("_")[0]:
                 qid = _qid("fx", f.name)
@@ -234,6 +253,8 @@ class CustomerRelationshipsAgent(Agent):
             else:
                 conv = lambda v, u=unit: units.convert(v, u, base_unit)
             file_info.append({"file": f.original_name, "stored_as": f.name, "sheets": sheets, "layout": read.layout,
+                              "part_year": [{**st, "values": {k: conv(v) for k, v in st["values"].items()}}
+                                            for st in getattr(read, "stubs", [])],
                               "unit": unit, "unit_basis": basis, "raw_copy": raw_copy,
                               "rows": len(read.rows), "years": read.years, "blank_rows": read.blank_rows})
             notes.extend(read.notes)
@@ -323,6 +344,63 @@ class CustomerRelationshipsAgent(Agent):
                          f"{stats['renewal_probability']:.0%}.")
         return AgentResult(updates={"intangibles.customer_relationships": state_out}, questions=questions,
                            notes=notes)
+
+    # ------------------------------------------------------------------ model: reading plan, then review
+    def _read_by_plan(self, state, ctx, path: Path, f, answers: dict, notes: list[str], questions: list[Question]):
+        """The model reads the file first and says how; code reads the figures that way and checks them; a second
+        model call looks for what the reading got wrong. Returns a CustomerRead, SKIP for a file that is not
+        customer revenue, or None to fall back to the rules (no model, a failed call, or figures that do not
+        check)."""
+        from ppa import config
+        from ppa.intake import customer_plan as cp
+        from ppa.llm.provider import LLMError
+        from ppa.state import store
+        if ctx.llm is None or not config.flag("CUSTOMER_PLAN", True):
+            return None
+        self._planned.add(f.name)
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", f.original_name)[:50]
+        cache = store.deal_dir(state.deal.id) / "customer_plans"
+        try:
+            plan = cp.plan_file(ctx.llm, self.name, path, f.original_name, ctx.llm_dir(self.name, "plan_" + slug), cache)
+        except LLMError as exc:                                # includes policy denials and usage limits
+            notes.append(f"{f.original_name}: the reading plan could not be made ({exc}); read by the rules.")
+            self._planned.discard(f.name)
+            return None
+        applied = cp.apply_plan(plan, path, f.original_name, _fye_month(state))
+        if plan.content != "customer_revenue":
+            notes.extend(applied.read.notes)
+            return SKIP
+        problems = cp.check_plan(plan, path, applied)
+        if problems or not applied.read.found:
+            said = [f"{p.sheet + ' ' if p.sheet else ''}{'row ' + str(p.row) + ': ' if p.row else ''}{p.what}"
+                    for p in problems] or ["no customer rows were found"]
+            self._plan_problems[f.name] = said
+            notes.append(f"{f.original_name}: the reading plan did not check ({'; '.join(said[:6])}); read by the rules.")
+            return None
+        read = applied.read
+        read.stubs = applied.stubs
+        notes.append(cp.summary(plan, applied))
+        try:
+            found = cp.review(ctx.llm, self.name, path, f.original_name, plan, applied,
+                              ctx.llm_dir(self.name, "review_" + slug), cache)
+        except LLMError as exc:
+            notes.append(f"{f.original_name}: the second look at the reading did not complete ({exc}).")
+            return read
+        if found.problems:
+            said = [f"{p.sheet + ' ' if p.sheet else ''}{'row ' + str(p.row) + ': ' if p.row else ''}{p.what}"
+                    for p in found.problems]
+            qid = _qid("review", f.name, cp.digest(path))
+            if answers.get(qid) == REVIEW_LEAVE:
+                notes.append(f"{f.original_name}: left out on your answer.")
+                return SKIP
+            notes.append(f"{f.original_name}: the second look found: " + "; ".join(said[:10]))
+            if qid not in answers:
+                questions.append(Question(
+                    id=qid, agent=self.name, field_path="files", blocking=False,
+                    options=[REVIEW_USE, REVIEW_LEAVE],
+                    text=f"Check how {f.original_name} was read: " + "; ".join(said[:5])
+                         + ". It is used as read until you answer."))
+        return read
 
     # ------------------------------------------------------------------ model: layout
     def _layout_by_model(self, ctx, path: Path, original: str, notes: list[str]):

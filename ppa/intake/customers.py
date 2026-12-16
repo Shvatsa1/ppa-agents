@@ -148,7 +148,33 @@ def load_grids(path: Path) -> dict[str, list[list]]:
             continue
         out[ws.title] = [list(r) for r in ws.iter_rows(values_only=True)]
     wb.close()
+    _typed_sums(path, out)
     return out
+
+
+_TYPED_SUM = re.compile(r"=\s*[-+(]*\s*\d+(?:\.\d+)?(?:\s*[-+*/]\s*[(]*\s*\d+(?:\.\d+)?\s*[)]*)*\s*")
+
+
+def _typed_sums(path: Path, grids: dict[str, list[list]]) -> None:
+    """A figure typed as arithmetic (=155+20) has no stored result when the file was not last saved by Excel.
+    Those cells come back empty above; work them out here. Only numbers and + - * / ( ) are taken."""
+    from openpyxl import load_workbook
+    wb = load_workbook(path, read_only=True)
+    try:
+        for ws in wb.worksheets:
+            grid = grids.get(ws.title)
+            if grid is None:
+                continue
+            for r, row in enumerate(ws.iter_rows(values_only=True)):
+                for c, v in enumerate(row):
+                    if (isinstance(v, str) and r < len(grid) and c < len(grid[r]) and grid[r][c] is None
+                            and _TYPED_SUM.fullmatch(v)):
+                        try:
+                            grid[r][c] = eval(compile(v[1:], "<cell>", "eval"), {"__builtins__": {}}, {})
+                        except (SyntaxError, ZeroDivisionError, TypeError):
+                            pass
+    finally:
+        wb.close()
 
 
 def _csv_cell(s: str):
