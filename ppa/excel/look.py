@@ -183,8 +183,18 @@ def look_of(ws) -> dict:
     def move(area: str) -> str:
         return re.sub(r"([A-Z]+)(\d+)", lambda at: columns.get(at[1], at[1])
                       + str(int(at[2]) + (n - 100 if int(at[2]) >= 110 else 0)), area)
-    return {key: {move(a): f for a, f in value.items()} if isinstance(value, dict) else [move(a) for a in value]
-            for key, value in look.items()}
+    moved = {key: {move(a): f for a, f in value.items()} if isinstance(value, dict) else [move(a) for a in value]
+             for key, value in look.items()}
+    from ppa.excel.attrition_cr import top_n_row
+    if top_n_row(ws):                                   # the gt_top_n rows below the summary (template rows 132-136)
+        extra = {"box": ["B132:H136"], "bold": ["B136:H136"],
+                 "formats": {"D132": WHOLE, "D133 E135": AMOUNT, "E134:H134 D136": PERCENT}}
+        for key, value in extra.items():
+            if isinstance(value, dict):
+                moved.setdefault(key, {}).update({move(a): f for a, f in value.items()})
+            else:
+                moved[key] = list(moved.get(key, [])) + [move(a) for a in value]
+    return moved
 
 
 def dress(wb) -> None:

@@ -197,3 +197,15 @@ Any future template version must go through the same tool before it is committed
 - With no unit caption, the printed figures are taken as the deal's base unit when that stays within
   150% of last actual revenue for the same fraction of the year, and the consultant is asked to confirm
   that unit and the figure. A result above that is asked, not written.
+
+## Customer attrition: top-customer rule and exclusions
+
+- `CR_LOST_RULE=gt_top_n` follows GT's top-customer attrition method: a customer is lost when it is at or
+  below the threshold in every year to the last (as `template`); the N largest customers by base-year revenue
+  are never counted lost; attrition per year is the others' lost revenue over the others' base-year revenue;
+  the average is weighted by (1 - the top N's share of revenue in the last year). N is typed on the Attrition
+  sheet (default `CR_TOP_N`, 10). Ties at the N-th place all count as top customers. `first_drop` stays the
+  default rule until Shantanu decides.
+- Exclusions (`intangibles.customer_relationships.exclusions`, reason `related_party` or `not_a_customer`) are
+  set by the analyst, never by an agent. Confirmed ones are left out of the Attrition sheet and their
+  order-book stub amounts are zeroed (kept aside on the row); suggested ones change nothing.
