@@ -5,12 +5,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.routes import case, deals, evidence, files, review
+from app.routes import case, deals, evidence, files, review, workbook
 from app import web
 from app.web import APP_DIR
 
 app = FastAPI(title="PPA Workbench", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+app.include_router(workbook.router)
 app.include_router(case.router)
 app.include_router(deals.router)
 app.include_router(files.router)

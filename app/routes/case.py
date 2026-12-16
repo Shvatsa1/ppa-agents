@@ -25,7 +25,7 @@ def _state(deal_id: str):
 def case_page(request: Request, deal_id: str, view: str = "", agent: str = "data_entry"):
     state = _state(deal_id)
     wb = store.deal_dir(deal_id) / "workbook"
-    built = (wb / "base.xlsx").is_file() or bool(state.output_workbook)
+    built = (wb / "base.xlsx").is_file()
     running = any(a.status in ("running", "queued") for a in state.agents.values())
     mode = view if view in {"files", "agents", "workbook"} else ("workbook" if built else "build" if running else "files")
     from app.web import agent_board
@@ -65,6 +65,7 @@ def case_page(request: Request, deal_id: str, view: str = "", agent: str = "data
                   ("market_data", "Market data"), ("template", "Template"), ("other", "Not needed")),
         "screen_css": asset("workbook.css"), "grid_css": asset("grid/univer.css"),
         "grid_js": asset("grid/univer.js"), "screen_js": asset("workbook.js"),
+        "sheet_js": asset("sheet.js"),
     })
 
 

@@ -162,6 +162,7 @@ def build(agents: list[Agent]) -> StateGraph:
         ctx = _context(state["deal_id"], state["run_ts"], store.load(state["deal_id"]))
         with _export_lock:
             deal = _save_export(state["deal_id"], ctx, export_workbook, export_model)
+        _hand_to_workbook(deal, ctx)
         store.log_event(deal, RunEvent(kind="run_end", message=f"run {state['run_ts']}"))
         return {"deal": _dump(deal)}
 
@@ -346,6 +347,20 @@ def export_model(state: DealState, ctx: RunContext) -> None:
         store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
                                         message=f"model export failed: {type(exc).__name__}: {exc}",
                                         data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+def _hand_to_workbook(deal: DealState, ctx: RunContext) -> None:
+    """The finished model starts the case's workbook, or waits there as an update for the user to accept."""
+    out = ctx.run_dir / "model.xlsx"
+    if not ((deal.output_report or {}).get("model") and out.exists()):
+        return
+    try:
+        from ppa.workbook.update import model_written
+        model_written(deal.deal.id, f"{ctx.run_ts}/model.xlsx")
+    except Exception as exc:
+        store.log_event(deal, RunEvent(kind="agent_error", agent="excel_writer",
+                                       message=f"workbook not started: {type(exc).__name__}: {exc}",
+                                       data={"traceback": traceback.format_exc()[-2000:]}))
 
 
 class LazyLLM:

@@ -37,6 +37,9 @@ def _lock_pdfium_cleanup() -> None:
 
     def locked(*args, **kwargs):
         with PDFIUM_LOCK:
+            parent = args[4] if len(args) > 4 else None
+            if parent is not None and parent._tree_closed():      # the document closed its pages already
+                return None
             return free(*args, **kwargs)
     locked.takes_lock = True
     bases._close_template = locked
