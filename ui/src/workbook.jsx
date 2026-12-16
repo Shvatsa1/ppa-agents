@@ -31,20 +31,14 @@ export default function Workbook({ wanted, embedded, first }) {
     const goto = ref => { const i = ref.lastIndexOf('!'); grid.current.go(ref.slice(0, i).replace(/^'|'$/g, ''), ref.slice(i + 1)); };
     window.wbGoto = goto;
     const again = () => grid.current.check();
-    ['workbook-changed', 'agents-done'].forEach(n => document.body.addEventListener(n, again));
-    return () => { delete window.wbGoto; ['workbook-changed', 'agents-done'].forEach(n => document.body.removeEventListener(n, again)); };
+    ['workbook-changed', 'agents-done', 'deal-changed'].forEach(n => document.body.addEventListener(n, again));
+    return () => { delete window.wbGoto; ['workbook-changed', 'agents-done', 'deal-changed'].forEach(n => document.body.removeEventListener(n, again)); };
   }, [embedded, first]);
   useEffect(() => {                                  // the selected cell's source, in the panel's cell card
-    if (!embedded || !active || !cell.ref) return;
-    const slot = document.getElementById('cell-card'), form = document.getElementById('figure-form');
-    if (!slot || (form && form.contains(document.activeElement))) return;
-    const wait = setTimeout(async () => {
-      const r = await fetch(`/deals/${enc(id)}/cell?sheet=${enc(active)}&ref=${enc(cell.ref)}`).catch(() => null);
-      slot.innerHTML = r?.ok ? await r.text() : '';
-      if (r?.ok) window.htmx?.process(slot);
-    }, 150);
+    if (!embedded || !active || !cell.ref || !screen.onCell) return;
+    const wait = setTimeout(() => screen.onCell(active, cell.ref), 150);
     return () => clearTimeout(wait);
-  }, [embedded, id, active, cell.ref]);
+  }, [embedded, active, cell.ref]);
 
   const step = async action => {
     setStepping(action);

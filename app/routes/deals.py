@@ -26,7 +26,24 @@ def _load(deal_id: str):
         raise HTTPException(404, "Deal not found")
 
 
+def react_page(request: Request) -> HTMLResponse:
+    """The workbench, drawn in the browser (ui/src/app/). The Jinja pages below stay at /classic for now."""
+    from app.icons import PATHS
+    return templates.TemplateResponse(request, "react.html", {"icon_paths": PATHS})
+
+
 @router.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    return react_page(request)
+
+
+@router.get("/deals/{deal_id}", response_class=HTMLResponse)
+def deal_page(request: Request, deal_id: str):
+    _load(deal_id)
+    return react_page(request)
+
+
+@router.get("/classic", response_class=HTMLResponse)
 def deals_page(request: Request):
     rows = []
     for meta in store.list_deals():
@@ -89,7 +106,7 @@ def create_demo(kind: str = Form("full")):
     return RedirectResponse(f"/deals/{meta.id}", status_code=303)
 
 
-@router.get("/deals/{deal_id}", response_class=HTMLResponse)
+@router.get("/deals/{deal_id}/classic", response_class=HTMLResponse)
 def workspace(request: Request, deal_id: str, step: str = "", tab: str = "", fid: str = "", period: str = "",
               mid: str = "", agent: str = ""):
     """One step of the deal (?step=documents|workspace|mapping). ?fid=&period= opens the workspace on that

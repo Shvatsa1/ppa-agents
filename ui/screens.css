@@ -4,11 +4,11 @@
 #wb-root { position: relative; }
 #wb-root > .empty-state { margin: auto; }
 #wb-root .err { color: var(--rose-700); }
-.spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--gt-200); border-top-color: var(--gt-700);
+span.spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--gt-200); border-top-color: var(--gt-700);
   border-radius: 50%; animation: spin 1s linear infinite; flex: none; }
-.spin:not(.on) { display: none; }
+span.spin:not(.on) { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.count { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--rose-700); color: #fff;
+#wb-root .count, dialog .count { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--rose-700); color: #fff;
   font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 500;
   background: var(--gray-100); color: var(--ink-700); white-space: nowrap; }
@@ -62,7 +62,7 @@
 .tabs button.dark { background: var(--ink-900); color: #fff; }
 .tabs button.dark[aria-selected=true] { background: #fff; color: var(--ink-900); border-bottom-color: var(--ink-900); }
 .tabs button.client { box-shadow: inset 0 2px #2e7d4f; }
-.tabs .count { margin-left: 6px; }
+#wb-root .tabs .count { margin-left: 6px; }
 
 /* dialogs the workbook opens (changes, versions, update, FSA line) */
 dialog { border: 0; padding: 0; border-radius: 8px; width: min(460px, 94vw); box-shadow: 0 16px 48px rgba(23, 23, 28, .18); color: var(--ink-900); }

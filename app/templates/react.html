@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PPA Workbench</title>
+  <link rel="stylesheet" href="{{ asset('app.css') }}">
+  <link rel="stylesheet" href="{{ asset('grid/univer.css') }}">
+  <link rel="stylesheet" href="{{ asset('ui/screens.css') }}">
+  {# htmx and ui.js serve the evidence drawer only: its pages are drawn by the server #}
+  <script src="{{ asset('htmx.min.js') }}"></script>
+  <script src="{{ asset('ui.js') }}" defer></script>
+  <script>window.GRID_JS = {{ asset('grid/univer.js') | tojson }}; window.ICONS = {{ icon_paths | tojson }};</script>
+  <script src="{{ asset('ui/screens.js') }}" defer></script>
+</head>
+<body>
+<div id="root" data-logo="{{ brand_logo() or '' }}"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+{% include "partials/drawer.html" %}
+</body>
+</html>

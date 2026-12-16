@@ -1,7 +1,6 @@
 import { createRoot } from 'react-dom/client';
-import Embedded from './embed.jsx';
+import App from './app/app.jsx';
 
-// The workspace page (app/templates/workspace.html) leaves #wb-root for the grid; the rest of the page is
-// drawn by the server.
-const root = document.getElementById('wb-root');
-if (root) createRoot(root).render(<Embedded id={root.dataset.deal} first={root.dataset.gotoFirst || ''} />);
+// app/templates/react.html: the whole workbench is drawn here, apart from the evidence drawer beside it.
+const root = document.getElementById('root');
+if (root) createRoot(root).render(<App logo={root.dataset.logo || ''} />);

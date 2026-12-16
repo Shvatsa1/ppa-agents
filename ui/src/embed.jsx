@@ -5,7 +5,7 @@ import { call, enc, person } from './api.js';
 import { Ask, Screen } from './parts.jsx';
 import Workbook from './workbook.jsx';
 
-export default function Embedded({ id, first }) {
+export default function Embedded({ id, first, onCell }) {
   const [data, setData] = useState(null), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(null), [cell, setCell] = useState(null);
   const api = `/api/deals/${enc(id)}`;
@@ -23,14 +23,15 @@ export default function Embedded({ id, first }) {
   }, [quick, refresh]);
   useEffect(() => {                                  // the panel's runs and answers: read the case again
     const again = () => refresh();
-    ['agents-done', 'agents-changed', 'workbook-changed', 'run-started'].forEach(n => document.body.addEventListener(n, again));
-    return () => ['agents-done', 'agents-changed', 'workbook-changed', 'run-started'].forEach(n => document.body.removeEventListener(n, again));
+    const names = ['agents-done', 'agents-changed', 'workbook-changed', 'run-started', 'deal-changed'];
+    names.forEach(n => document.body.addEventListener(n, again));
+    return () => names.forEach(n => document.body.removeEventListener(n, again));
   }, [refresh]);
 
   const ask = (title, label) => new Promise(done => setAsking({ title, label, done: v => { setAsking(null); done(v); } }));
   const act = async work => { try { setNotice(''); await work(); await refresh(); return true; } catch (e) { setNotice(e.message); return false; } };
   const screen = {
-    id, api, data, refresh, act, ask, setNotice, setView: () => {},
+    id, api, data, refresh, act, ask, setNotice, setView: () => {}, onCell,
     openEvidence: href => window.htmx?.ajax('GET', href, { target: '#drawer-body' }),
     showCell: (sheet, words) => setCell({ sheet, words }),
     needName: async () => {
