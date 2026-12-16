@@ -112,9 +112,20 @@ def _cells(ws, area: str):
 
 
 def _font(cell, **changes) -> None:
+    """Arial 10 with the cell's bold, italic, underline and colour, plus `changes`. Cells that start with the same
+    font end with the same font, so the result is worked out once per font and handed to the rest by its index:
+    building a Font per cell made opening a large case take a quarter of a minute."""
+    wb = cell.parent.parent
+    cache = wb.__dict__.setdefault("_ppa_fonts", {})
+    key = (cell._style.fontId, tuple(sorted((k, repr(v)) for k, v in changes.items())))
+    done = cache.get(key)
+    if done is not None:
+        cell._style.fontId = done
+        return
     f = cell.font
     now = dict(name="Arial", sz=10, b=f.b, i=f.i, u=f.u, color=f.color)
     cell.font = Font(**{**now, **changes})
+    cache[key] = cell._style.fontId
 
 
 def _edge(cell, **sides) -> None:

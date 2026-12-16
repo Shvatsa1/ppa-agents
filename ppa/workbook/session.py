@@ -533,3 +533,39 @@ def keep(deal_id: str) -> None:
 
 def forget(deal_id: str) -> None:
     _open.pop(deal_id, None)
+
+
+def adopt(deal_id: str, case: Case) -> None:
+    """A case just opened from the current files (to save a version, say) is the one to serve: opening the model
+    again would repeat the reading, styling and recalculating, tens of seconds on a large case."""
+    _open[deal_id] = (_stamp(deal_id), case)
+    _open.move_to_end(deal_id)
+    while len(_open) > KEPT:
+        _open.popitem(last=False)
+
+
+_warming: set[str] = set()
+
+
+def warm(deal_id: str) -> None:
+    """Open the case in the background, so the workbook is ready when someone looks at it."""
+    import threading
+    if deal_id in _warming or not store.exists(deal_id):
+        return
+    held = _open.get(deal_id)
+    try:
+        if held is not None and held[0] == _stamp(deal_id):
+            return
+    except OSError:
+        return
+    _warming.add(deal_id)
+
+    def work():
+        try:
+            with store.lock(deal_id):
+                get(deal_id)
+        except Exception:                   # the grid opens it itself, and says what is wrong
+            pass
+        finally:
+            _warming.discard(deal_id)
+    threading.Thread(target=work, name=f"warm-{deal_id}", daemon=True).start()

@@ -12,7 +12,7 @@ from openpyxl.utils import get_column_letter
 from ppa.excel.ownership import OWNERSHIP
 from ppa.state import store as deals
 from ppa.workbook import changes, store, view
-from ppa.workbook.session import (FSA, FSA_FIRST, MASTER, MASTER_FIRST, Case, EditRefused, forget, from_json, get, is_client,
+from ppa.workbook.session import (FSA, FSA_FIRST, MASTER, MASTER_FIRST, Case, EditRefused, adopt, forget, warm, from_json, get, is_client,
                                   is_formula)
 
 LISTS = {"Attrition": "Customer list", "CIQ": "Peer list", "Order book details": "Order book", "Appendix 2": "Workforce"}
@@ -70,8 +70,12 @@ def model_written(deal_id: str, relative: str, final: bool = True) -> None:
             store.write(deal_id, "base_inputs.json", _side_data(path.parent))
             forget(deal_id)
             if final:
-                changes.new_version(Case(deal_id), "", "First build", with_changes=False)
+                case = Case(deal_id)
+                changes.new_version(case, "", "First build", with_changes=False)
                 (store.folder(deal_id) / "building.json").unlink(missing_ok=True)
+                adopt(deal_id, case)
+            else:
+                warm(deal_id)
             return
         if not final:
             return
@@ -209,7 +213,9 @@ def apply(deal_id: str, choices: dict[str, str], user: str, version: bool = True
         except EditRefused:
             continue
     (store.folder(deal_id) / "candidate.json").unlink(missing_ok=True)
-    return changes.new_version(case, user, "New client files") if version else None
+    out = changes.new_version(case, user, "New client files") if version else None
+    adopt(deal_id, case)
+    return out
 
 
 def _guard(old: Case, new: Case) -> str | None:

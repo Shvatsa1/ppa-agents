@@ -97,6 +97,8 @@ def deals() -> dict:
 @router.get("/deals/{deal_id}")
 def page(deal_id: str) -> dict:
     state = _load(deal_id)
+    from ppa.workbook.session import warm
+    warm(deal_id)                       # the Workbook tab is usually next: open the model now
     ctx = workspace_context(state)
     labels = ctx["fsa_labels"]
     deal = state.deal
