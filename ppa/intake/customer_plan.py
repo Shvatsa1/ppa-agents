@@ -33,7 +33,7 @@ from ppa.intake.periods import parse_period
 
 PLAN_PROMPT = Path(__file__).with_name("customer_plan_prompt.md")
 REVIEW_PROMPT = Path(__file__).with_name("customer_review_prompt.md")
-VERSION = 1                                  # raise when the plan or the reading of it changes
+VERSION = 2                                  # raise when the plan or the reading of it changes
 HEAD_ROWS, TAIL_ROWS, MAX_COLS, CELL_CHARS = 60, 12, 30, 40
 REVIEW_ROWS = 250
 MONTH_RANGE = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(?:-|–|to)\s*"
