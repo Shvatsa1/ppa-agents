@@ -97,6 +97,14 @@ class AssemblyAgent(Agent):
             flag("projections:gap", "FSA-PL", f"Projections start FY{str(min(est))[-2:]}; actuals end "
                  f"FY{str(max(act))[-2:]}.")
 
+        # ---- the projected balance sheet: GT's DCF takes capex from the change in projected fixed assets
+        by_id = fsa.by_id()
+        if est and not any(by_id.get(fid) is not None and by_id[fid].statement == "bs"
+                           and any(v is not None and v.value for v in (line or {}).values())
+                           for fid, line in (fin.projections or {}).items()):
+            flag("projections:bs", "FSA -BS", "No projected balance sheet; capex and working capital in the DCF "
+                 "have nothing to use.")
+
         # ---- currency of the discount rate
         cur = (state.deal.currency or (state.deal.base_unit or "INR").split("_")[0]).upper()
         wacc = state.wacc or {}
