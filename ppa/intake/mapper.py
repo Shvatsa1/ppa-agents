@@ -100,6 +100,26 @@ def schedule_items(statement: str | None = None, section: str | None = None) -> 
             and (section is None or x.get("section") == section)]
 
 
+_SWAPS = (("long_term_", "short_term_"), ("non_current_", "current_"), ("_non_current", "_current"))
+
+
+def _same_side(fsa_id: str | None, section_key: str | None) -> str | None:
+    """A label matched without its heading ("Term loans") goes to the line on the heading's side of the balance
+    sheet: under current liabilities, short-term borrowings. With no line on that side, undecided (None)."""
+    by = fsa.by_id()
+    line = by.get(fsa_id) if fsa_id else None
+    if line is None or line.statement != "bs" or not section_key or line.section == section_key:
+        return fsa_id
+    if section_key.replace("non_", "") != line.section.replace("non_", ""):
+        return fsa_id                                  # a heading on the other side (assets vs liabilities)
+    for a, b in _SWAPS:
+        for x, y in ((a, b), (b, a)):
+            other = fsa_id.replace(x, y, 1)
+            if other != fsa_id and other in by and by[other].section == section_key:
+                return other
+    return None
+
+
 def deterministic_match(label: str, statement_hint: str | None, memory: dict[str, str],
                         section: str | None = None) -> Match | None:
     """Exact client memory / synonym match, then fuzzy. Returns None when undecided."""
@@ -110,10 +130,10 @@ def deterministic_match(label: str, statement_hint: str | None, memory: dict[str
         return Match(memory[norm], "client_memory", "high", "Saved answer for this client.")
     allowed = {li.id for li in fsa.catalog() if statement_hint in (None, "projections", li.statement)}
     idx = synonym_index()
-    hit = idx.get(norm)
+    section_key = schedule_section(section, statement_hint)
+    hit = _same_side(idx.get(norm), section_key)
     if hit and hit in allowed:
         return Match(hit, "synonym", "high", "")
-    section_key = schedule_section(section, statement_hint)
     for item in schedule_items(statement_hint, section_key):
         names = [item.get("label", ""), *(item.get("aliases") or [])]
         if norm in {normalise_label(x) for x in names} and item.get("fsa_id") in allowed:
