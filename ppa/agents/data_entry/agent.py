@@ -1838,12 +1838,12 @@ class DataEntryAgent(Agent):
         lines = []
         for i, r in enumerate(pending_rows, 1):
             vals = ", ".join(f"{p}={v:,.1f}" for p, v in list(r.values.items())[:3])
-            head = r.heading or "???"
+            head = r.heading or "—"
             sec = getattr(r, "section", "")
             if sec and sec != r.heading:
                 head = f"{sec} › {head}"
-            lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '???'} | "
-                         f"after: {r.next_label or '???'} | {vals}")
+            lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '—'} | "
+                         f"after: {r.next_label or '—'} | {vals}")
         content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)}; "
                    f"unit: {t.unit_evidence or t.unit or 'not stated'})\nTitle: {t.title[:200]}\n"
                    + (f"Column headings: {t.heads[:400]}\n" if t.heads else "")

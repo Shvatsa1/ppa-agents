@@ -156,7 +156,8 @@ def ask(path: Path, record: FileRecord, llm, cwd: Path) -> FileAbout | None:
 
     def plain(x: str) -> str:
         return re.sub(r"\W+", " ", x).strip().lower()
-    if not plain(got.evidence) or plain(got.evidence) not in plain(prompt):
+    quotes = [q for q in (plain(x) for x in re.split(r";|\.\.\.|…|\n", got.evidence)) if q]   # several short quotes may be given
+    if not quotes or any(q not in plain(prompt) for q in quotes):
         got.confidence = "low"
     return got
 

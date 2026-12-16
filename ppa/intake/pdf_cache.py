@@ -27,6 +27,24 @@ _locks: dict[str, threading.Lock] = {}
 _log = logging.getLogger(__name__)
 
 
+def _lock_pdfium_cleanup() -> None:
+    """Python may free a PDF page on any thread, at any moment. That call into pdfium takes the lock too;
+    without it two threads enter the library together and the whole process is killed."""
+    from pypdfium2.internal import bases
+    free = bases._close_template
+    if getattr(free, "takes_lock", False):
+        return
+
+    def locked(*args, **kwargs):
+        with PDFIUM_LOCK:
+            return free(*args, **kwargs)
+    locked.takes_lock = True
+    bases._close_template = locked
+
+
+_lock_pdfium_cleanup()
+
+
 @lru_cache(maxsize=32)
 def _code_hash(files: tuple[str, ...]) -> str:
     h = hashlib.sha256()
