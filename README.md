@@ -69,7 +69,7 @@ regenerates it from the code (one sheet per agent, I/O mapping, external inputs)
    **Customer list**; **Run**. The Customer Attrition & Relationships agent reads it, merges exact duplicate names
    (other likely duplicates come up as questions to confirm), ties the customer total to FSA revenue, and writes
    `model.xlsx` (the full GT model: Data Entry's sheets plus the Attrition sheet) next to `output.xlsx` in the run
-   folder. Settings in `local/.env`: `CR_LOST_RULE` (`first_drop`, default; `gt_next_year`; `template`),
+   folder. Settings in `local/.env`: `CR_LOST_RULE` (`template`, default; `first_drop`; `gt_next_year`),
    `PPA_MODEL_TEMPLATE` (another full model file), `RECALC_BACKEND=xlwings` to recalculate and check `model.xlsx`
    in desktop Excel.
 
