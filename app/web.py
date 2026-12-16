@@ -214,11 +214,26 @@ def agent_detail(name: str) -> dict | None:
         if kind == "agent":
             return f"{specs[rest].title} agent" if rest in specs else "Another agent"
         return {"analyst": "Your answer", "deal": "Deal details"}.get(kind, "")
-    inputs = [{"what": i.what, "from": origin(i.source), "required": i.required}
-              for i in sp.inputs if not (i.source == "analyst" and i.path is None)]
-    return {"purpose": sp.purpose, "does": sp.responsibilities, "inputs": inputs,
-            "outputs": [{"what": o.what, "tab": o.tab} for o in sp.outputs],
-            "checks": [c.check for c in sp.checks], "tabs": sp.tabs}
+    inputs = [{"what": plain(i.what), "from": origin(i.source), "required": i.required}
+              for i in sp.inputs if not (i.source == "analyst" and i.path is None) and plain(i.what)]
+    return {"purpose": plain(sp.purpose), "does": [x for x in map(plain, sp.responsibilities) if x],
+            "inputs": inputs,
+            "outputs": [{"what": plain(o.what), "tab": o.tab} for o in sp.outputs if plain(o.what)],
+            "checks": [x for x in (plain(c.check) for c in sp.checks) if x], "tabs": sp.tabs}
+
+
+# The specs are written for us. On the agent's page, how a step is computed is not the reader's concern:
+# phrases naming it are cut, and a line that is about our workings alone is left out.
+_OURS_CUT = [re.compile(p, re.I) for p in (
+    r"\s*\([^()]*\b(?:python|role|seeded|solver)\b[^()]*\)", r"\s+in (?:tested )?python\b",
+    r",?\s*seeded and reproducible", r"\bpython\s+")]
+_OURS_DROP = re.compile(r"\b(?:python|model call|policy|json|yaml|fsa_id|deal ?state|prompt|llm|schema)\b", re.I)
+
+
+def plain(text: str) -> str:
+    for p in _OURS_CUT:
+        text = p.sub("", text)
+    return "" if _OURS_DROP.search(text) else text.strip()
 
 
 def fsa_line_items() -> list[dict]:
