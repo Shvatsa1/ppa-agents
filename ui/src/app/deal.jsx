@@ -81,7 +81,7 @@ function DealBar({ d }) {
   return <div className="actions" id="dealbar">
     {d.running ? <button className="btn busy" type="button" disabled><Icon name="loader-circle" />Running</button>
       : d.has_run ? <button className="btn" type="button" disabled={!d.files.length} onClick={run}><Icon name="rotate-cw" />Re-run</button>
-        : <button className="btn primary" type="button" disabled={!d.files.length} title={d.files.length ? undefined : "Upload the client's files first"} onClick={run}><Icon name="play" />Run Data Entry</button>}
+        : <button className="btn primary" type="button" disabled={!d.files.length} title={d.files.length ? undefined : "Upload the client's files first"} onClick={run}><Icon name="play" />Run agents</button>}
     {d.output && (d.not_final ? <>
       <a className="btn" href={`/deals/${enc(id)}/download?draft=1`} title={`${d.qs.label}. The draft says what is still open.`}><Icon name="download" />Download draft</a>
       <button className="btn primary" type="button" disabled title={`Not ready: ${d.not_final}`}><Icon name="lock" />Final workbook</button>
