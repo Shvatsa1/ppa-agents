@@ -321,6 +321,18 @@ class WaccAgent(Agent):
             billing["quotes"] = quotes
             return billing, countries
         questions.append(_ask_split())
+        # Nothing says how billing splits: take it all in the deal's currency, so country risk and the
+        # inflation differential apply instead of dropping to zero. Low confidence; the question stays open.
+        deal_cur = (state.deal.currency or (state.deal.base_unit or "").split("_")[0] or "").upper()
+        if deal_cur and deal_cur != reference.upper():
+            fake = {"by_currency": {deal_cur: 1.0}, "by_label": {}, "unmapped": []}
+            countries, part = self._slots(fake, reference, currencies, [], answered, questions, checks, notes)
+            billing.update(part)
+            for value in billing["shares"].values():
+                if isinstance(value, dict):
+                    value.update(status="suggested", confidence="low", reasoning="",
+                                 sources=[_src("default", f"all billing in {deal_cur}").model_dump()])
+            billing["method"] = "deal_currency"
         return billing, countries
 
     def _slots(self, totals, reference, currencies, reads, answered, questions, checks, notes):
