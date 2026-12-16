@@ -319,3 +319,27 @@ def test_damodaran_implied_premium_is_written_when_kroll_is_empty(tmp_path, monk
     assert erp["sources"][0]["file"].startswith("damodaran_histimpl_")
     assert "wacc:erp" in {q.id for q in result.questions}
     assert not next(q for q in result.questions if q.id == "wacc:erp").blocking
+
+
+def test_a_typed_billing_split_and_a_split_by_product():
+    from types import SimpleNamespace as Row
+
+    from ppa.agents.wacc import billing
+    assert billing.shares_from_answer("INR 80%, USD 20%") == {"INR": 0.8, "USD": 0.2}
+    assert billing.shares_from_answer("all INR") == billing.shares_from_answer("INR 100") == {"INR": 1.0}
+    assert billing.shares_from_answer("INR 80%") is None
+    rows = [Row(name="Alpha Ltd", sheet="Widgets", attrs={}, values={2026: 10.0}),
+            Row(name="Beta", sheet="Gears", attrs={}, values={2026: 90.0})]
+    totals = billing.totals_from_rows(rows, 2026, [("ltd", "GBP")])
+    assert totals["unmapped_amount"] > sum(totals["by_currency"].values())       # products are not currencies
+
+
+def test_the_imf_layout_of_one_row_per_year_and_the_edition_for_a_date(tmp_path):
+    from datetime import date
+
+    from ppa.market import rates
+    path = tmp_path / "imf_weo_2025oct.csv"
+    path.write_text("COUNTRY,INDICATOR,TIME_PERIOD,OBS_VALUE\nIND,PCPIPCH,2026,4.0\nIND,NGDP,2026,9\nUSA,PCPIPCH,2026,2.4\n")
+    assert rates.parse_imf_weo(path) == {"IND": {2026: 4.0}, "USA": {2026: 2.4}}
+    assert [rates.weo_edition(date(*d)) for d in ((2026, 3, 31), (2026, 5, 1), (2026, 11, 1))] == [
+        (2025, "oct"), (2026, "apr"), (2026, "oct")]

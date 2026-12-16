@@ -13,7 +13,7 @@ from openpyxl.formula.translate import Translator
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
-from ppa.excel import calc, look
+from ppa.excel import attrition_cr, calc, links, look
 from ppa.excel.ownership import OWNERSHIP
 from ppa.workbook import rows, store
 
@@ -88,6 +88,8 @@ class Case:
         self.deal_id = deal_id
         self.wb = load_workbook(base or store.folder(deal_id) / "base.xlsx")
         look.dress(self.wb)
+        links.read_wacc_us(self.wb)
+        self.last_customer = 10 + attrition_cr.detect_layout(self.wb["Attrition"])[0] if "Attrition" in self.wb.sheetnames else 0
         self.inputs = store.read(deal_id, "base_inputs.json", {}) or {}
         self.records = store.log(deal_id) if records is None else records
         self.first: dict[int, tuple] = {}              # id(cell) -> (cell, value in the base, edit that changed it)
@@ -224,7 +226,7 @@ class Case:
         base = self.base_row(sheet, row)
         if sheet in FSA:
             return base >= FSA_FIRST and 3 <= col <= 12 and bool(self.label_of(sheet, row, 3)) and not isinstance(raw, str)
-        if (sheet, f"{get_column_letter(col)}{base}") in OWNERSHIP:
+        if (sheet, f"{get_column_letter(col)}{base}") in OWNERSHIP and (sheet != "Attrition" or base <= self.last_customer):
             return True
         if isinstance(raw, str):
             return False

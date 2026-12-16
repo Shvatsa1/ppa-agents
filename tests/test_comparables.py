@@ -318,11 +318,11 @@ def test_web_peers_must_be_in_the_market_package(tmp_path, monkeypatch):
     assert got == [("REAL", "Real Valves Limited")]                      # a wrong symbol does not let a name in
     assert mock.calls[0].web and "Target Co Valves listed peers" in mock.calls[0].user_content
     again = agent._web_peers(_ctx(tmp_path, mock), reader, {**prof}, "Target Co", {"web_search": prof["web_search"]}, notes)
-    assert again == got and len(mock.calls) == 1                         # searched once
+    assert again == got and len(mock.calls) == 2      # a second search when few are named, then kept
     down = MockProvider({"listed peers": LLMError("no web")})
-    assert agent._web_peers(_ctx(tmp_path, down), reader, prof, "Target Co", {}, notes) == []
+    assert agent._web_peers(_ctx(tmp_path, down), reader, prof, "Another Co", {}, notes) == []
     monkeypatch.setenv("PPA_WEB_PEERS", "false")
-    assert agent._web_peers(_ctx(tmp_path, mock), reader, prof, "Target Co", {}, notes) == [] and len(mock.calls) == 1
+    assert agent._web_peers(_ctx(tmp_path, mock), reader, prof, "Target Co", {}, notes) == [] and len(mock.calls) == 2
 
 
 def test_missing_pack_asks_instead_of_guessing(tmp_path):

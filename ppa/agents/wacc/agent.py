@@ -48,6 +48,11 @@ def _q(qid, path, text, options=None) -> Question:
     return Question(id=qid, agent="wacc", field_path=path, text=text, blocking=False, options=options)
 
 
+def _ask_split() -> Question:
+    return _q("wacc:billing_missing", "wacc.billing",
+              "What share of billing is in each currency? Shares must add to 100%, for example INR 80%, USD 20%.")
+
+
 def _erp_rows() -> list[dict]:
     import yaml
     data: dict = {}
@@ -255,6 +260,21 @@ class WaccAgent(Agent):
         billing = {"shares": {}, "method": None, "quotes": [], "geographies": {},
                    "periods": [], "latest_fy": {}}
         countries = {"reference": reference, "second": None, "grouped": {}, "ready": False}
+        told = next((answered[k] for k in ("wacc:billing_missing", "wacc:billing_unmapped") if answered.get(k)), None)
+        if told:
+            shares = billing_mod.shares_from_answer(told)
+            if shares:
+                if len([c for c in shares if c != reference]) > 1 and not answered.get("wacc:billing_group"):
+                    answered = {**answered, "wacc:billing_group": "yes"}     # the split itself is the answer
+                countries, part = self._slots({"by_currency": shares}, reference, currencies, [], answered,
+                                              questions, checks, notes)
+                billing.update(part)
+                for value in billing["shares"].values():
+                    value.update(status="overridden", reasoning="Consultant's answer.",
+                                 sources=[_src("consultant", told).model_dump()])
+                billing["method"] = "consultant"
+                return billing, countries
+            notes.append("The billing split could not be read; it must add to 100%.")
         if reads:
             units = {r.unit for r in reads if r.unit}
             if len(units) > 1:
@@ -276,7 +296,10 @@ class WaccAgent(Agent):
                     "cannot be totalled."))
             else:
                 totals = billing_mod.totals_from_rows(rows, year, patterns)
-                if totals["unmapped"]:
+                if totals["unmapped_amount"] > sum(totals["by_currency"].values()):
+                    # the file is split by something other than currency (products, plants): ask for the split once
+                    questions.append(_ask_split())
+                elif totals["unmapped"]:
                     questions.append(_q(
                         "wacc:billing_unmapped", "wacc.billing",
                         "These customer-file names do not map to a currency: "
@@ -297,10 +320,7 @@ class WaccAgent(Agent):
             billing["method"] = "document"
             billing["quotes"] = quotes
             return billing, countries
-        questions.append(_q(
-            "wacc:billing_missing", "wacc.billing",
-            "No customer revenue file and no document states billing by currency. "
-            "What share of billing is in each currency? Shares must add to 100%."))
+        questions.append(_ask_split())
         return billing, countries
 
     def _slots(self, totals, reference, currencies, reads, answered, questions, checks, notes):
@@ -516,6 +536,11 @@ class WaccAgent(Agent):
         if root is None:
             return {"edition": None, "year": None, "year_rule": rule}
         path = rates.edition_on_or_before(rates.files_named(root, "imf_weo_"), as_of)
+        if path is None:
+            try:
+                path = rates.fetch_weo_edition(root, as_of)
+            except Exception as exc:
+                notes.append(f"The IMF edition for {as_of.isoformat()} could not be downloaded: {exc}")
         if path is None:
             questions.append(_q(
                 "wacc:irp_file", "wacc.irp",

@@ -92,10 +92,12 @@ def totals_from_rows(rows, year: int, patterns) -> dict:
     by_label: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
     unmapped: list[str] = []
     seen_unmapped: set[str] = set()
+    unknown = 0.0
     for row in rows:
         currency, label = _row_currency(row, patterns)
         values = getattr(row, "values", None) or {}
         if currency is None:
+            unknown += abs(float(values.get(year) or 0))
             if year in values and values[year] and label not in seen_unmapped:
                 seen_unmapped.add(label)
                 unmapped.append(label)
@@ -107,7 +109,7 @@ def totals_from_rows(rows, year: int, patterns) -> dict:
     return {
         "by_currency": dict(by_currency),
         "by_label": {k: dict(v) for k, v in by_label.items()},
-        "unmapped": unmapped,
+        "unmapped": unmapped, "unmapped_amount": unknown,
     }
 
 
@@ -207,6 +209,21 @@ def shares_from_text(text: str) -> dict[str, float] | None:
     if abs(sum(found.values()) - 1.0) > 0.02:
         return None
     return dict(found)
+
+
+def shares_from_answer(text: str) -> dict[str, float] | None:
+    """A typed split: "INR 80%, USD 20%", "80% INR and 20% USD", "INR 100" or just "INR"."""
+    text = (text or "").strip()
+    if re.fullmatch(r"(?:all\s+)?([A-Za-z]{3})", text):
+        return {text[-3:].upper(): 1.0}
+    found: dict[str, float] = defaultdict(float)
+    for part in re.split(r"[,;\n]+|\band\b", text):
+        number = re.search(r"\d+(?:\.\d+)?", part)
+        code = re.search(r"\b[A-Z]{3}\b", part)
+        currency = code.group(0) if code else _currency_in(part.lower())
+        if number and currency:
+            found[currency] += float(number.group(0)) / 100
+    return dict(found) if found and abs(sum(found.values()) - 1) <= 0.005 else shares_from_text(text)
 
 
 def interest_sentence(text: str) -> str | None:

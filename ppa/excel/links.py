@@ -6,6 +6,20 @@ same walk aimed at one target cell: which of its input cells are still blank. A 
 """
 from __future__ import annotations
 
+# Inputs_v2 shows these from GT's supporting WACC tab, which is blank in the template: the same lines of WACC_US
+WACC_LINES = {"C16": "C16", "C18": "C18", "C19": "C19", "C22": "C22", "C24": "C24", "C26": "C27"}
+
+
+def read_wacc_us(wb) -> None:
+    """Point Inputs_v2's cost of capital lines at WACC_US while the WACC tab is blank. Running it twice is safe."""
+    if not {"WACC", "WACC_US", "Inputs_v2"} <= set(wb.sheetnames):
+        return
+    for (_, col), cell in list(wb["Inputs_v2"]._cells.items()):
+        if col == 3 and isinstance(cell.value, str) and cell.value.startswith("=WACC!"):
+            line = cell.value[6:].replace("$", "")
+            if line in WACC_LINES and wb["WACC"][line].value is None:
+                cell.value = f"=WACC_US!{WACC_LINES[line]}"
+
 import re
 from typing import Any
 

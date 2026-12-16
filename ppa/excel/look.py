@@ -6,6 +6,7 @@ before any row is added. Running it twice gives the same result.
 """
 from __future__ import annotations
 
+import re
 from copy import copy
 
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -166,12 +167,32 @@ def _inputs_v2(ws) -> None:
             cell.number_format = fmt
 
 
+def look_of(ws) -> dict:
+    """The sheet's entry in LOOK. Attrition's is moved to where its rows and years are: the template has 100
+    customers and four years, a case as many as its file."""
+    look = LOOK.get(ws.title, {})
+    if ws.title != "Attrition":
+        return look
+    from ppa.excel.attrition_cr import detect_layout
+    try:
+        n, m = detect_layout(ws)
+    except ValueError:
+        return look
+    columns = {"H": get_column_letter(4 + m), "Y": get_column_letter(5 * m + 5)}
+
+    def move(area: str) -> str:
+        return re.sub(r"([A-Z]+)(\d+)", lambda at: columns.get(at[1], at[1])
+                      + str(int(at[2]) + (n - 100 if int(at[2]) >= 110 else 0)), area)
+    return {key: {move(a): f for a, f in value.items()} if isinstance(value, dict) else [move(a) for a in value]
+            for key, value in look.items()}
+
+
 def dress(wb) -> None:
     from ppa.excel.ownership import OWNERSHIP
     for name in (*LOOK, "Inputs_v2"):
         if name not in wb.sheetnames:
             continue
-        ws, look = wb[name], LOOK.get(name, {})
+        ws, look = wb[name], look_of(wb[name])
         ws.sheet_view.showGridLines = False
         for cell in list(ws._cells.values()):
             typed = isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool)

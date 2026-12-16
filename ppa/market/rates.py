@@ -564,6 +564,8 @@ def parse_imf_weo(path: Path) -> dict[str, dict[int, float]]:
         for row in reader:
             if header is None:
                 heads = [_header(c) for c in row]
+                if {"country", "indicator", "time_period", "obs_value"} <= {str(c).strip().lower() for c in row}:
+                    return _parse_weo_series(row, reader)
                 if not any("weo subject code" in h or h == "subject code" or "pcpipch" in h for h in heads):
                     if "iso" not in heads and "weo country code" not in heads:
                         continue
@@ -592,6 +594,39 @@ def parse_imf_weo(path: Path) -> dict[str, dict[int, float]]:
             if series:
                 out.setdefault(iso, {}).update(series)
     return out
+
+
+def _parse_weo_series(header, reader) -> dict[str, dict[int, float]]:
+    """The IMF data API's layout: one row per country, indicator and year."""
+    at = {str(c).strip().lower(): i for i, c in enumerate(header)}
+    out: dict[str, dict[int, float]] = {}
+    for row in reader:
+        if len(row) <= at["obs_value"] or row[at["indicator"]].strip().upper() != "PCPIPCH":
+            continue
+        number, year = as_percent(row[at["obs_value"]]), row[at["time_period"]].strip()[:4]
+        if number is not None and year.isdigit():
+            out.setdefault(row[at["country"]].strip().upper(), {})[int(year)] = number
+    return out
+
+
+def weo_edition(as_of: date) -> tuple[int, str]:
+    """The last World Economic Outlook out on a date: April's comes out mid-April, October's by mid-October."""
+    if (as_of.month, as_of.day) >= (10, 20):
+        return as_of.year, "oct"
+    if (as_of.month, as_of.day) >= (4, 25):
+        return as_of.year, "apr"
+    return as_of.year - 1, "oct"
+
+
+def fetch_weo_edition(pack: Path, as_of: date) -> Path | None:
+    """Download the IMF's archived edition for a valuation date. None when the IMF does not hold it."""
+    year, month = weo_edition(as_of)
+    url = (f"https://api.imf.org/external/sdmx/3.0/data/dataflow/IMF.RES/WEO_{year}_{month.upper()}_VINTAGE"
+           "/~/*?c[INDICATOR]=PCPIPCH")
+    report = FetchReport()
+    with client() as http:
+        _fetch_weo(report, http, Throttle(), url, pack / "rates", f"{year}{month}")
+    return Path(report.saved[0]) if report.saved else None
 
 
 def as_percent(value) -> float | None:

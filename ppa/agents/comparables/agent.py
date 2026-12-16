@@ -7,6 +7,7 @@ every figure. Selection cells stay suggested until the consultant approves the p
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 from datetime import date, datetime, timedelta
@@ -33,6 +34,9 @@ BATCH = 20
 
 def _qid(slug: str) -> str:
     return f"{NAME}:{slug}"
+
+
+ENOUGH_NAMES = 8                    # about half the names drop out on beta or balance sheet
 
 
 class ComparablesAgent(Agent):
@@ -161,7 +165,7 @@ class ComparablesAgent(Agent):
         edited = any(any(peer_edits(text)) for text in peer_texts)
         if len(included) < int(settings["min_peers"]):
             _ask(questions, self._follow(
-                state, "few_peers", "comparables.selected", True,
+                state, "few_peers", "comparables.selected", False,
                 f"Only {len(included)} peers remain; at least {settings['min_peers']} are required. "
                 "Add symbols on the peer-set question, for example +ABCD.",
                 None, lambda _text: False))
@@ -195,8 +199,8 @@ class ComparablesAgent(Agent):
                 candidate["stale_balance_sheet"] = True
 
         blocking = any(q.blocking for q in questions)
-        ready = (not blocking and ub is not None and de is not None
-                 and len(included) >= int(settings["min_peers"]))
+        ready = not blocking and ub is not None and de is not None
+        enough = len(included) >= int(settings["min_peers"])   # fewer: used, marked low, and the question stays open
         status = "overridden" if ready and edited else "filled" if ready else "suggested"
         reasoning = (f"{settings['selection_stat']} of {len(included)} peers; "
                      f"{settings['default_window_years']}y {settings['beta_type']} vs {index_used}")
@@ -208,9 +212,9 @@ class ComparablesAgent(Agent):
             sources = [*sources, {"file": "default", "quote": f"peer list: {names}"}]
         selected = {}
         if ub is not None:
-            selected["unlevered_beta"] = _val(ub, status, reasoning, sources)
+            selected["unlevered_beta"] = _val(ub, status, reasoning, sources, "medium" if enough else "low")
         if de is not None:
-            selected["de"] = _val(de, status, reasoning, sources)
+            selected["de"] = _val(de, status, reasoning, sources, "medium" if enough else "low")
 
         payload = {
             "target_profile": profile,
@@ -306,33 +310,42 @@ class ComparablesAgent(Agent):
             return []
         query = " ".join(f"{target.strip()} {industry} listed peers".split())
         saved = prev.get("web_search") or {}
+        if saved.get("query") != query:
+            saved = _searches().get(query) or {}         # another case on the same target: the same peers
         if saved.get("query") == query:
             profile["web_search"] = saved
             return [(s, n) for s, n in saved.get("peers") or []]
-        try:
-            reply = _model(ctx, "listed peers", "mapping", f"TASK: listed peers\n\nSearch for: {query}", WebPeers,
-                           web=True)
-        except Exception as exc:
-            notes.append(f"Web search for listed peers was not read: {exc}")
-            return []
         found: list[tuple[str, str]] = []
-        unknown = []
-        for peer in reply.peers:
-            # pages often leave out "Limited", which the package's names carry
-            hit = reader.match_name(peer.name) or reader.match_name(f"{peer.name} Limited")
-            if hit is None and peer.symbol:
-                # a symbol alone can be wrong: it counts only when its company name is close to the one given
-                from rapidfuzz import fuzz
-                by_symbol = reader.security(peer.symbol.strip().upper())
-                if by_symbol and fuzz.token_set_ratio(peer.name.lower(), (by_symbol.get("name") or "").lower()) >= 80:
-                    hit = by_symbol
-            if hit is None:
-                unknown.append(peer.name)
-            elif hit["symbol"] not in [s for s, _ in found]:
-                found.append((hit["symbol"], hit.get("name") or peer.name))
-        notes.append(f"Web search '{query}': {len(found)} listed peers found"
-                     + (f"; not in the market data package: {', '.join(unknown)}" if unknown else "") + ".")
+        for attempt in range(2):                         # one search can name too few: ask once more for others
+            ask = query if not attempt else f"{query} other than " + ", ".join(n for _, n in found)
+            try:
+                reply = _model(ctx, "listed peers", "mapping", f"TASK: listed peers\n\nSearch for: {ask}", WebPeers,
+                               web=True)
+            except Exception as exc:
+                notes.append(f"Web search for listed peers was not read: {exc}")
+                break
+            unknown, before = [], len(found)
+            for peer in reply.peers:
+                # pages often leave out "Limited", which the package's names carry
+                hit = reader.match_name(peer.name) or reader.match_name(f"{peer.name} Limited")
+                if hit is None and peer.symbol:
+                    # a symbol alone can be wrong: it counts only when its company name is close to the one given
+                    from rapidfuzz import fuzz
+                    by_symbol = reader.security(peer.symbol.strip().upper())
+                    if by_symbol and fuzz.token_set_ratio(peer.name.lower(), (by_symbol.get("name") or "").lower()) >= 80:
+                        hit = by_symbol
+                if hit is None:
+                    unknown.append(peer.name)
+                elif hit["symbol"] not in [s for s, _ in found]:
+                    found.append((hit["symbol"], hit.get("name") or peer.name))
+            notes.append(f"Web search '{ask}': {len(found) - before} listed peers found"
+                         + (f"; not in the market data package: {', '.join(unknown)}" if unknown else "") + ".")
+            if len(found) >= ENOUGH_NAMES or not found:
+                break
+        if not found:
+            return []
         profile["web_search"] = {"query": query, "peers": [list(f) for f in found]}
+        _remember_search(profile["web_search"])
         return found
 
     def _describe_pages(self, candidates, screener, notes):
@@ -581,6 +594,16 @@ def _measure(candidates, reader, screener, settings, profile, valuation, state, 
         if page is not None:
             lev = point_leverage(
                 page, valuation, close_raw, close_adj, latest_adj, shares, split, settings, breakdown)
+            if lev.get("stale_balance_sheet") and lev.get("debt_basis") == "consolidated":
+                # a company that stopped publishing group accounts: its own accounts are the current ones
+                try:
+                    own = point_leverage(screener.company(symbol, consolidated=False), valuation, close_raw,
+                                         close_adj, latest_adj, shares, split, settings, None)
+                except Exception as exc:
+                    own = {}
+                    notes.append(f"{symbol}: standalone accounts could not be read ({type(exc).__name__}).")
+                if own.get("debt_period_end") and own["debt_period_end"] > (lev.get("debt_period_end") or ""):
+                    lev = own
             if (lev.get("shares_source") == "equity capital / face value" and shares is None
                     and hasattr(reader, "actions_between")):
                 end = ymd(lev.get("debt_period_end"))
@@ -863,9 +886,25 @@ def _sources(reader, included, as_of) -> list[dict]:
     return out
 
 
-def _val(number, status, reasoning, sources) -> dict:
+def _searches() -> dict:
+    from ppa import config
+    path = config.DATA_DIR / "peer_searches.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _remember_search(search: dict) -> None:
+    from ppa import config
+    path = config.DATA_DIR / "peer_searches.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**_searches(), search["query"]: search}, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def _val(number, status, reasoning, sources, confidence="medium") -> dict:
     return {
-        "value": number, "unit": "x", "status": status, "confidence": "medium",
+        "value": number, "unit": "x", "status": status, "confidence": confidence,
         "set_by": NAME, "reasoning": reasoning, "sources": sources,
     }
 

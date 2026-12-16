@@ -282,6 +282,8 @@ def _exclude(peer: dict, settings: dict) -> str | None:
         if peer.get("levered") is None and not peer.get("insufficient"):
             return "beta could not be estimated"
         return SHORT_HISTORY
+    if not typed and (peer.get("leverage") or {}).get("stale_balance_sheet"):
+        return f"latest balance sheet is {peer['leverage'].get('debt_period')}"
     zero = peer.get("zero_share")
     if zero is not None and zero > float(settings["max_zero_return_weeks"]):
         return THINLY_TRADED

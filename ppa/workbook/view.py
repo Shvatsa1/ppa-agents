@@ -75,7 +75,7 @@ def _colour(wb, colour) -> str | None:
         return None
     kind, base = colour.type, None
     if kind == "rgb" and isinstance(colour.rgb, str):
-        base = colour.rgb[-6:] if colour.rgb != "00000000" else None
+        base = colour.rgb[-6:]                          # "00000000" is black: Excel ignores the first two digits
     elif kind == "theme":
         theme = _theme(wb)
         base = theme[colour.theme] if colour.theme < len(theme) else None

@@ -37,3 +37,7 @@ currencies:
   AUD: {country: Australia, iso: AU, iso3: AUS}
   INR: {country: India, iso: IN, iso3: IND}
   GBP: {country: United Kingdom, iso: GB, iso3: GBR}
+  EUR: {country: Germany, iso: DE, iso3: DEU}
+  AED: {country: United Arab Emirates, iso: AE, iso3: ARE}
+  JPY: {country: Japan, iso: JP, iso3: JPN}
+  SGD: {country: Singapore, iso: SG, iso3: SGP}
