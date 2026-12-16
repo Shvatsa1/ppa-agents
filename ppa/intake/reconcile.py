@@ -47,11 +47,12 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
     last_heading = None
     totals: list = []             # earlier total rows: a grand total adds them (Total equity + liabilities)
     result = None                 # the last profit line: "Total comprehensive income" adds it to the lines since
+    since_inner: list | None = None      # since an unlabelled sub-total ("Net sales"): a later total may start there
     for row in table.rows:
         if row.heading != last_heading:
             block, last_heading = [], row.heading
         if RESULT_LABEL.match(row.label):
-            block, wide = [], []  # profit lines are results, not addends; start a fresh block
+            block, wide, since_inner = [], [], None  # profit lines are results, not addends; start a fresh block
             result = row
             continue
         if TOTAL_LABEL.match(row.label):
@@ -63,7 +64,10 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                     if any(p is None for p in parts):
                         continue
                     s = sum(parts)
-                    ok = close(total, s, abs_tol)
+                    ok = close(total, s, abs_tol) or _adds_with_less(block, period, total, abs_tol)
+                    if not ok and since_inner and len(since_inner) >= 2:
+                        rest = [r.values.get(period) for r in since_inner]
+                        ok = None not in rest and close(total, sum(rest), abs_tol)
                     if not ok and wide is not block:
                         wparts = [r.values.get(period) for r in wide]
                         if len(wide) >= 2 and None not in wparts and close(total, sum(wparts), abs_tol):
@@ -82,7 +86,7 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                 if not any(c.id.startswith(f"src:{row.key}:") for c in out):
                     out.append(CheckResult(id=f"src:{row.key}", name="Client total adds up", status="pass",
                                            message=f"'{row.label}' in {table.where} equals the lines above it."))
-            block, wide = [], []
+            block, wide, since_inner = [], [], None
             totals.append(row)
             continue
         k = _inner_subtotal_span(row, block, abs_tol)
@@ -91,9 +95,23 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
         kw = _inner_subtotal_span(row, wide, abs_tol)
         if kw:
             del wide[-kw:]
+        if k or kw:
+            since_inner = []
+        elif since_inner is not None:
+            since_inner.append(row)
         block.append(row)
         wide.append(row)
     return out
+
+
+_LESS = re.compile(r"^\W*(?:less|deduct)\b", re.I)
+
+
+def _adds_with_less(lines: list, period: str, total: float, abs_tol: float) -> bool:
+    """A line headed 'Less: ...' may be printed as a positive amount to take away."""
+    if not any(_LESS.match(r.label) for r in lines):
+        return False
+    return close(total, sum(-r.values[period] if _LESS.match(r.label) else r.values[period] for r in lines), abs_tol)
 
 
 def _adds_with_result(result, lines: list, period: str, total: float, abs_tol: float) -> bool:

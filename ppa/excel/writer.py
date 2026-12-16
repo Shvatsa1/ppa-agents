@@ -703,9 +703,7 @@ def _write_tallies(state, wb, source_tabs, periods, report, closing_key=None):
             client_expr = client_formula[1:]
             cell.value = f"={fsa_cell}-({client_expr})"
             cell.number_format = NUM_FMT
-            client_loc = source_tabs.statement_cells.get((refs[0].get("file") if refs else None,
-                         refs[0].get("sheet") if refs else None, refs[0].get("page") if refs else None,
-                         refs[0].get("cell") if refs else None, refs[0].get("period") if refs else None))
+            client_loc = source_tabs.place(refs[0]) if refs else None
             if client_loc:
                 client_cell = f"{client_loc[0].title}!{client_loc[0].cell(client_loc[1], client_loc[2]).coordinate}"
             else:

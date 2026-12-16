@@ -256,7 +256,7 @@ class DataEntryAgent(Agent):
                                     quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
                             fallback[li.id][period].append((fval, ref, dec.confidence, row))
                         continue
-                    if flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")):
+                    if self._flipped(flip, li):
                         val = -val
                     plan = splits.get(row.key)
                     if plan and period in plan["ok"]:
@@ -276,7 +276,7 @@ class DataEntryAgent(Agent):
                                 (sign * units.convert(sv, plan["unit"], base_unit), sref, sd.confidence, tagged))
                         continue
                     ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
-                                    multiplier=units.convert(1, unit, base_unit) * (-1 if flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")) else 1),
+                                    multiplier=units.convert(1, unit, base_unit) * (-1 if self._flipped(flip, li) else 1),
                                     quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
                     raw_inputs[li.id][period].append((val, ref, dec.confidence, row))
 
@@ -509,7 +509,7 @@ class DataEntryAgent(Agent):
             dec = (row_map or {}).get(r.key)
             fid = dec.fsa_id if dec else None
             li = fsa.by_id().get(fid or "")
-            sign = -1 if li and (flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses"))) else 1
+            sign = -1 if li and DataEntryAgent._flipped(flip, li) else 1
             target = li.writes_to if li and li.writes_to else fid
             write_sign = li.write_sign if li and li.writes_to else 1
             rows.append({"label": r.label, "heading": r.heading, "note": r.note,
@@ -1956,7 +1956,41 @@ class DataEntryAgent(Agent):
                 flips["tax"] = True
         if flips.get("_expenses") is None:
             flips.pop("_expenses", None)
+        one_offs = [r for r in t.rows if (d := row_map.get(r.key)) and d.fsa_id == "exceptional_items"]
+        if one_offs:
+            flips["id:exceptional_items"] = DataEntryAgent._gains_positive(t, one_offs, before)
         return flips
+
+    @staticmethod
+    def _gains_positive(t: SourceTable, rows: list, pbt) -> bool:
+        """Whether a statement prints exceptional items with gains positive (GT's convention has a cost positive).
+        The statement's own profit before and after them says so; failing that, what each line is called."""
+        before = next((r for r in t.rows if re.search(r"\b(?:profit|loss|income)\b.*\bbefore\b.*\bexceptional\b", r.label, re.I)), None)
+        if before and pbt:
+            ways = []
+            for p, after in pbt.values.items():
+                total = sum(r.values.get(p) or 0.0 for r in rows)
+                if total and before.values.get(p) is not None and after is not None:
+                    up = reconcile.close(before.values[p] + total, after, 0.5)
+                    down = reconcile.close(before.values[p] - total, after, 0.5)
+                    if up != down:
+                        ways.append(up)
+            if ways:
+                return sum(ways) * 2 > len(ways)
+        votes = 0
+        for r in rows:
+            v = next((v for v in r.values.values() if v), 0)
+            gain = bool(re.search(r"\b(?:profit|gain|income|claim|reversal|write[- ]?back)\b", r.label, re.I))
+            loss = bool(re.search(r"\b(?:loss|expenses?|impairment|provision|cost|write[- ]?off|penalty)\b", r.label, re.I))
+            if v and gain != loss:
+                votes += 1 if gain == (v > 0) else -1
+        return votes > 0
+
+    @staticmethod
+    def _flipped(flip: dict[str, bool], li) -> bool:
+        if f"id:{li.id}" in flip:
+            return flip[f"id:{li.id}"]
+        return bool(flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")))
 
     @staticmethod
     def _footnote_for(sid: str, periods: list[str], fin_tables) -> tuple[str, str] | None:

@@ -28,14 +28,21 @@ def _side_data(folder: Path) -> dict:
             "pending": [{"sheet": c["sheet"], "cell": c["cell"]} for c in cells("pending_inputs.json")]}
 
 
-def model_written(deal_id: str, relative: str) -> None:
-    """Called when a run has written a model. The first one starts the workbook; later ones wait to be applied."""
+def model_written(deal_id: str, relative: str, final: bool = True) -> None:
+    """Called when a run has written a model. The first run's models start the workbook: it can be read while that
+    run goes on, and edited once it ends. A later run's model waits to be applied."""
     path = deals.deal_dir(deal_id) / relative
     with store.lock(deal_id):
-        if not store.exists(deal_id):
+        if not store.exists(deal_id) or store.building(deal_id):
+            store.write(deal_id, "building.json", {"path": relative, "at": store.now()})
             store.copy_in(path, deal_id, "base.xlsx")
             store.write(deal_id, "base_inputs.json", _side_data(path.parent))
-            changes.new_version(Case(deal_id), "", "First build", with_changes=False)
+            forget(deal_id)
+            if final:
+                changes.new_version(Case(deal_id), "", "First build", with_changes=False)
+                (store.folder(deal_id) / "building.json").unlink(missing_ok=True)
+            return
+        if not final:
             return
         store.write(deal_id, "candidate.json", {"path": relative, "at": store.now(),
                                                 "version": changes.current(deal_id)["n"]})

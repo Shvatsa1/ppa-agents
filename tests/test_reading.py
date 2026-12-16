@@ -290,3 +290,28 @@ def test_year_heading_over_quantity_and_value_survives_dropping_the_quantity(tmp
     read = read_customer_file(path, skip_columns={ws.title: {2, 4}})
     assert read.years == [2023, 2024]
     assert read.rows[0].values == {2023: 10.5, 2024: 11.5}
+
+
+def test_exceptional_gain_is_not_taken_as_a_cost():
+    from types import SimpleNamespace as N
+
+    from ppa.agents.data_entry.agent import DataEntryAgent
+    rows = [N(key="a", label="Profit before exceptional items and tax", values={"FY24A": 500.0}),
+            N(key="b", label="Profit on sale of land", values={"FY24A": 80.0}),
+            N(key="c", label="Profit before tax", values={"FY24A": 580.0})]
+    flips = DataEntryAgent._sign_flips(N(rows=rows), {"b": N(fsa_id="exceptional_items"), "c": N(fsa_id="pbt")})
+    assert flips["id:exceptional_items"] is True
+    rows[2].values = {"FY24A": 420.0}
+    assert DataEntryAgent._sign_flips(N(rows=rows), {"b": N(fsa_id="exceptional_items"), "c": N(fsa_id="pbt")}
+                                      )["id:exceptional_items"] is False
+
+
+def test_a_total_of_costs_does_not_add_the_net_sales_line_above():
+    from types import SimpleNamespace as N
+
+    from ppa.intake import reconcile
+    def row(key, label, a, b):
+        return N(key=key, label=label, values={"FY24A": a, "FY25A": b}, heading="")
+    rows = [row("1", "Boxes", 60.0, 70.0), row("2", "Paper", 40.0, 50.0), row("3", "Net sales", 100.0, 120.0),
+            row("4", "Pulp", 30.0, 33.0), row("5", "Power", 20.0, 21.0), row("6", "Total running cost", 50.0, 54.0)]
+    assert [c.status for c in reconcile.source_arithmetic(N(rows=rows, where="plan"), 0.5)] == ["pass"]

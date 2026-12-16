@@ -136,6 +136,7 @@ def build(agents: list[Agent]) -> StateGraph:
             deal_id, agent = state["deal_id"], by_name[name]
             before = DealState.model_validate(state["deal"])
             deal = before.model_copy(deep=True)
+            deal.output_workbook = store.load(deal_id).output_workbook   # the statements this run has filled so far
             ctx = _context(deal_id, state["run_ts"], deal)
 
             def on_event(event: RunEvent, save: bool) -> None:
@@ -148,11 +149,17 @@ def build(agents: list[Agent]) -> StateGraph:
             with store.edit(deal_id, snapshot_dir=ctx.run_dir) as saved:
                 fold(saved, before, deal, agent)
             from ppa.config import flag
-            if flag("EXPORT_EACH_STEP", True) and _export_lock.acquire(blocking=False):
+            if flag("EXPORT_EACH_STEP", True) and name == "data_entry":
+                # the statements feed the agents that come next (the IRR is solved on them), so they are written now
+                with _export_lock:
+                    done = _save_export(deal_id, ctx, export_workbook, export_model)
+                _hand_to_workbook(done, ctx, final=False)
+            elif flag("EXPORT_EACH_STEP", True) and _export_lock.acquire(blocking=False):
                 # an interim model to open during the run; skipped while another is being written (the run
                 # ends with a full one)
                 try:
-                    _save_export(deal_id, ctx, export_model)
+                    done = _save_export(deal_id, ctx, export_model)
+                    _hand_to_workbook(done, ctx, final=False)
                 finally:
                     _export_lock.release()
             return {"deal": {PART: name, "writes": agent.writes, "deal": _dump(deal)}}
@@ -349,14 +356,17 @@ def export_model(state: DealState, ctx: RunContext) -> None:
                                         data={"traceback": traceback.format_exc()[-2000:]}))
 
 
-def _hand_to_workbook(deal: DealState, ctx: RunContext) -> None:
-    """The finished model starts the case's workbook, or waits there as an update for the user to accept."""
+def _hand_to_workbook(deal: DealState, ctx: RunContext, final: bool = True) -> None:
+    """The finished model starts the case's workbook, or waits there as an update for the user to accept. During
+    the first build the workbook opens as soon as it holds the statements, and fills in as agents finish."""
     out = ctx.run_dir / "model.xlsx"
     if not ((deal.output_report or {}).get("model") and out.exists()):
         return
+    if not final and not (deal.output_workbook or "").startswith(f"{ctx.run_ts}/"):
+        return
     try:
         from ppa.workbook.update import model_written
-        model_written(deal.deal.id, f"{ctx.run_ts}/model.xlsx")
+        model_written(deal.deal.id, f"{ctx.run_ts}/model.xlsx", final)
     except Exception as exc:
         store.log_event(deal, RunEvent(kind="agent_error", agent="excel_writer",
                                        message=f"workbook not started: {type(exc).__name__}: {exc}",

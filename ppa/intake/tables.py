@@ -798,6 +798,43 @@ def _page_text(page) -> str:
     return clean_page(page).extract_text() or ""
 
 
+class _FigureColumns:
+    """Where each period's figures end on a printed statement. Figures are right-aligned under their column, so a
+    line with a figure for one year only ("- " left out, the cell simply blank) still says which year it is."""
+
+    def __init__(self, page, lines: list[str], count: int):
+        self.count, self.edges = count, []
+        found = clean_page(page).extract_text_lines(return_chars=True)
+        self.lines = found if [f["text"] for f in found] == lines else None
+        if self.lines is None or count < 2:
+            return
+        rows = [ends for i, line in enumerate(lines)
+                if len(ends := self._ends(i, line)) >= count and all(re.search(r"\d", t) for _, t in ends[-count:])]
+        if len(rows) >= 3:
+            self.edges = [sorted(x)[len(x) // 2] for x in zip(*[[e for e, _ in r[-count:]] for r in rows])]
+
+    def _ends(self, i: int, line: str) -> list[tuple[float, str]]:
+        chars = [c for c in self.lines[i]["chars"] if c["text"].strip()]
+        out = []
+        for m in _PDF_NUM.finditer(" " + line):
+            at = len(re.sub(r"\s", "", (" " + line)[:m.end()])) - 1
+            if 0 <= at < len(chars):
+                out.append((chars[at]["x1"], m.group(0)))
+        return out
+
+    def place(self, i: int, line: str) -> dict[int, "re.Match"]:
+        """{column number: figure} for a line with fewer figures than columns, or {} when any is unclear."""
+        if not self.edges:
+            return {}
+        gap = min(b - a for a, b in zip(self.edges, self.edges[1:]))
+        out: dict[int, re.Match] = {}
+        for (end, _), m in zip(self._ends(i, line), _PDF_NUM.finditer(" " + line)):
+            near = min(range(self.count), key=lambda k: abs(self.edges[k] - end))
+            if gap > 0 and abs(self.edges[near] - end) <= min(6.0, gap / 4):
+                out[near] = m
+        return out
+
+
 def clean_page(page):
     """The page without phantom spaces: some PDFs (e.g. exchange filings) draw a space glyph on top of a
     digit, so "17,407" extracts as "1 7,407". A space that overlaps a visible character is dropped; real
@@ -1057,6 +1094,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             start = 0 if is_notes else header_idx + 1
             last_row_line = None               # line index of the last row read, for wrapped labels
             text_line = None                   # (line index, heading and section before it) of the last text-only line
+            columns_at = None if is_notes or len(labels) < 2 else _FigureColumns(page, lines, len(labels))
             for i, line in enumerate(lines[start:], start=start + 1):
                 if _PDF_FOOTER.search(line):
                     closed = True
@@ -1073,6 +1111,17 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     if _PDF_PERIOD.search(line):
                         continue               # repeated column header inside a note
                 nums = list(_PDF_NUM.finditer(" " + line))
+                placed = columns_at.place(i - 1, line) if columns_at and 0 < len(nums) <= len(labels) else {}
+                if placed and len(placed) < len(labels) and max(placed.values(), key=lambda m: m.end()).end() == nums[-1].end():
+                    first = min(m.start() for m in placed.values())
+                    text = re.sub(r"\s+\d{1,2}(?:\.\d+)?\s*$", "", (" " + line)[:first]).strip(" .:")
+                    vals = {labels[k]: v for k, m in placed.items() if (v := parse_number(m.group(0))) is not None}
+                    if vals and text.strip("()[]-–—.,0123456789 ") and not is_derived(text) and not _PDF_PERIOD.search(text):
+                        rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label=text, values=vals,
+                                              cells={kk: f"{pc} line {i}" for kk in vals}, heading=heading,
+                                              section=section))
+                        last_row_line = i
+                        continue
                 if len(nums) < len(labels):
                     if line.strip() and not nums:
                         if (not is_notes and rows and last_row_line == i - 1

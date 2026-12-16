@@ -135,6 +135,14 @@ class SourceTabs:
         finally:
             values.close()
 
+    def place(self, ref):
+        """(sheet, row, column) of a client figure on its FS tab. A reference may carry its page only in its cell
+        ("p55 line 27")."""
+        page = ref.get("page")
+        if page is None and (m := re.match(r"p(\d+)\b", str(ref.get("cell") or ""))):
+            page = int(m.group(1))
+        return self.statement_cells.get((ref.get("file"), ref.get("sheet"), page, ref.get("cell"), ref.get("period")))
+
     def formula(self, refs, total):
         terms = []
         fixed = []
@@ -143,8 +151,7 @@ class SourceTabs:
         for ref in refs:
             sheet = self._sheet(ref["file"], ref.get("sheet"))
             coordinate = ref.get("cell")
-            loc = self.statement_cells.get((ref.get("file"), ref.get("sheet"), ref.get("page"), coordinate,
-                                            ref.get("period")))
+            loc = self.place(ref)
             if loc is None:
                 loc = self.statement_cells.get((ref.get("file"), ref.get("sheet"), ref.get("page"), coordinate))
             if loc is not None:

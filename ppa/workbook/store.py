@@ -28,6 +28,11 @@ def exists(deal_id: str) -> bool:
     return (folder(deal_id) / "base.xlsx").exists()
 
 
+def building(deal_id: str) -> bool:
+    """True until the first run has finished: agents are still filling the workbook."""
+    return (folder(deal_id) / "building.json").exists()
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
