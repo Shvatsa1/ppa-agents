@@ -254,7 +254,8 @@ def customer_relationships(state) -> dict | None:
     if covered:
         last_year = covered[-1]
         figures.append({"label": f"Revenue covered, FY{str(last_year['year'])[-2:]}",
-                        "text": f"{last_year['share']:.1%}", "unit": "", "status": None,
+                        "text": f"{last_year['share']:.1%}", "unit": "",
+                        "status": "suggested" if last_year.get("provisional") else None,
                         "tip": ", ".join(f"FY{str(t['year'])[-2:]} {t['share']:.1%}" for t in covered)})
     last = years[-1] if years else None
 

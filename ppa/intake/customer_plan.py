@@ -34,7 +34,7 @@ from ppa.intake.periods import parse_period
 PLAN_PROMPT = Path(__file__).with_name("customer_plan_prompt.md")
 REVIEW_PROMPT = Path(__file__).with_name("customer_review_prompt.md")
 VERSION = 3                                  # raise when the plan or the reading of it changes
-HEAD_ROWS, TAIL_ROWS, MAX_COLS, CELL_CHARS = 60, 12, 30, 40
+HEAD_ROWS, TAIL_ROWS, MAX_COLS, CELL_CHARS = 60, 12, 30, 80
 REVIEW_ROWS = 250
 MONTH_RANGE = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(?:-|–|to)\s*"
                          r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*", re.I)
@@ -78,22 +78,25 @@ class SheetPlan(BaseModel):
                                  description="1-based rows inside the data that are not customers: subtotals, "
                                              "totals, headings, notes, the company's own reported revenue")
     skip_labels: list[str] = Field(default_factory=list,
-                                   description="Words that mark such rows anywhere in the sheet, e.g. 'total'")
+                                   description="Words that mark such rows anywhere in the sheet")
+    pooled_labels: list[str] = Field(default_factory=list,
+                                     description="Labels, copied exactly, of rows that stand for many buyers under "
+                                                 "one heading rather than one named counterparty")
 
 
 class FilePlan(BaseModel):
     content: Literal["customer_revenue", "same_revenue_other_split", "not_customer_revenue"] = Field(
         description="customer_revenue: revenue by customer to measure attrition on; same_revenue_other_split: "
-                    "revenue already given by customer in another file, cut another way (by doctor, product, "
-                    "branch); not_customer_revenue: anything else")
+                    "revenue already given by customer in another file, cut another way; not_customer_revenue: anything else")
     same_as: str | None = Field(default=None, max_length=200,
                                 description="For same_revenue_other_split: what it repeats, as the file says it")
     customers_are: str = Field(default="customers", max_length=60,
-                               description="What the rows are called in the file: customers, payors, clients…")
+                               description="What the rows are called in the file")
     sheets: list[SheetPlan]
     remarks: str | None = Field(default=None, max_length=400,
                                 description="Anything the reader must know: an acquisition inside the years, "
                                             "names that changed, a part-year, revenue left outside the file")
+    confidence: Literal["high", "medium", "low"] = "medium"
 
 
 class Problem(BaseModel):
@@ -180,7 +183,9 @@ def _keep(folder: Path | None, kind: str, key: str, value: BaseModel) -> None:
 def plan_file(llm, agent: str, path: Path, original: str, cwd: Path, cache: Path | None = None) -> FilePlan:
     """The model's plan for reading one file. Kept by the file's content, so a re-run does not ask again."""
     from ppa.llm.provider import LLMRequest
-    key = digest(path)
+    # the plan is kept by the file's content and by the prompt and schema that produced it: a prompt change reads again
+    key = digest(path) + hashlib.sha256((PLAN_PROMPT.read_text(encoding="utf-8")
+                                         + json.dumps(FilePlan.model_json_schema(), sort_keys=True)).encode()).hexdigest()[:8]
     if (got := _cached(cache, "plan", key, FilePlan)) is not None:
         return got
     res = llm.complete(LLMRequest(agent=agent, purpose=f"customer plan · {original}", role="mapping",
@@ -491,7 +496,7 @@ def review(llm, agent: str, path: Path, original: str, plan: FilePlan, applied: 
     key = digest(path) + hashlib.sha256(text.encode()).hexdigest()[:8]
     if (got := _cached(cache, "review", key, Review)) is not None:
         return got
-    res = llm.complete(LLMRequest(agent=agent, purpose=f"customer review · {original}", role="mapping",
+    res = llm.complete(LLMRequest(agent=agent, purpose=f"customer review · {original}", role="judgement",
                                   system_prompt_file=REVIEW_PROMPT, schema=Review, cwd=cwd,
                                   user_content=f"File: {original}\n\n# The file\n{preview(path)}\n\n# The reading\n{text}"))
     _keep(cache, "review", key, res.data)

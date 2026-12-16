@@ -102,7 +102,14 @@ def _profile_rows(name: str, rows: list[list[str]], hidden: bool, used: str | No
     first_col = [r[0] for r in rows if r and r[0]]
     cls, conf = classify_sheet(name, first_col, texts)
     periods: list[str] = []
-    for t in texts:
+    # periods are read where periods are printed: the heading rows above the first line of figures, and the first
+    # column (periods down the rows). A year in a data cell ("customer since 2004", "contract ends 2027") is a value.
+    def number(c) -> bool:
+        return bool(re.fullmatch(r"\s*\(?-?[\d,]+(?:\.\d+)?\)?\s*", c or ""))
+    first_data = next((i for i, r in enumerate(rows) if r and r[0] and not number(r[0])
+                       and sum(1 for c in r[1:] if number(c)) >= 2), len(rows))
+    texts_for_periods = [c for r in rows[:first_data] for c in r if c] + [r[0] for r in rows[first_data:] if r and r[0]]
+    for t in texts_for_periods:
         if re.fullmatch(r"\s*-?[\d,]+\.\d+\s*", t):
             continue                      # a figure such as 2014.6, not a year
         p = parse_period(t) if len(t) <= 25 and PERIOD_RE.search(t) else None

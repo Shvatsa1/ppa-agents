@@ -24,13 +24,16 @@ def reported_revenue(state: DealState) -> dict[int, float]:
 
 
 def revenue_coverage(state: DealState) -> list[dict]:
-    """[{year, customers, reported, share}] for the years both sides have."""
+    """[{year, customers, reported, share, provisional}] for the years both sides have. A year is provisional until
+    data entry has finished and the year is a full twelve-month actual; nothing waits for it."""
     cr = (state.intangibles or {}).get("customer_relationships") or {}
     reported = reported_revenue(state)
+    run = (state.agents or {}).get("data_entry")
+    settled = getattr(run, "status", None) == "done"
     out = []
     for y in cr.get("years") or []:
         total = sum(((c.get("values") or {}).get(str(y)) or {}).get("value") or 0.0 for c in cr.get("customers") or [])
         if reported.get(int(y)):
             out.append({"year": int(y), "customers": total, "reported": reported[int(y)],
-                        "share": total / reported[int(y)]})
+                        "share": total / reported[int(y)], "provisional": not settled})
     return out

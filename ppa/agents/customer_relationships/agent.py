@@ -104,13 +104,6 @@ def _chosen(answer: str | None, options: list[str]) -> str | None:
     return None
 
 
-def vishal_step_7(state: DealState) -> None:
-    """Placeholder for the further step Vishal mentioned on the 8 December call and has not yet described
-    (spec decision D8, open question Q6). It runs between duplicate merging and the workbook fill and
-    does nothing until that step is defined."""
-    return None
-
-
 class CustomerRelationshipsAgent(Agent):
     name = NAME
     title = "Customer Attrition & Relationships"
@@ -130,6 +123,13 @@ class CustomerRelationshipsAgent(Agent):
                 found = reading.customer_sheets(state, f, ctx, self.name, notes, questions)
                 if found:
                     out.append((f, *found))
+                elif f.role == "customer_list":
+                    # uploaded as a customer list, but no sheet of it holds revenue by customer: said, never dropped quietly
+                    qid = _qid("not_customer_revenue", f.name)
+                    if not any(q.id == qid for q in state.questions if q.answer):
+                        questions.append(Question(id=qid, agent=self.name, field_path="files", blocking=False,
+                                                  text=f"{f.original_name} does not hold revenue by customer, so it "
+                                                       "is not used for attrition."))
         own = reading.target_files(state, {f.name: (f.original_name, reading.company_of(checked.values()))
                                            for f, _, checked in out}, self.name, notes, questions)
         return [x for x in out if x[0].name in own]
@@ -148,6 +148,7 @@ class CustomerRelationshipsAgent(Agent):
 
         self._planned: set[str] = set()              # files the model's reading plan was asked about
         self._plan_problems: dict[str, list[str]] = {}
+        self._pooled: dict[str, set[str]] = {}         # file -> labels of rows standing for many buyers
         sources = self.customer_sources(state, ctx, notes, questions)
         if not sources and questions:          # a file is held: the question about it is the one to answer
             return AgentResult(questions=questions, notes=notes, stopped=True)
@@ -316,7 +317,6 @@ class CustomerRelationshipsAgent(Agent):
         if groups_note:
             notes.append(groups_note)
 
-        vishal_step_7(state)                                   # D8 placeholder
 
         # 6. stats (checks only)
         wb_customers = [{"name": r["name"], "merge_into": r.get("merge_into"),
@@ -328,14 +328,14 @@ class CustomerRelationshipsAgent(Agent):
 
         # consultant inputs: the SG&A share (Inputs_v2!C148, read by CR!D94) is a variable input the consultant
         # sets in the workbook, not a question; order backlog belongs to the Customer Contracts agent.
-        sga_q = _qid("sga_share")
-        sga = overrides.get("C148")
-        if sga is None and answers.get(sga_q):
-            sga = _pct(answers[sga_q])
+        sga = overrides.get("C148")             # kept only when typed in the workbook
 
         checks = self._checks(rows, years, stats, merge_map)
+        pooled = self._pooled_rows(rows, years)
+        self._same_revenue(rows, years, questions, answers)
         state_out = self._state(rows, years, base_unit, threshold, rule, stats, checks, merge_map,
                                 dropped, file_info, overrides, sga, wb_customers, prev)
+        state_out["pooled"] = pooled
         notes.append(f"{len(rows)} customer rows from {len(file_info)} file(s), {len(years)} years "
                      f"({_fy(years[0])}-{_fy(years[-1])}); {len(dropped)} rows not read as customers (listed above); "
                      f"{sum(1 for m in merge_map if m['status'] in ('auto_exact', 'auto_location'))} names merged "
@@ -349,6 +349,50 @@ class CustomerRelationshipsAgent(Agent):
                            notes=notes)
 
     # ------------------------------------------------------------------ model: reading plan, then review
+    POOLED_DIP = 0.25        # a pooled row that falls by more than this from one year to the next is flagged
+    NAMED_MULTIPLE = 4.0     # named customers' revenue should be at least this multiple of the pooled rows'
+
+    def _pooled_rows(self, rows: list[dict], years: list[int]) -> dict:
+        """Rows the reading plan marks as many buyers under one heading. They stay in the attrition table; they are
+        flagged for review when they fall sharply (attrition hidden inside the bucket), or when they are too large
+        next to the named customers for that not to matter."""
+        pooled = [r for r in rows if names_mod.normalise(r["name_in_file"]) in self._pooled.get(r["file"], set())]
+        if not pooled:
+            return {}
+        named = [r for r in rows if r not in pooled]
+        dips = []
+        for r in pooled:
+            for a, b in zip(years, years[1:]):
+                va, vb = r["values"].get(a) or 0.0, r["values"].get(b) or 0.0
+                if va > 0 and vb < (1 - self.POOLED_DIP) * va:
+                    dips.append({"label": r["name_in_file"], "from": a, "to": b, "change": round(vb / va - 1, 4)})
+                    break
+        base = years[0]
+        p_base = sum(r["values"].get(base) or 0.0 for r in pooled)
+        n_base = sum(r["values"].get(base) or 0.0 for r in named)
+        small = p_base == 0 or n_base >= self.NAMED_MULTIPLE * p_base
+        return {"labels": [r["name_in_file"] for r in pooled], "base_year": base, "pooled": p_base, "named": n_base,
+                "dips": dips, "flag": bool(dips) or not small}
+
+    def _same_revenue(self, rows: list[dict], years: list[int], questions: list[Question], answers: dict) -> None:
+        """Two files whose yearly totals agree describe the same revenue twice (cut two ways): asked, not added."""
+        totals: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
+        for r in rows:
+            for y, v in r["values"].items():
+                totals[r["file"]][y] += v or 0.0
+        files = sorted(totals)
+        for i, a in enumerate(files):
+            for b in files[i + 1:]:
+                same = [y for y in years if totals[a].get(y) and totals[b].get(y)
+                        and abs(totals[a][y] - totals[b][y]) <= 0.01 * max(abs(totals[a][y]), abs(totals[b][y]))]
+                if same:
+                    qid = _qid("same_revenue", a, b)
+                    if qid not in answers:
+                        questions.append(Question(
+                            id=qid, agent=self.name, field_path="files", blocking=False, options=[a, b],
+                            text=f"{a} and {b} have the same total revenue for {', '.join(_fy(y) for y in same)}. "
+                                 "Which one should attrition use?"))
+
     def _read_by_plan(self, state, ctx, path: Path, f, answers: dict, notes: list[str], questions: list[Question]):
         """The model reads the file first and says how; code reads the figures that way and checks them; a second
         model call looks for what the reading got wrong. Returns a CustomerRead, SKIP for a file that is not
@@ -369,6 +413,7 @@ class CustomerRelationshipsAgent(Agent):
             notes.append(f"{f.original_name}: the reading plan could not be made ({exc}); read by the rules.")
             self._planned.discard(f.name)
             return None
+        self._pooled[f.original_name] = {names_mod.normalise(x) for sh in plan.sheets for x in sh.pooled_labels}
         applied = cp.apply_plan(plan, path, f.original_name, _fye_month(state))
         if plan.content != "customer_revenue":
             notes.extend(applied.read.notes)

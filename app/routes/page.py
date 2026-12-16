@@ -113,16 +113,16 @@ def sheet_items(state, ctx) -> list[dict]:
         add("question", "edit", sheet or "FSA-PL", cell, e.id, e.line_label or e.fsa_id, agent="data_entry")
     asking = {q.agent for q in ctx["open_questions"]}
     for name, run in (state.agents or {}).items():
-        reason = run.error or (run.notes[0] if run.notes else None)
-        if run.status == "blocked" and reason and name not in asking:     # stopped for want of a file: say which
-            add("question", "blocked", AGENT_SHEET.get(name), None, f"blocked:{name}", reason, agent=name)
+        # stopped for want of a file. The run's own notes and errors are for us, not the screen: a fixed line is shown
+        if run.status == "blocked" and name not in asking:
+            add("question", "blocked", AGENT_SHEET.get(name), None, f"blocked:{name}",
+                "A document is needed to fill this sheet.", agent=name)
     for r in ctx["review"]["review"]:
         m = r["m"]
         if m is None:
             continue
         sheet, cell = _where(refs, m.fsa_id, r.get("period"))
-        add("judgement", "mapping", sheet or "FSA-PL", cell, m.id, m.source_label,
-            _fsa_words(m.reasoning or ""), agent="data_entry")
+        add("judgement", "mapping", sheet or "FSA-PL", cell, m.id, m.source_label, "", agent="data_entry")
     cr = (state.intangibles or {}).get("customer_relationships") or {}
     for d in cr.get("dropped") or []:
         add("judgement", "dropped", "Attrition", None, f"dropped:{d.get('file')}|{d.get('sheet')}|{d.get('row')}",
@@ -130,7 +130,15 @@ def sheet_items(state, ctx) -> list[dict]:
     for m in cr.get("merge_map") or []:
         if str(m.get("status", "")).startswith("auto") and m.get("status") != "auto_exact":
             add("judgement", "merge", "Attrition", None, f"merge:{m.get('a')}|{m.get('b')}",
-                f"{m.get('a')} + {m.get('b')}", str(m.get("reason") or ""), agent="customer_relationships")
+                f"{m.get('a')} + {m.get('b')}", "", agent="customer_relationships")
+    pooled = cr.get("pooled") or {}
+    if pooled.get("flag"):
+        parts = [f"{d['label']}: {d['change']:.0%} in FY{str(d['to'])[-2:]}" for d in pooled.get("dips") or []]
+        if pooled.get("pooled") and pooled.get("named", 0) < 4 * pooled["pooled"]:
+            parts.append(f"Named customers {pooled.get('named', 0) / pooled['pooled']:.1f}x pooled rows "
+                         f"in FY{str(pooled.get('base_year'))[-2:]}")
+        add("judgement", "pooled", "Attrition", None, "pooled", "Pooled rows: " + ", ".join(pooled.get("labels") or []),
+            "; ".join(parts), agent="customer_relationships")
     comp = state.comparables if isinstance(state.comparables, dict) else (jsonable_encoder(state.comparables) or {})
     for c in comp.get("candidates") or []:
         try:
@@ -139,13 +147,13 @@ def sheet_items(state, ctx) -> list[dict]:
             low = False
         if low:
             add("judgement", "peer", "CIQ", None, f"peer:{c.get('symbol')}", str(c.get("name") or c.get("symbol")),
-                str(c.get("reason") or ""), agent="comparables")
+                "", agent="comparables")
     con = state.consideration if isinstance(state.consideration, dict) else (jsonable_encoder(state.consideration) or {})
     for n, it in enumerate(con.get("items") or []):
         a = it.get("amount") or {}
         if a.get("status") == "filled" and a.get("confidence") in ("low", "medium"):
             add("judgement", "term", "Consideration", None, f"term:{n}", str(it.get("description") or it.get("type")),
-                str(a.get("reasoning") or ""), agent="spa_reader")
+                "", agent="spa_reader")
     return out
 
 
