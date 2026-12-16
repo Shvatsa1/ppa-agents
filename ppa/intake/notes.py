@@ -146,11 +146,14 @@ def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[s
         for row in t.rows:
             if row.note and not re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", row.note.strip()):
                 continue      # "6 (ii)" / "3 & 32": only part of a note, or several notes; keep the face amount
+            explicit = bool(row.note and re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", row.note.strip()))
             cands = by_num.get((row.note or "").strip(), [])
-            if not cands:
+            if not cands and not explicit:
                 n = mapper.normalise_label(row.label)
                 cands = [b for b in note_blocks if n and (mapper.normalise_label(b.title) == n or
                          fuzz.token_sort_ratio(mapper.normalise_label(b.title), n) >= 92)]
+            if explicit and not cands:
+                continue
             cands = [b for b in cands if id(b) not in used]
             cands = [b for b in cands if b.total] or cands     # the note's main table ends in its total
             same_file = [b for b in cands if b.table.file == t.file]   # a note explains its own document

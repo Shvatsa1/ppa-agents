@@ -300,6 +300,8 @@ def _save_export(deal_id: str, ctx: RunContext, *writers) -> DealState:
         write(deal, ctx)
     with store.edit(deal_id, snapshot_dir=ctx.run_dir) as saved:
         saved.output_workbook, saved.output_report = deal.output_workbook, deal.output_report
+        saved.financials.tallies = deal.financials.tallies
+        saved.financials.closing_balance_sheet = deal.financials.closing_balance_sheet
     return store.load(deal_id)
 
 
