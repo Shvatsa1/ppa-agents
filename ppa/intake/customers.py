@@ -989,7 +989,14 @@ def read_customer_file(path: Path, original_name: str | None = None, fye_month: 
             continue
         sheet_ref = None if path.suffix.lower() == ".csv" else sheet
         # what the table check found: columns that are not amounts, rows that are not sales to customers
-        for c in (skip_columns or {}).get(sheet, ()):
+        out = (skip_columns or {}).get(sheet, ())
+        for row in grid[:30] if out else ():         # a year heading over "quantity | value" sits in the first of them
+            for c in sorted(out):
+                if c < len(row) and _period_of_header(row[c], fye_month):
+                    to = next((k for k in range(c + 1, len(row)) if k not in out or row[k] is not None), None)
+                    if to is not None and to not in out and row[to] is None:
+                        row[to] = row[c]
+        for c in out:
             for row in grid:
                 if c < len(row):
                     row[c] = None

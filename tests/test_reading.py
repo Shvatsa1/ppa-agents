@@ -273,3 +273,20 @@ def test_company_names_match_only_when_clear(printed, typed, score):
 def test_a_company_the_text_does_not_print_is_not_believed():
     from ppa.intake.reading import _printed
     assert _printed("Orchid Ltd.", "Accounts of ORCHID LTD for 2025") and not _printed("Banyan", "Accounts of Orchid")
+
+
+def test_year_heading_over_quantity_and_value_survives_dropping_the_quantity(tmp_path):
+    from openpyxl import Workbook
+
+    from ppa.intake.customers import read_customer_file
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Code", "Party", "FY 2022-23", None, "FY 2023-24", None])
+    ws.append([None, None, "Qty", "Value", "Qty", "Value"])
+    for i in range(1, 7):
+        ws.append([f"C{i}", f"Party {chr(64 + i)} Traders", 900 + i, 10.5 * i, 950 + i, 11.5 * i])
+    path = tmp_path / "parties.xlsx"
+    wb.save(path)
+    read = read_customer_file(path, skip_columns={ws.title: {2, 4}})
+    assert read.years == [2023, 2024]
+    assert read.rows[0].values == {2023: 10.5, 2024: 11.5}
