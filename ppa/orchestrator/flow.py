@@ -25,6 +25,7 @@ No model calls happen here: agents reach a model through `ctx.llm` (ppa.llm.port
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import traceback
@@ -126,6 +127,11 @@ def build(agents: list[Agent]) -> StateGraph:
         planned = [n for n in topo_order(agents) if only is None or n in only]
         store.log_event(deal, RunEvent(kind="run_start", message=f"run {run_ts}", data={"agents": planned}))
         store.save(deal)
+        from ppa.config import flag
+        if flag("EXPORT_EACH_STEP", True):
+            # beside the agents, which have files to read first
+            _opening[deal_id] = threading.Thread(target=_open_template, args=(deal,), daemon=True)
+            _opening[deal_id].start()
         return {"run_ts": run_ts, "deal": _dump(deal)}
 
     def agent_node(name: str):
@@ -149,19 +155,8 @@ def build(agents: list[Agent]) -> StateGraph:
             with store.edit(deal_id, snapshot_dir=ctx.run_dir) as saved:
                 fold(saved, before, deal, agent)
             from ppa.config import flag
-            if flag("EXPORT_EACH_STEP", True) and name == "data_entry":
-                # the statements feed the agents that come next (the IRR is solved on them), so they are written now
-                with _export_lock:
-                    done = _save_export(deal_id, ctx, export_workbook, export_model)
-                _hand_to_workbook(done, ctx, final=False)
-            elif flag("EXPORT_EACH_STEP", True) and _export_lock.acquire(blocking=False):
-                # an interim model to open during the run; skipped while another is being written (the run
-                # ends with a full one)
-                try:
-                    done = _save_export(deal_id, ctx, export_model)
-                    _hand_to_workbook(done, ctx, final=False)
-                finally:
-                    _export_lock.release()
+            if flag("EXPORT_EACH_STEP", True):
+                _into_workbook(deal_id, name, ctx)
             return {"deal": {PART: name, "writes": agent.writes, "deal": _dump(deal)}}
         return run
 
@@ -169,7 +164,11 @@ def build(agents: list[Agent]) -> StateGraph:
         ctx = _context(state["deal_id"], state["run_ts"], store.load(state["deal_id"]))
         with _export_lock:
             deal = _save_export(state["deal_id"], ctx, export_workbook, export_model)
+        if opening := _opening.pop(state["deal_id"], None):
+            opening.join()
         _hand_to_workbook(deal, ctx)
+        _verify_in_excel(deal, ctx)
+        deal = store.load(state["deal_id"])
         store.log_event(deal, RunEvent(kind="run_end", message=f"run {state['run_ts']}"))
         return {"deal": _dump(deal)}
 
@@ -313,10 +312,35 @@ def _save_export(deal_id: str, ctx: RunContext, *writers) -> DealState:
     return store.load(deal_id)
 
 
+def _read_json(path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _statements_key(state: DealState) -> str:
+    """Everything the statement workbook is made from, in one short value."""
+    from ppa.excel.writer import _effective_date
+    fin = state.financials.model_dump(mode="json", exclude={"tallies", "closing_balance_sheet"})
+    files = [(f.name, f.original_name, f.role) for f in state.files]
+    return hashlib.sha256(json.dumps([fin, state.deal.model_dump(mode="json"), _effective_date(state), files, WRITER],
+                                     sort_keys=True, default=str).encode()).hexdigest()
+
+
+WRITER = 1             # raise it when the statement workbook is written differently
+
+
 def export_workbook(state: DealState, ctx: RunContext) -> None:
     """Write the FSA workbook after every run that has something to write."""
     if not (state.financials.historicals or state.financials.projections or state.consideration.items):
         return
+    key = _statements_key(state)
+    last = _read_json(store.deal_dir(state.deal.id) / "statements.json")
+    if last.get("key") == key and (store.deal_dir(state.deal.id) / last["path"]).is_file():
+        state.output_workbook, state.output_report = last["path"], dict(last["report"])
+        state.financials.tallies, state.financials.closing_balance_sheet = last["tallies"], last["closing"]
+        return                                         # the same statements: the file already written stands
     try:
         from ppa.excel.writer import export
         out = ctx.outputs.path("output.xlsx")
@@ -327,6 +351,10 @@ def export_workbook(state: DealState, ctx: RunContext) -> None:
                                "skipped_formula": report.skipped_formula, "unplaced": report.unplaced,
                                "renamed": report.renamed, "year_cell": report.year_cell, "notes": report.notes,
                                "completed": report.completed}
+        (store.deal_dir(state.deal.id) / "statements.json").write_text(json.dumps(
+            {"key": key, "path": state.output_workbook, "report": state.output_report,
+             "tallies": state.financials.tallies, "closing": state.financials.closing_balance_sheet},
+            ensure_ascii=False, default=str), encoding="utf-8")
         store.log_event(state, RunEvent(kind="info", message=report.summary()))
     except Exception as exc:
         store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
@@ -340,13 +368,8 @@ def export_model(state: DealState, ctx: RunContext) -> None:
     awaiting_attrition = not cr.get("customers")
     state.output_report = {**(state.output_report or {}), "model": {}}
     try:
-        from ppa.excel import attrition_cr
         from ppa.excel.model import write_model
-        out = ctx.outputs.path("model.xlsx")
         report = write_model(state, ctx, include_attrition=not awaiting_attrition)
-        from ppa.excel import recalc
-        if recalc.backend() == "xlwings" and report.get("attrition"):
-            report["verification"] = attrition_cr.verify_model(out, cr)
         state.output_report = {**(state.output_report or {}), "model": report}
         store.log_event(state, RunEvent(kind="info", agent="customer_relationships",
                                         message=f"Full model written: {report['path']}", data=report))
@@ -356,13 +379,71 @@ def export_model(state: DealState, ctx: RunContext) -> None:
                                         data={"traceback": traceback.format_exc()[-2000:]}))
 
 
+_opening: dict[str, threading.Thread] = {}
+
+
+def _open_template(deal: DealState) -> None:
+    """The first run starts with GT's linked template already open; agents fill it in."""
+    try:
+        from ppa.workbook.update import open_template
+        open_template(deal)
+    except Exception as exc:
+        store.log_event(deal, RunEvent(kind="agent_error", agent="excel_writer",
+                                       message=f"template not opened: {type(exc).__name__}: {exc}",
+                                       data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+# agents whose result changes the rows or sheets of the workbook, not only the figures in GT's cells
+SHAPES_WORKBOOK = ("data_entry", "customer_relationships")
+
+
+def _into_workbook(deal_id: str, name: str, ctx: RunContext) -> None:
+    """One agent's result goes into the open workbook. Most agents write a few cells of it. The statements and the
+    customer rows bring sheets and rows with them, so the workbook is put together again for those two."""
+    from ppa.workbook import store as books, update
+    filling = books.building(deal_id)
+    if name == "data_entry":
+        # the statements feed the agents that come next (the IRR is solved on them), so they are written now
+        with _export_lock:
+            done = _save_export(deal_id, ctx, export_workbook, *([export_model] if filling else []))
+        if filling:
+            _hand_to_workbook(done, ctx, final=False)
+    elif filling and name in SHAPES_WORKBOOK:
+        with _export_lock:
+            _hand_to_workbook(_save_export(deal_id, ctx, export_model), ctx, final=False)
+    elif filling:
+        try:
+            with _export_lock:
+                update.cells_written(store.load(deal_id), name)
+        except Exception as exc:                       # the end of the run writes the whole workbook in any case
+            deal = store.load(deal_id)
+            store.log_event(deal, RunEvent(kind="agent_error", agent="excel_writer",
+                                           message=f"cells not shown yet: {type(exc).__name__}: {exc}",
+                                           data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+def _verify_in_excel(deal: DealState, ctx: RunContext) -> None:
+    """Recalculate the finished model in desktop Excel and record whether it agrees. The workbook is already open."""
+    from ppa.excel import attrition_cr, recalc
+    report = (deal.output_report or {}).get("model") or {}
+    if recalc.backend() != "xlwings" or not report.get("attrition"):
+        return
+    try:
+        cr = (deal.intangibles or {}).get("customer_relationships") or {}
+        found = attrition_cr.verify_model(ctx.run_dir / "model.xlsx", cr)
+    except Exception as exc:
+        store.log_event(deal, RunEvent(kind="info", agent="excel_writer", message=f"Excel check not run: {exc}"))
+        return
+    with store.edit(deal.deal.id) as saved:
+        if (saved.output_report or {}).get("model"):
+            saved.output_report["model"]["verification"] = found
+
+
 def _hand_to_workbook(deal: DealState, ctx: RunContext, final: bool = True) -> None:
     """The finished model starts the case's workbook, or waits there as an update for the user to accept. During
     the first build the workbook opens as soon as it holds the statements, and fills in as agents finish."""
     out = ctx.run_dir / "model.xlsx"
     if not ((deal.output_report or {}).get("model") and out.exists()):
-        return
-    if not final and not (deal.output_workbook or "").startswith(f"{ctx.run_ts}/"):
         return
     try:
         from ppa.workbook.update import model_written

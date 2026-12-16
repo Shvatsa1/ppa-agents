@@ -91,7 +91,7 @@ def _meta(deal_id: str, case: Case, user: str) -> dict:
                      if ws.sheet_state == "visible"],
             "version": row["n"], "status": row["status"], "edited": changes.edited_since(deal_id),
             "editor": holder if holder and holder != user else None, "count": case.count,
-            "base": (store.folder(deal_id) / "base.xlsx").stat().st_mtime_ns // 1000,
+            "base": f"{(store.folder(deal_id) / 'base.xlsx').stat().st_mtime_ns // 1000}.{case.taken}",
             "changes": len(changes.listing(case, effects=False)), "can_undo": bool(done), "can_redo": bool(undone),
             "update": update.waiting(deal_id), "running": _running(deal_id),
             "filling": store.building(deal_id) and _running(deal_id), "summary": view.headline(case)}

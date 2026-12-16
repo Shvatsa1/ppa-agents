@@ -12,7 +12,7 @@ from openpyxl.utils import get_column_letter
 from ppa.excel.ownership import OWNERSHIP
 from ppa.state import store as deals
 from ppa.workbook import changes, store, view
-from ppa.workbook.session import (FSA, FSA_FIRST, MASTER, MASTER_FIRST, Case, EditRefused, forget, from_json, is_client,
+from ppa.workbook.session import (FSA, FSA_FIRST, MASTER, MASTER_FIRST, Case, EditRefused, forget, from_json, get, is_client,
                                   is_formula)
 
 LISTS = {"Attrition": "Customer list", "CIQ": "Peer list", "Order book details": "Order book", "Appendix 2": "Workforce"}
@@ -26,6 +26,37 @@ def _side_data(folder: Path) -> dict:
         return (json.loads(p.read_text(encoding="utf-8")).get("cells") or []) if p.exists() else []
     return {"sources": {f"{c['sheet']}!{c['cell']}": c["sources"] for c in cells("model_inputs.json") if c.get("sources")},
             "pending": [{"sheet": c["sheet"], "cell": c["cell"]} for c in cells("pending_inputs.json")]}
+
+
+def open_template(deal) -> None:
+    """Start a case's workbook from GT's linked template, before any agent has finished."""
+    deal_id = deal.deal.id
+    with store.lock(deal_id):
+        if store.exists(deal_id):
+            return
+        store.write(deal_id, "building.json", {"path": None, "at": store.now()})
+        from ppa.excel.model import assemble
+        blank = deal.model_copy(deep=True)
+        blank.output_workbook = None
+        wb = assemble(blank, deals.upload_dir(deal_id), include_attrition=False)
+        store.write(deal_id, "base_inputs.json", {"sources": {}, "pending": [
+            {"sheet": c["sheet"], "cell": c["cell"]} for c in wb.assemble_report.get("pending") or []]})
+        wb.save(store.folder(deal_id) / "base.tmp.xlsx")
+        (store.folder(deal_id) / "base.tmp.xlsx").replace(store.folder(deal_id) / "base.xlsx")
+        forget(deal_id)
+
+
+def cells_written(deal, agent: str) -> None:
+    """During the first run: one agent's cells go into the workbook that is open, and what reads them recalculates."""
+    from ppa.excel import model
+    writes = model.header_writes(deal) + model.agent_writes(deal, agent)
+    with store.lock(deal.deal.id):
+        if not store.building(deal.deal.id):
+            return
+        from ppa.excel.attrition_cr import model_template
+        with model._holding:
+            template = model.template_workbook(model_template(deal, deals.upload_dir(deal.deal.id)))
+            get(deal.deal.id).take(writes, template)
 
 
 def model_written(deal_id: str, relative: str, final: bool = True) -> None:

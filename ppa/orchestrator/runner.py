@@ -29,6 +29,7 @@ from ppa.state.models import AgentState, DealState, RunEvent
 
 _active: dict[str, threading.Thread] = {}
 _active_lock = threading.Lock()
+_later: dict[str, set[str]] = {}
 
 
 # --------------------------------------------------------------------------- public API
@@ -44,6 +45,8 @@ def start_run(deal_id: str, only: set[str] | None = None) -> bool:
     with _active_lock:
         t = _active.get(deal_id)
         if t and t.is_alive():
+            if only:                                   # an answer given during a run is worked on when it ends
+                _later.setdefault(deal_id, set()).update(only)
             return False
         # Mark targets queued before the thread starts so the UI shows it on the very next render.
         agents = active_agents()
@@ -83,6 +86,16 @@ def rerun_downstream(deal_id: str, changed_paths: list[str],
 # --------------------------------------------------------------------------- internals
 
 def _safe_run(deal_id: str, only: set[str] | None) -> None:
+    while True:
+        _run_once(deal_id, only)
+        with _active_lock:
+            only = _later.pop(deal_id, None)
+            if not only:
+                _active.pop(deal_id, None)
+                return
+
+
+def _run_once(deal_id: str, only: set[str] | None) -> None:
     try:
         _run(deal_id, only, active_agents())
     except Exception:  # surfaced through the event log; never kill the server thread silently

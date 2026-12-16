@@ -13,7 +13,7 @@ from openpyxl.formula.translate import Translator
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
-from ppa.excel import attrition_cr, calc, links, look
+from ppa.excel import attrition_cr, calc, contributions, links, look
 from ppa.excel.ownership import OWNERSHIP
 from ppa.workbook import rows, store
 
@@ -96,6 +96,7 @@ class Case:
         self.added: dict[str, set[int]] = {}
         self.moves: dict[str, list[tuple[int, int]]] = {}
         self.before: dict[str, tuple] = {}             # edit id -> (cell, value, number format) for a quick undo
+        self.taken = 0                                 # agents whose cells arrived since the file was opened
         self.unplaced: list[dict] = []                 # edits whose line is no longer in the workbook
         for op in store.effective(self.records)[0]:
             try:
@@ -404,6 +405,16 @@ class Case:
             pass
         except Exception as exc:
             raise EditRefused("This formula could not be read.") from exc
+
+    def take(self, writes, template) -> None:
+        """Cells an agent has just filled, during the first run."""
+        done = contributions.apply(self.wb, writes, template).written
+        look.dress(self.wb)
+        filled = {(r["sheet"], r["cell"]) for r in done}
+        self.inputs["pending"] = [p for p in self.inputs.get("pending", []) if (p["sheet"], p["cell"]) not in filled]
+        self.inputs.setdefault("sources", {}).update({f"{r['sheet']}!{r['cell']}": r["sources"] for r in done if r["sources"]})
+        self._recalculate_from({(sheet, *coordinate_to_tuple(cell)) for sheet, cell in filled})
+        self.taken += 1
 
     def _record(self, record: dict) -> None:
         store.append(self.deal_id, record)

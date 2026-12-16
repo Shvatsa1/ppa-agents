@@ -4,8 +4,12 @@ Agents do not open the workbook. `model_writes` turns state into cells; this mod
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
+import pickle
+import threading
+from collections import OrderedDict
 from datetime import date, datetime
 
 from openpyxl import load_workbook
@@ -67,10 +71,12 @@ def header_writes(state: DealState) -> list[CellWrite]:
     return writes
 
 
-def agent_writes(state: DealState) -> list[CellWrite]:
+def agent_writes(state: DealState, only: str | None = None) -> list[CellWrite]:
     """`workbook.model_writes` of every agent that has one, in registry order. Missing module = nothing."""
     out: list[CellWrite] = []
     for agent in all_agents():
+        if only and agent.name != only:
+            continue
         try:
             mod = importlib.import_module(f"ppa.agents.{agent.name}.workbook")
         except ModuleNotFoundError:
@@ -92,8 +98,8 @@ def _cell_record(sheet: str, cell: str, value, agent: str, state_path: str = "")
 
 def _contribute(state: DealState, wb, rep: dict, template_path) -> None:
     """Header cells and every agent's writes. The written rows and the pending list stay on `rep`."""
-    template_wb = load_workbook(template_path)
-    try:
+    with _holding:
+        template_wb = template_workbook(template_path)
         report = apply(wb, header_writes(state) + agent_writes(state), template_wb)
         written_keys = {(r["sheet"], r["cell"]) for r in report.written}
         inputs = list(report.written)
@@ -110,8 +116,6 @@ def _contribute(state: DealState, wb, rep: dict, template_path) -> None:
             inputs.append(_cell_record(sheet, cell, wb[sheet][cell].value, agent, path))
             written_keys.add((sheet, cell))
         pending = pending_inputs(template_wb, written_keys)
-    finally:
-        template_wb.close()
     rep["inputs"] = inputs
     rep["pending"] = pending
     rep["cells_by_agent"] = {}
@@ -130,6 +134,44 @@ def _calculation_settings(wb) -> None:
     wb.calculation.fullCalcOnLoad = True
 
 
+_held: "OrderedDict[str, bytes]" = OrderedDict()           # workbooks ready for the agents' cells, newest last
+_templates: dict[tuple, object] = {}
+_holding = threading.RLock()
+
+
+def _stamp(path) -> tuple:
+    return (str(path), path.stat().st_mtime_ns) if path is not None and path.exists() else (str(path), 0)
+
+
+def template_workbook(path):
+    """GT's template as it is on disk, opened once. For reading only: hold `_holding` while using it."""
+    key = _stamp(path)
+    if key not in _templates:
+        _templates.clear()
+        _templates[key] = load_workbook(path)
+    return _templates[key]
+
+
+def _ready_for_agents(state: DealState, upload_dir, de_out, include_attrition: bool):
+    """The template with the statements and the customer rows in place. Opened and copied in once; every later use
+    is a copy from memory, until the statements, the customers or the template change."""
+    cr = (state.intangibles or {}).get("customer_relationships") or {}
+    template = attrition_cr.model_template(state, upload_dir)
+    key = hashlib.sha256(json.dumps(
+        [_stamp(template), _stamp(de_out), include_attrition, attrition_cr.lost_rule(),
+         [(f.name, f.role) for f in state.files],
+         [cr.get("workbook_inputs"), cr.get("merge_map")] if include_attrition else None], default=str).encode()).hexdigest()
+    with _holding:
+        if key not in _held:
+            _held[key] = pickle.dumps(attrition_cr.build_workbook(
+                state, upload_dir, de_out, include_attrition=include_attrition), pickle.HIGHEST_PROTOCOL)
+            while len(_held) > 3:
+                _held.popitem(last=False)
+        _held.move_to_end(key)
+        data = _held[key]
+    return pickle.loads(data)
+
+
 def assemble(state: DealState, upload_dir, *, include_attrition: bool | None = None):
     """Build the model in memory. Does not save and does not store formula results.
 
@@ -140,8 +182,7 @@ def assemble(state: DealState, upload_dir, *, include_attrition: bool | None = N
         include_attrition = not _awaiting_attrition(state)
     upload_dir = Path(upload_dir)
     de_out = store.deal_dir(state.deal.id) / state.output_workbook if state.output_workbook else None
-    wb, rep = attrition_cr.build_workbook(
-        state, upload_dir, de_out, include_attrition=include_attrition)
+    wb, rep = _ready_for_agents(state, upload_dir, de_out, include_attrition)
     _contribute(state, wb, rep, attrition_cr.model_template(state, upload_dir))
     _calculation_settings(wb)
     look.dress(wb)
