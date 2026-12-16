@@ -718,8 +718,9 @@ class CustomerRelationshipsAgent(Agent):
                     o = attrition_cr.read_overrides(ctx.inputs.path(f.name))
                 except Exception:
                     continue
-                if o["inputs"] or o["merges"]:
-                    return {**o["inputs"], "merges": o["merges"], "file": f.original_name}
+                if o["inputs"] or o["merges"] or "top_n" in o:
+                    return {**o["inputs"], "merges": o["merges"], "file": f.original_name,
+                            **({"top_n": o["top_n"]} if "top_n" in o else {})}
         return {}
 
     @staticmethod
@@ -766,6 +767,22 @@ class CustomerRelationshipsAgent(Agent):
                                        reasoning=None if y in r["values"] else "blank in the client file: 0")
                            for y in years}})
         why = "Python recomputation of the Attrition formulas, for checks; the workbook is the authority."
+        # Exclusions are written by the analyst (customer names table), never by this agent: carry them over.
+        exclusions = [dict(e) for e in (prev.get("exclusions") or []) if isinstance(e, dict) and e.get("name")]
+        top_n = None
+        if rule == "gt_top_n":
+            top_n = overrides.get("top_n")
+            if not isinstance(top_n, int):
+                top_n = (prev.get("workbook_inputs") or {}).get("top_n")
+            if not isinstance(top_n, int):
+                top_n = attrition_cr.top_n_setting()
+        if stats and (rule == "gt_top_n" or attrition_cr.excluded_names(exclusions)):
+            # the rates as the workbook will show them: confirmed exclusions left out, top N applied.
+            # `checks` (run earlier) stay on every customer read, so "merging keeps total revenue" still holds.
+            kept, _ = attrition_cr.apply_exclusions(wb_customers, exclusions)
+            ov = overrides.get("C145")
+            stats = attrition_cr.python_stats(kept, years, threshold, rule,
+                                              float(ov) if isinstance(ov, (int, float)) else None, top_n)
         out = {
             "customers": customers, "merge_map": merge_map, "years": years, "unit": base_unit,
             "base_year": val(years[0], unit=None, reasoning="earliest year in the customer data"),
@@ -773,7 +790,9 @@ class CustomerRelationshipsAgent(Agent):
                              reasoning="revenue at or below which a customer counts as lost"),
             "lost_rule": rule, "checks": checks, "dropped": dropped, "files": file_info,
             "overrides": {k: v for k, v in overrides.items() if k != "merges"},
-            "workbook_inputs": {"customers": wb_customers, "years": years, "lost_rule": rule, "sga_share": sga},
+            "workbook_inputs": {"customers": wb_customers, "years": years, "lost_rule": rule, "sga_share": sga,
+                                "top_n": top_n},
+            "exclusions": exclusions,
         }
         if sga is not None:
             out["sga_share"] = val(sga, unit="%", status="overridden", reasoning="consultant's answer")
@@ -793,4 +812,11 @@ class CustomerRelationshipsAgent(Agent):
                 "existing_growth": {str(y): val(v, unit="%", period=_fy(y), reasoning=why) for y, v in stats["existing_growth"].items()},
                 "existing_growth_avg": val(stats["existing_growth_avg"], unit="%", reasoning=why),
             }
+            if rule == "gt_top_n":
+                out["top_customers"] = {
+                    "n": top_n, "names": stats["top_customers"], "cut": stats["top_cut"],
+                    "share": {str(y): val(v, unit="%", period=_fy(y), reasoning=why) for y, v in stats["top_share"].items()},
+                    "others_base": val(stats["others_base"], period=_fy(years[0]), reasoning=why),
+                    "attrition_avg_others": val(stats["attrition_avg_others"], unit="%", reasoning=why),
+                }
         return out

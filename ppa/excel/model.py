@@ -158,9 +158,10 @@ def _ready_for_agents(state: DealState, upload_dir, de_out, include_attrition: b
     cr = (state.intangibles or {}).get("customer_relationships") or {}
     template = attrition_cr.model_template(state, upload_dir)
     key = hashlib.sha256(json.dumps(
-        [_stamp(template), _stamp(de_out), include_attrition, attrition_cr.lost_rule(),
+        [_stamp(template), _stamp(de_out), include_attrition, attrition_cr.lost_rule(), attrition_cr.top_n_setting(),
          [(f.name, f.role) for f in state.files],
-         [cr.get("workbook_inputs"), cr.get("merge_map")] if include_attrition else None], default=str).encode()).hexdigest()
+         [cr.get("workbook_inputs"), cr.get("merge_map"), cr.get("exclusions")] if include_attrition else None],
+        default=str).encode()).hexdigest()
     with _holding:
         if key not in _held:
             _held[key] = pickle.dumps(attrition_cr.build_workbook(

@@ -23,6 +23,20 @@ Lost rules (setting CR_LOST_RULE):
                 at base-year revenue, even if the customer returns
   gt_next_year  GT's variant: as first_drop, and the following year must also be at or below the threshold
   template      the template's own formula: at or below the threshold in every year to the last
+  gt_top_n      GT's top-customer method: lost as `template`, but the N largest customers by base-year revenue
+                are never counted lost. Attrition per year is the others' lost revenue over the others'
+                base-year revenue; the average of those is weighted by (1 - the top N's share of revenue in the
+                last year), i.e. the top N are taken to stay. N is typed on the sheet (setting CR_TOP_N, default
+                10); five rows below the summary show N, the N-th largest base-year revenue, the top N's share
+                by year, the others' base-year revenue and their unweighted average. A customer is a top
+                customer when its base-year revenue is positive and at least the N-th largest, so ties at the
+                N-th place all count. Every formula is one calc.py evaluates (IF, AND, SUMIFS, LARGE ...), so the
+                rate is stored without Excel.
+
+Exclusions (`intangibles.customer_relationships.exclusions`): [{"name", "reason", "status", "set_by", "note"}],
+`name` the merged customer name (case-insensitive), `reason` "related_party" | "not_a_customer", `status`
+"suggested" | "confirmed". Confirmed ones are left out of Attrition (rows not written) and of the order book's
+stub total; suggested ones are only reported. See `excluded_names`.
 """
 from __future__ import annotations
 
@@ -45,7 +59,9 @@ T_REF = "Inputs_v2!$C$144"                     # lost / new threshold
 OVERRIDE_REF = "Inputs_v2!$C$145"              # consultant's attrition rate
 BASE_YEAR_CELL = ("Inputs_v2", "C143")
 SGA_CELL = ("Inputs_v2", "C148")
-RULES = ("first_drop", "gt_next_year", "template")
+RULES = ("first_drop", "gt_next_year", "template", "gt_top_n")
+TOP_N_DEFAULT = 10
+EXCLUDE_REASONS = ("related_party", "not_a_customer")
 FSA_COPY = ("FSA-PL", "FSA -BS")
 MASTER = "Master Data"
 
@@ -68,6 +84,15 @@ SUMMARY = {
     17: "Growth - existing customers",
     18: "Average growth - existing customers",
 }
+# extra summary rows of the gt_top_n rule, below SUMMARY (offset from "Total")
+TOP_N = {
+    20: "Top customers left out of attrition (number)",
+    21: "Base-year revenue of the smallest top customer",
+    22: "Top customers' share of revenue",
+    23: "Base-year revenue, other customers",
+    24: "Average attrition, other customers",
+}
+TOP_N_ROW = 20
 BLOCK_TITLES = ("Revenue as reported", "Revenue, duplicate names merged",
                 "Attrition (lost revenue at base-year revenue)", "New customers", "Existing customers")
 COL_TITLES = {1: "S. No.", 2: "Customer", 3: "Merge into (blank = own name)", 4: "Customer (merged)"}
@@ -76,6 +101,47 @@ COL_TITLES = {1: "S. No.", 2: "Customer", 3: "Merge into (blank = own name)", 4:
 def lost_rule() -> str:
     r = (config.setting("CR_LOST_RULE", "first_drop") or "first_drop").strip().lower()
     return r if r in RULES else "first_drop"
+
+
+def top_n_setting() -> int:
+    """N for the gt_top_n rule: setting CR_TOP_N, else 10. A negative or unreadable value gives the default."""
+    try:
+        n = int(float(config.setting("CR_TOP_N", TOP_N_DEFAULT) or TOP_N_DEFAULT))
+    except (TypeError, ValueError):
+        return TOP_N_DEFAULT
+    return n if n >= 0 else TOP_N_DEFAULT
+
+
+def excluded_names(exclusions: list[dict] | None, *, include_suggested: bool = False) -> dict[str, str]:
+    """casefolded merged name -> reason, for confirmed exclusions (and suggested ones when asked)."""
+    out: dict[str, str] = {}
+    for e in exclusions or []:
+        name = str((e or {}).get("name") or "").strip()
+        if not name:
+            continue
+        if e.get("status") == "suggested" and not include_suggested:
+            continue
+        reason = e.get("reason") if e.get("reason") in EXCLUDE_REASONS else "not_a_customer"
+        out[name.casefold()] = reason
+    return out
+
+
+def apply_exclusions(customers: list[dict], exclusions: list[dict] | None) -> tuple[list[dict], list[str]]:
+    """Customers rows minus those whose merged name (merge_into, else name) is excluded. Returns (kept,
+    merged names left out, in first-seen order)."""
+    gone = excluded_names(exclusions)
+    if not gone:
+        return list(customers), []
+    kept: list[dict] = []
+    left: list[str] = []
+    for cu in customers:
+        key = str(cu.get("merge_into") or cu.get("name") or "").strip()
+        if key.casefold() in gone:
+            if key not in left:
+                left.append(key)
+        else:
+            kept.append(cu)
+    return kept, left
 
 
 # ----------------------------------------------------------------------------- layout
@@ -108,11 +174,20 @@ class Layout:
         return [self.raw(0), self.merged(0), self.lost(1), self.new(1), self.exist(1)]
 
     def row(self, label: str) -> int:
-        off = next(o for o, lab in SUMMARY.items() if lab == label)
+        off = next(o for o, lab in {**SUMMARY, **TOP_N}.items() if lab == label)
         return self.total + off
 
     def max_col(self) -> int:
         return self.exist(self.m - 1)
+
+
+def _top_n_ref(lay: Layout) -> str:
+    return f"$D${lay.total + TOP_N_ROW}"
+
+
+def _cut_ref(lay: Layout) -> str:
+    """The N-th largest positive base-year revenue (0 when N is 0 or no customer has base-year revenue)."""
+    return f"$D${lay.total + TOP_N_ROW + 1}"
 
 
 def _lost_formula(lay: Layout, r: int, k: int, rule: str) -> str:
@@ -120,6 +195,9 @@ def _lost_formula(lay: Layout, r: int, k: int, rule: str) -> str:
     mb = f"{L(lay.merged(0))}{r}"
     mk = f"{L(lay.merged(k))}{r}"
     prior = f"COUNTIF({L(lay.merged(1))}{r}:{L(lay.merged(k - 1))}{r},\">\"&{T})={k - 1}" if k >= 2 else None
+    if rule == "gt_top_n":
+        inner = _lost_formula(lay, r, k, "template")[1:]
+        return f"=IF(AND({_top_n_ref(lay)}>0,{mb}>0,{mb}>={_cut_ref(lay)}),0,{inner})"
     if rule == "template":
         parts = [f"{mb}>0"] + ([prior] if prior else []) + [
             f"COUNTIF({mk}:{L(lay.merged(m - 1))}{r},\"<=\"&{T})={m - k}"]
@@ -187,11 +265,29 @@ def attrition_formulas(n: int, m: int, rule: str = "first_drop") -> dict[str, st
     out[f"D{t + 13}"] = f"=AVERAGE({f1}{t + 12}:{fl}{t + 12})"
     out[f"D{t + 14}"] = f"=ROUNDUP(D{t + 13},2)"
     out[f"D{t + 18}"] = f"=AVERAGE({f1}{t + 17}:{fl}{t + 17})"
+    if rule == "gt_top_n":
+        col0 = L(lay.merged(0))
+        base_rng = f"${col0}${FIRST}:${col0}${lay.last}"
+        N, cut = _top_n_ref(lay), _cut_ref(lay)
+        pos = f"COUNTIF({base_rng},\">0\")"
+        out[f"D{t + 21}"] = f"=IF(OR({N}<=0,{pos}=0),0,LARGE({base_rng},MIN({N},{pos})))"
+
+        def top_sum(rng: str) -> str:
+            return f"IF({cut}<=0,0,SUMIFS({rng},{base_rng},\">=\"&{cut},{base_rng},\">0\"))"
+        for i in range(m):
+            c, mi = L(lay.raw(i)), L(lay.merged(i))
+            out[f"{c}{t + 22}"] = f"=IF({c}{t + 4}=0,0,{top_sum(f'${mi}${FIRST}:${mi}${lay.last}')}/{c}{t + 4})"
+        out[f"{E}{t + 23}"] = f"={E}{t + 4}-{top_sum(base_rng)}"
+        for k in range(1, m):
+            c = L(lay.raw(k))
+            out[f"{c}{t + 6}"] = f"=IF(${E}{t + 23}=0,0,{c}{t + 5}/${E}{t + 23})"
+        out[f"D{t + 24}"] = f"=AVERAGE({f1}{t + 6}:{fl}{t + 6})"
+        out[f"D{t + 7}"] = f"=D{t + 24}*(1-{fl}{t + 22})"
     return out
 
 
-def attrition_texts(n: int, m: int) -> dict[str, Any]:
-    """coordinate -> constant (labels, serial numbers) for rows 9 down."""
+def attrition_texts(n: int, m: int, rule: str = "first_drop", top_n: int | None = None) -> dict[str, Any]:
+    """coordinate -> constant (labels, serial numbers, and N under gt_top_n) for rows 9 down."""
     lay, out = Layout(n, m), {}
     for c, title in zip(lay.block_starts(), BLOCK_TITLES):
         out[f"{L(c)}9"] = title
@@ -201,6 +297,10 @@ def attrition_texts(n: int, m: int) -> dict[str, Any]:
         out[f"A{r}"] = r - FIRST + 1
     for off, lab in SUMMARY.items():
         out[f"B{lay.total + off}"] = lab
+    if rule == "gt_top_n":
+        for off, lab in TOP_N.items():
+            out[f"B{lay.total + off}"] = lab
+        out[f"D{lay.total + TOP_N_ROW}"] = int(top_n_setting() if top_n is None else top_n)
     return out
 
 
@@ -220,7 +320,17 @@ def label_rows(ws) -> dict[int, str]:
     """row -> summary label for the current sheet."""
     n, _ = detect_layout(ws)
     t = FIRST + n + 1
-    return {t + off: lab for off, lab in SUMMARY.items() if ws.cell(t + off, 2).value == lab}
+    return {t + off: lab for off, lab in {**SUMMARY, **TOP_N}.items() if ws.cell(t + off, 2).value == lab}
+
+
+def top_n_row(ws) -> int | None:
+    """Row of the typed N on an Attrition sheet built with gt_top_n, else None."""
+    try:
+        n, _ = detect_layout(ws)
+    except ValueError:
+        return None
+    r = FIRST + n + 1 + TOP_N_ROW
+    return r if ws.cell(r, 2).value == TOP_N[TOP_N_ROW] else None
 
 
 _ATT_REF = re.compile(r"(Attrition!\$?)([A-Z]{1,3})(\$?)(\d+)")
@@ -250,7 +360,7 @@ def rewrite_attrition_refs(wb, old_rows: dict[int, str], new_layout: Layout) -> 
     return problems
 
 
-def resize_attrition(wb, n: int, m: int, rule: str = "first_drop") -> Layout:
+def resize_attrition(wb, n: int, m: int, rule: str = "first_drop", top_n: int | None = None) -> Layout:
     ws = wb[SHEET]
     old_rows = label_rows(ws)
     old_n, old_m = detect_layout(ws)
@@ -258,7 +368,7 @@ def resize_attrition(wb, n: int, m: int, rule: str = "first_drop") -> Layout:
     for key in [k for k in ws._cells if k[0] >= 9]:
         del ws._cells[key]
     lay = Layout(n, m)
-    for coord, v in attrition_texts(n, m).items():
+    for coord, v in attrition_texts(n, m, rule, top_n).items():
         ws[coord] = v
     for coord, f in attrition_formulas(n, m, rule).items():
         ws[coord] = f
@@ -358,8 +468,18 @@ def _roundup(x: float, d: int = 2) -> float:
     return math.copysign(math.ceil(s) / 10 ** d, x) if s else 0.0
 
 
+def top_customers(groups: list[tuple[str, dict[int, float]]], base_year: int, n: int) -> tuple[set[str], float]:
+    """(merged keys of the top-N customers, the N-th largest positive base-year revenue): as the gt_top_n
+    formulas decide it, ties at the N-th place included."""
+    pos = sorted((v[base_year] for _, v in groups if v[base_year] > 0), reverse=True)
+    if n <= 0 or not pos:
+        return set(), 0.0
+    cut = pos[min(n, len(pos)) - 1]
+    return {k for k, v in groups if v[base_year] > 0 and v[base_year] >= cut}, cut
+
+
 def python_stats(customers: list[dict], years: list[int], threshold: float = 0.0, rule: str = "first_drop",
-                 override: float | None = None) -> dict:
+                 override: float | None = None, top_n: int | None = None) -> dict:
     groups = merged_groups(customers, years)
     m, T = len(years), threshold
     b = years[0]
@@ -367,11 +487,15 @@ def python_stats(customers: list[dict], years: list[int], threshold: float = 0.0
     new = {y: 0.0 for y in years[1:]}
     exist = {y: 0.0 for y in years[1:]}
     lost_rows: dict[str, int] = {}
+    n_top = (top_n_setting() if top_n is None else int(top_n)) if rule == "gt_top_n" else 0
+    top, cut = top_customers(groups, b, n_top)
     for key, v in groups:
         seq = [v[y] for y in years]
         for k in range(1, m):
-            if rule == "template":
+            if rule in ("template", "gt_top_n"):
                 hit = seq[0] > 0 and all(x > T for x in seq[1:k]) and all(x <= T for x in seq[k:])
+                if rule == "gt_top_n" and key in top:
+                    hit = False
             else:
                 hit = seq[0] > T and all(x > T for x in seq[1:k]) and seq[k] <= T
                 if hit and rule == "gt_next_year" and k < m - 1:
@@ -384,8 +508,12 @@ def python_stats(customers: list[dict], years: list[int], threshold: float = 0.0
             if seq[0] > 0:
                 exist[years[k]] += seq[k]
     total = {y: sum(v[y] for _, v in groups) for y in years}
-    att = {y: (0.0 if total[b] == 0 else lost[y] / total[b]) for y in years[1:]}
-    avg = sum(att.values()) / len(att)
+    top_rev = {y: sum(v[y] for k, v in groups if k in top) for y in years}
+    top_share = {y: (0.0 if total[y] == 0 else top_rev[y] / total[y]) for y in years}
+    denom = total[b] - top_rev[b]
+    att = {y: (0.0 if denom == 0 else lost[y] / denom) for y in years[1:]}
+    avg_others = sum(att.values()) / len(att)
+    avg = avg_others * (1 - top_share[years[-1]]) if rule == "gt_top_n" else avg_others
     rounded = _roundup(avg, 2)
     used = override if override is not None else rounded
     share = {y: (0.0 if total[y] == 0 else new[y] / total[y]) for y in years[1:]}
@@ -400,7 +528,9 @@ def python_stats(customers: list[dict], years: list[int], threshold: float = 0.0
             "new": new, "new_share": share, "new_share_avg": share_avg, "new_share_rounded": _roundup(share_avg, 2),
             "existing": exist_row, "existing_growth": growth,
             "existing_growth_avg": sum(growth.values()) / len(growth),
-            "lost_counts": lost_rows, "groups": len(groups)}
+            "lost_counts": lost_rows, "groups": len(groups),
+            "top_n": n_top, "top_customers": sorted(top), "top_cut": cut, "top_share": top_share,
+            "others_base": denom, "attrition_avg_others": avg_others}
 
 
 # ----------------------------------------------------------------------------- copying Data Entry's sheets
@@ -484,6 +614,10 @@ def read_overrides(path: Path) -> dict:
             b, c = ws.cell(r, 2).value, ws.cell(r, 3).value
             if b and c and not str(c).startswith("="):
                 out["merges"][str(b)] = str(c)
+        r = top_n_row(ws)
+        v = ws.cell(r, 4).value if r else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out["top_n"] = int(v)
     return out
 
 
@@ -557,14 +691,17 @@ def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
         old.close()
 
     # 4. Attrition and Inputs_v2
-    customers = wbin.get("customers") or []
+    customers, left_out = apply_exclusions(wbin.get("customers") or [], cr.get("exclusions"))
+    rep["excluded_customers"] = left_out
     years = [int(y) for y in wbin.get("years") or []]
     if customers and len(years) >= 2:
         n = size_for(len(customers))
-        lay = resize_attrition(wb, n, len(years), wbin.get("lost_rule") or lost_rule())
+        rule = wbin.get("lost_rule") or lost_rule()
+        lay = resize_attrition(wb, n, len(years), rule, wbin.get("top_n"))
         written = fill_attrition(wb, lay, customers, years[0], years, rep["copied_cells"])
-        rep["attrition"] = {"rows": n, "years": len(years), "values_written": written,
-                            "rule": wbin.get("lost_rule") or lost_rule()}
+        rep["attrition"] = {"rows": n, "years": len(years), "values_written": written, "rule": rule}
+        if rule == "gt_top_n":
+            rep["copied_cells"].append((SHEET, f"D{lay.total + TOP_N_ROW}"))
         sga = wbin.get("sga_share")
         if sga is not None:
             cell = wb[SGA_CELL[0]][SGA_CELL[1]]
@@ -770,10 +907,12 @@ def verify_model(path: Path, cr_state: dict, values: dict | None = None) -> dict
     years = [int(y) for y in wbin.get("years") or []]
     diffs: list[str] = []
     if len(years) >= 2:
-        n = size_for(len(wbin.get("customers") or []))
+        kept, _ = apply_exclusions(wbin.get("customers") or [], cr_state.get("exclusions"))
+        n = size_for(len(kept))
         ov = (cr_state.get("overrides") or {}).get("C145")
-        stats = python_stats(wbin["customers"], years, float((cr_state.get("overrides") or {}).get("C144") or 0),
-                             wbin.get("lost_rule") or "first_drop", float(ov) if isinstance(ov, (int, float)) else None)
+        stats = python_stats(kept, years, float((cr_state.get("overrides") or {}).get("C144") or 0),
+                             wbin.get("lost_rule") or "first_drop", float(ov) if isinstance(ov, (int, float)) else None,
+                             wbin.get("top_n"))
         diffs = compare_rates(workbook_rates(values, n, len(years)), stats, years)
     fwb = load_workbook(path)
     pend = pending_upstream(fwb, values, "CR")

@@ -16,6 +16,7 @@ from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.customer_contracts import sow
 from ppa.agents.customer_contracts.allocate import split_table, use_lone_total
 from ppa.agents.customer_contracts.match import canonical_names, match_customer
+from ppa.excel import attrition_cr
 from ppa.agents.customer_contracts.money import (
     currency_of, parse_rate_answer, sniff_currency, stated_rate, stub_benchmark, to_base, to_thousands,
     within_revenue,
@@ -176,6 +177,25 @@ class CustomerContractsAgent(Agent):
                     unmatched.append(row["customer"])
         else:
             notes.append("No customer list was available, so order-book names were not matched.")
+        # Customers the analyst left out of customer relationships (related party, not a customer) carry no
+        # backlog either: their amounts stay listed, their stub and later amounts are zeroed and kept aside.
+        gone = attrition_cr.excluded_names(
+            ((state.intangibles or {}).get("customer_relationships") or {}).get("exclusions"))
+        for row in rows:
+            reason = gone.get(str(row.get("matched_customer") or "").strip().casefold())
+            if not reason:
+                continue
+            row["excluded"] = reason
+            row["excluded_stub_amount"] = row.get("stub_amount")
+            row["excluded_beyond_stub_amount"] = row.get("beyond_stub_amount")
+            if row.get("stub_amount") is not None:
+                row["stub_amount"] = 0.0
+            if row.get("beyond_stub_amount") is not None:
+                row["beyond_stub_amount"] = 0.0
+            for line in row.get("lines") or []:
+                if line.get("stub_amount") is not None:
+                    line["excluded_stub_amount"] = line["stub_amount"]
+                    line["stub_amount"] = 0.0
         if unmatched:
             shown = ", ".join(unmatched[:15])
             questions.append(self._q(Q_MATCH, "intangibles.customer_contracts.rows", False,

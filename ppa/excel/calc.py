@@ -8,7 +8,7 @@ recalculation on load (fullCalcOnLoad), so the stored results only matter where 
 
 Scope: the formula shapes GT's FSA template and our links use: cell / range / cross-sheet references,
 + - * / ^ & and comparisons, SUM, SUMIF, SUMIFS, AVERAGE, MEDIAN, MAX, MIN, IFERROR, ABS, ROUND, and (for the
-Attrition sheet) IF, AND, OR, COUNTIF, ROUNDUP, ROUNDDOWN, INDEX, MATCH (exact) and SUMPRODUCT. A formula
+Attrition sheet) IF, AND, OR, COUNTIF, ROUNDUP, ROUNDDOWN, INDEX, MATCH (exact), SUMPRODUCT and LARGE. A formula
 outside that scope, or inside a circular chain (CR's tax amortisation block), is left without a cached value
 (Excel computes it as before); nothing is guessed.
 """
@@ -350,6 +350,12 @@ class Calc:
                     p *= float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
                 total += p
             return total
+        if name == "LARGE":
+            nums = sorted(self._numbers(args[:1]), reverse=True)
+            k = int(_num(self._scalar(args[1])))
+            if not 1 <= k <= len(nums):
+                raise XlError("#NUM!")
+            return nums[k - 1]
         if name in ("SUM", "AVERAGE", "MEDIAN", "MAX", "MIN"):
             nums = self._numbers(args)
             if name == "SUM":
