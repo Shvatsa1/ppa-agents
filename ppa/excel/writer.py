@@ -282,7 +282,8 @@ def build_default_template(path: Path, periods: list[str], target: str, unit: st
 # ----------------------------------------------------------------------------- main entry
 MASTER_SHEET = "Master Data"
 MASTER_FIRST_ROW = 7
-MASTER_LAST_ROW = 2000          # SUMIFS ranges stop here
+MASTER_LAST_ROW = 2000
+FACE_TOTAL = "Face total"       # a face line broken down by its note: the FSA sheets add up the note lines, not this          # SUMIFS ranges stop here
 _YEAR_CHAIN = re.compile(r"^=\s*\$?([A-Z]{1,3})\$?(\d+)\s*\+\s*1\s*$")
 
 
@@ -506,8 +507,10 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
                     report.skipped_formula.append(ref)
                     continue
                 mcol = get_column_letter(col_of_period[p])
+                lvl = get_column_letter(len(periods) + 8)          # Master Data's Level column, after Review
                 cell.value = (f"=SUMIFS('{md.title}'!${mcol}${MASTER_FIRST_ROW}:${mcol}${MASTER_LAST_ROW},"
-                              f"'{md.title}'!$E${MASTER_FIRST_ROW}:$E${MASTER_LAST_ROW},\"{keys[li.id]}\")")
+                              f"'{md.title}'!$E${MASTER_FIRST_ROW}:$E${MASTER_LAST_ROW},\"{keys[li.id]}\","
+                              f"'{md.title}'!${lvl}${MASTER_FIRST_ROW}:${lvl}${MASTER_LAST_ROW},\"<>{FACE_TOTAL}\")")
                 if tpl is None:
                     cell.number_format = NUM_FMT
                 report.written += 1
@@ -833,15 +836,9 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
     ws["A1"] = "Master Data: client line items feeding FSA-PL and FSA -BS"
     ws["A1"].font = Font(bold=True, size=13)
     ws["A2"] = f"{state.deal.target or state.deal.name} · figures in {unit} · expenses shown as positive numbers"
-    ws["A3"] = ("The FSA input cells add up this sheet by the 'FSA line' column (SUMIFS). To move a line to another "
-                "FSA row, change its FSA line; leave it blank to exclude it. Grey rows are client totals and "
-                "lines not used (shown for completeness)."
-                + (" Green figures are links to the client tabs (C1, C2, ...); blue figures are typed." if clients.tabs else ""))
-    ws["A3"].alignment = Alignment(wrap_text=True, vertical="top")
-    ws.merge_cells(start_row=3, start_column=1, end_row=4, end_column=10)
     _issue_notes(ws, state)
     head = ["#", "Statement", "Client line item", "Heading in client file", "FSA line"] + \
-           [_fy_head(p) for p in periods] + ["Source", "Review"]
+           [_fy_head(p) for p in periods] + ["Source", "Review", "Level"]
     hr = MASTER_FIRST_ROW - 1
     for i, h in enumerate(head, 1):
         c = ws.cell(row=hr, column=i, value=h)
@@ -867,7 +864,7 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
             parts = (m.get("parts") or {}).get(p) or []
             own_unit = m.get("role") == "reference" and not m.get("gap_of")
             t = {"ref": c.coordinate, "label": m["label"], "period": p, "fid": m.get("fsa_id"),
-                 "fsa": ws.cell(row=r, column=5).value or {"total": "(client total, check only)", "split": "(split into its note)",
+                 "fsa": ws.cell(row=r, column=5).value or {"total": "(client total, check only)", "split": "(check only)",
                                                            "reference": "(reference)"}.get(m.get("role"), "(not used)"),
                  "client": [], "read": round(v, 6), "status": "linked", "why": ""}
             trace.append(t)
@@ -889,6 +886,7 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
                 t["read"] = None if state.figure_edits else t["read"]
         ws.cell(row=r, column=src_col, value=m.get("sources") or None)
         ws.cell(row=r, column=rev_col, value=m.get("review") or None)
+        ws.cell(row=r, column=rev_col + 1, value=m.get("level") or None)
         for i in range(len(periods) if clients.tabs else 0):
             c = ws.cell(row=r, column=6 + i)
             if c.value is not None:
@@ -900,7 +898,7 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
         elif m.get("review"):
             ws.cell(row=r, column=rev_col).fill = flag
     # dropdown of FSA lines (list kept in a hidden column of this sheet)
-    lc = rev_col + 3
+    lc = rev_col + 4
     lcl = get_column_letter(lc)
     for i, text in enumerate(keys.values(), 1):
         ws.cell(row=i, column=lc, value=text)
@@ -909,11 +907,11 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
     dv.error, dv.errorTitle = "Pick an FSA line from the list (or leave blank).", "FSA line"
     ws.add_data_validation(dv)
     dv.add(f"E{MASTER_FIRST_ROW}:E{MASTER_LAST_ROW}")
-    widths = [5, 9, 46, 28, 34] + [12] * len(periods) + [40, 70]
+    widths = [5, 9, 46, 28, 34] + [12] * len(periods) + [40, 40, 11]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = ws.cell(row=MASTER_FIRST_ROW, column=6)
-    ws.auto_filter.ref = f"A{hr}:{get_column_letter(rev_col)}{hr + max(len(masters), 1)}"
+    ws.auto_filter.ref = f"A{hr}:{get_column_letter(rev_col + 1)}{hr + max(len(masters), 1)}"
     return ws
 
 

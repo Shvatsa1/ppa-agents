@@ -810,7 +810,10 @@ class DataEntryAgent(Agent):
             if use != "use":
                 notes.append(f"{t.where}: not used: {why}.")
                 continue
-            if what in ("pnl", "bs") and t.classification not in ("projections", "notes", what):
+            if what == "notes" and r.reading.confidence in ("high", "medium"):
+                # notes break face lines down; they are never statements of their own, whatever their rows look like
+                t.classification, t.classification_confidence = "notes", r.reading.confidence
+            elif what in ("pnl", "bs") and t.classification not in ("projections", "notes", what):
                 t.classification, t.classification_confidence = what, r.reading.confidence
             elif what in ("segments", "cashflow") and t.classification in ("pnl", "bs", "other"):
                 t.classification = what
@@ -1199,7 +1202,7 @@ class DataEntryAgent(Agent):
                     r["sources"].append(w)
                 d = row_map.get(row.key)
                 if conf == "low" or (d and d.confidence == "low"):
-                    msg = "Check the FSA line: " + ((d.reasoning or "low-confidence mapping") if d else "low confidence")
+                    msg = "Check the FSA line."
                     if msg not in r["review"]:
                         r["review"].append(msg)
                 if li.writes_to:
@@ -1209,6 +1212,12 @@ class DataEntryAgent(Agent):
                 used_keys.add(getattr(row, "key", ""))
 
         out = [rows[k] for k in order]
+        # the level of each line: a note line is the smallest level and is what the FSA sheets add up; a face
+        # line broken down by its note is shown for the check only; a face line with no note is used as it is
+        note_keys = {sb.key for plan in splits.values() for sb, _ in plan["subs"]}
+        note_labels = {mapper.normalise_label(segments.clean(sb.label)) for plan in splits.values() for sb, _ in plan["subs"]}
+        for r in out:
+            r["level"] = "Note" if mapper.normalise_label(segments.clean(r["label"])) in note_labels else "Face"
         # client lines that feed no FSA line: totals (check only), split face lines, ignored / unmapped lines
         kept_flag = {v["face_key"]: v["review"] for v in split_views if v.get("review")}
         split_keys = {k for k, plan in splits.items() if plan["ok"]}
@@ -1246,21 +1255,23 @@ class DataEntryAgent(Agent):
                     continue
                 li = by_id.get(d.fsa_id) if d and d.fsa_id else None
                 if row.key in split_keys:
-                    role, why = "split", "Shown through its note breakdown (lines above)."
+                    role, why = "split", ""
                 elif li and li.is_subtotal:
-                    role, why = "total", f"Client total; GT's sheet computes {li.label}."
+                    role, why = "total", "Check only."
                 elif d and d.fsa_id == mapper.IGNORE:
-                    role, why = "unused", "Ignored: " + (d.reasoning or "not a financial line item.")
+                    role, why = "unused", "Not used."
                 elif reconcile.TOTAL_LABEL.match(row.label) or reconcile.RESULT_LABEL.match(row.label):
-                    role, why = "total", "Client total / result line (check only)."
+                    role, why = "total", "Check only."
                 else:
-                    role, why = "unused", "Not mapped to an FSA line: " + ((d.reasoning if d else "") or "choose one.")
+                    role, why = "unused", "Choose an FSA line."
                 review = [why]
                 if row.key in src_fail:
                     review.append(f"Client total does not equal the lines above it ({', '.join(src_fail[row.key])}).")
-                out.append({"statement": stmt, "fsa_id": None, "label": row.label, "heading": row.heading or "",
-                            "sources": [f"{t.where}"], "review": review, "values": vals, "parts": parts,
-                            "role": role})
+                out.append({"statement": stmt, "fsa_id": d.fsa_id if role == "split" and li else None,
+                            "label": row.label, "heading": row.heading or "",
+                            "sources": [f"{t.where}"], "review": [x for x in review if x], "values": vals, "parts": parts,
+                            "role": role, "level": "Face total" if role == "split" else
+                            ("Note" if row.key in note_keys else "Face")})
         for r in out:
             r["review"] = " ".join(r["review"])
             r["sources"] = "; ".join(r["sources"])
@@ -1869,72 +1880,100 @@ class DataEntryAgent(Agent):
             return [reused[i] for i in range(len(rows))]
         pending_indexes = [i for i in range(len(rows)) if i not in reused]
         pending_rows = [rows[i] for i in pending_indexes]
-        lines = []
-        for i, r in enumerate(pending_rows, 1):
+        def describe(r):
             vals = ", ".join(f"{p}={v:,.1f}" for p, v in list(r.values.items())[:3])
             head = r.heading or "—"
             sec = getattr(r, "section", "")
             if sec and sec != r.heading:
                 head = f"{sec} › {head}"
-            lines.append(f"{r.label} | heading: {head} | before: {r.prev_label or '—'} | "
-                         f"after: {r.next_label or '—'} | {vals}")
-        content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)}; "
-                   f"unit: {t.unit_evidence or t.unit or 'not stated'})\nTitle: {t.title[:200]}\n"
-                   + (f"Column headings: {t.heads[:400]}\n" if t.heads else "")
-                   + (f"Whose figures: {t.owner}\n" if t.owner else "") + "\n"
-                   + (f"{context}\n\n" if context else "") +
-                   f"Canonical list:\n{canon}\n\n"
-                   + self._schedule_context(t, rows, allowed_ids)
-                   + "Source rows to map:\n" + "\n".join(lines)
-                   + (f"\n\nThe whole table, in order, for context only:\n{outline}" if outline else ""))
-        fallback = [("unmapped", "low", "Not matched by synonyms; model unavailable.", "none") for _ in pending_rows]
+            return (f"{r.label} | heading: {head} | before: {r.prev_label or '—'} | "
+                    f"after: {r.next_label or '—'} | {vals}")
+
+        def ask(batch: list[int]) -> str:
+            return (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)}; "
+                    f"unit: {t.unit_evidence or t.unit or 'not stated'})\nTitle: {t.title[:200]}\n"
+                    + (f"Column headings: {t.heads[:400]}\n" if t.heads else "")
+                    + (f"Whose figures: {t.owner}\n" if t.owner else "") + "\n"
+                    + (f"{context}\n\n" if context else "") +
+                    f"Canonical list:\n{canon}\n\n"
+                    + self._schedule_context(t, [pending_rows[k] for k in batch], allowed_ids)
+                    + "Source rows to map:\n"
+                    + "\n".join(f"#{n} | {describe(pending_rows[k])}" for n, k in enumerate(batch, 1))
+                    + (f"\n\nThe whole table, in order, for context only:\n{outline}" if outline else ""))
+
+        def pair(batch: list[int], answers) -> dict[int, object]:
+            """Answers back to rows. An answer counts only when its number and its label both name the same row
+            sent; an answer whose label names another row of the batch is moved to that row. A shifted or
+            renumbered reply can therefore never land on the wrong row: what cannot be paired is left out."""
+            norm = mapper.normalise_label
+            by_label: dict[str, list[int]] = defaultdict(list)
+            for n, k in enumerate(batch, 1):
+                by_label[norm(pending_rows[k].label)].append(n)
+            got: dict[int, object] = {}
+            for m in answers:
+                lab = norm(m.label or "")
+                if 1 <= m.row <= len(batch) and norm(pending_rows[batch[m.row - 1]].label) == lab:
+                    n = m.row
+                elif len(by_label.get(lab, [])) == 1:
+                    n = by_label[lab][0]
+                else:
+                    continue
+                got.setdefault(batch[n - 1], m)
+            return got
+
+        fallback = [("unmapped", "low", "", "none") for _ in pending_rows]
         valid_for_store = [False] * len(pending_rows)
         if ctx.llm is None:
             result = fallback
         else:
-            self._model_calls = getattr(self, "_model_calls", 0) + 1
-            try:
-                res = ctx.llm.complete(LLMRequest(
-                    agent=self.name, purpose=f"map {len(pending_rows)} rows · {t.where}", role="mapping",
-                    system_prompt_file=PROMPT, user_content=content, schema=MappingBatch,
-                    cwd=ctx.llm_dir(self.name, re.sub(r"[^A-Za-z0-9]+", "_", t.where)[:60])))
-            except PolicyDenied as exc:
-                notes.append(f"Model call blocked by policy for {t.where}: {exc}. Rows left for the analyst.")
-                result = fallback
-            except LLMError as exc:
-                notes.append(f"Model unavailable for {t.where} ({exc}). Rows left for the analyst.")
-                if not hasattr(self, "_model_failures"):
-                    self._model_failures = []
-                self._model_failures.append((t.where, str(exc)[:200]))
-                result = fallback
-            else:
-                if res.data.table_is == "not_a_statement" and allowed_ids is None:
+            valid = {li.id for li in allowed}
+            answered: dict[int, object] = {}
+            todo = list(range(len(pending_rows)))
+            for attempt in range(2):           # rows not paired on the first reply are asked once more
+                if not todo:
+                    break
+                self._model_calls = getattr(self, "_model_calls", 0) + 1
+                try:
+                    res = ctx.llm.complete(LLMRequest(
+                        agent=self.name, purpose=f"map {len(todo)} rows · {t.where}", role="mapping",
+                        system_prompt_file=PROMPT, user_content=ask(todo), schema=MappingBatch,
+                        cwd=ctx.llm_dir(self.name, re.sub(r"[^A-Za-z0-9]+", "_", t.where)[:60])))
+                except PolicyDenied as exc:
+                    notes.append(f"Model call blocked by policy for {t.where}: {exc}. Rows left for the analyst.")
+                    break
+                except LLMError as exc:
+                    notes.append(f"Model unavailable for {t.where} ({exc}). Rows left for the analyst.")
+                    if not hasattr(self, "_model_failures"):
+                        self._model_failures = []
+                    self._model_failures.append((t.where, str(exc)[:200]))
+                    break
+                if attempt == 0 and res.data.table_is == "not_a_statement" and allowed_ids is None:
                     self._rejected.add(t.where)
-                valid = {li.id for li in allowed}
-                by_row = {m.row: m for m in res.data.mappings}
-                result = []
-                for i, _ in enumerate(pending_rows, 1):
-                    m = by_row.get(i)
-                    if m is None:
-                        result.append(("unmapped", "low", "Model returned no mapping for this row.", "llm"))
-                    elif m.fsa_id in valid or m.fsa_id in ("unmapped", mapper.IGNORE):
-                        result.append((m.fsa_id, m.confidence, m.reasoning, "llm"))
-                        valid_for_store[i - 1] = True
-                    else:
-                        result.append(("unmapped", "low", f"Model suggested unknown id '{m.fsa_id}'.", "llm"))
-                # Only validated model answers are persisted. Missing/invalid responses remain eligible next run.
-                for row, key, answer, valid_answer in zip(pending_rows, [keys[i] for i in pending_indexes], result, valid_for_store):
-                    fid, conf, why, method = answer
-                    if valid_answer and method == "llm":
-                        saved[key] = {"fsa_id": fid, "confidence": conf, "reasoning": why}
-                if len(saved) and any(method == "llm" for _, _, _, method in result):
-                    try:
-                        store_path.parent.mkdir(parents=True, exist_ok=True)
-                        temp = store_path.with_suffix(".tmp")
-                        temp.write_text(json.dumps(saved, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-                        temp.replace(store_path)
-                    except OSError:
-                        pass
+                answered.update(pair(todo, res.data.mappings))
+                todo = [k for k in todo if k not in answered]
+            result = []
+            for k in range(len(pending_rows)):
+                m = answered.get(k)
+                if m is None:
+                    result.append(("unmapped", "low", "", "llm" if answered else "none"))
+                elif m.fsa_id in valid or m.fsa_id in ("unmapped", mapper.IGNORE):
+                    result.append((m.fsa_id, m.confidence, "", "llm"))
+                    valid_for_store[k] = True
+                else:
+                    result.append(("unmapped", "low", "", "llm"))
+            # Only validated model answers are persisted. Missing/invalid responses remain eligible next run.
+            for row, key, answer, valid_answer in zip(pending_rows, [keys[i] for i in pending_indexes], result, valid_for_store):
+                fid, conf, why, method = answer
+                if valid_answer and method == "llm":
+                    saved[key] = {"fsa_id": fid, "confidence": conf, "reasoning": why}
+            if len(saved) and any(method == "llm" for _, _, _, method in result):
+                try:
+                    store_path.parent.mkdir(parents=True, exist_ok=True)
+                    temp = store_path.with_suffix(".tmp")
+                    temp.write_text(json.dumps(saved, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+                    temp.replace(store_path)
+                except OSError:
+                    pass
         mapped = dict(reused)
         for i, item in zip(pending_indexes, result):
             mapped[i] = item

@@ -6,17 +6,15 @@ several of those, so the Data Entry agent uses the note lines instead of the fac
 note lines add up to the face amount (checked here, in Python). The model never adds anything up.
 
 Finding notes: tables classified "notes" (a sheet named Notes/Schedules, or a table whose headings are
-"Note 12 ..."). Rows are grouped by the heading they sit under. Linking a note to a face line: by note
-number (a "Note" column or "(Note 12)" in the label), else by the note's title matching the face label.
+"Note 12 ..."). Rows are grouped by the heading they sit under. Linking a note to a face line: by the
+note number printed against it only.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
-from rapidfuzz import fuzz
 
-from ppa.intake import mapper
 from ppa.intake.reconcile import TOTAL_LABEL
 from ppa.intake.tables import SourceRow, SourceTable
 
@@ -131,46 +129,31 @@ def _split_at_totals(t: SourceTable, rows: list[SourceRow], num, title) -> list[
 
 
 def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[str, NoteBlock]:
-    """face row key -> the note block that breaks it down. By note number (a "Note" column or "(Note 12)"
-    in the label), else by the note's title matching the face label. Where one note holds several
-    breakdowns (non-current and current), the one whose total equals the face amount is used; with none
-    equal, a note with a single breakdown is still linked (and flagged when it does not add up)."""
+    """face row key -> the note block that breaks it down, by the note number printed against the face line
+    (a "Note" column or "(Note 12)" in the label). A face line with no note number has no note: it is never
+    linked by title or by amount. Where the numbered note holds several breakdowns (non-current and current),
+    the one whose total equals the face amount is used; a note with a single breakdown is linked as it is
+    (and flagged when it does not add up)."""
     by_num: dict[str, list[NoteBlock]] = {}
     for b in note_blocks:
         if b.number:
             by_num.setdefault(b.number, []).append(b)
     out: dict[str, NoteBlock] = {}
     used: set[int] = set()
-    face_files = {t.file for t in face_tables}
     for t in face_tables:
         for row in t.rows:
-            if row.note and not re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", row.note.strip()):
-                continue      # "6 (ii)" / "3 & 32": only part of a note, or several notes; keep the face amount
-            explicit = bool(row.note and re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", row.note.strip()))
-            cands = by_num.get((row.note or "").strip(), [])
-            if not cands and not explicit:
-                n = mapper.normalise_label(row.label)
-                cands = [b for b in note_blocks if n and (mapper.normalise_label(b.title) == n or
-                         fuzz.token_sort_ratio(mapper.normalise_label(b.title), n) >= 92)]
-            if explicit and not cands:
-                continue
-            cands = [b for b in cands if id(b) not in used]
+            num = (row.note or "").strip()
+            if not re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", num):
+                continue      # no note number, or "6 (ii)" / "3 & 32": keep the face amount
+            cands = [b for b in by_num.get(num, []) if id(b) not in used and b.table.file == t.file]
             cands = [b for b in cands if b.total] or cands     # the note's main table ends in its total
-            same_file = [b for b in cands if b.table.file == t.file]   # a note explains its own document
-            if not same_file:
-                # notes filed separately from the statements: only a note whose total is this very amount.
-                # A note inside another set of statements (next year's annual report) explains those
-                # statements, even where its comparative column equals this one: it is never borrowed.
-                equal = [b for b in cands if b.table.file not in face_files and _same_amount(b, row)]
-                if equal:
-                    out[row.key] = equal[0]
-                    used.add(id(equal[0]))
+            if not cands:
                 continue
-            equal = [b for b in same_file if _same_amount(b, row)]
+            equal = [b for b in cands if _same_amount(b, row)]
             if equal:
                 b = equal[0]
-            elif len({(b.table.file, b.heading) for b in same_file}) == 1 and len(same_file) == 1:
-                b = same_file[0]
+            elif len(cands) == 1:
+                b = cands[0]
             else:
                 continue
             out[row.key] = b

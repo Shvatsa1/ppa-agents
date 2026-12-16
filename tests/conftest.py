@@ -65,7 +65,7 @@ def _mapping_reply(req):
     out = []
     for n, label in rows:
         fid, conf = MAPPING_ANSWERS.get(label.strip().lower(), ("unmapped", "low"))
-        out.append({"row": int(n), "fsa_id": fid, "confidence": conf, "reasoning": "recorded answer"})
+        out.append({"row": int(n), "label": label.strip(), "fsa_id": fid, "confidence": conf})
     return {"mappings": out}
 
 

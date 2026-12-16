@@ -745,10 +745,10 @@ _PDF_NUM = re.compile(r"\(?-?\d[\d,]*(?:\.\d+)?\)?|(?<=\s)[-–—](?=\s|$)")
 _PDF_FOOTER = re.compile(r"accompanying notes|^\s*as per our report|^\s*for and on behalf of|"
                          r"firm registration no|\bDIN\b|^\s*(?:place|date)\s*:", re.I)
 _PDF_SEGMENT = re.compile(r"segment[- ]?wise|segment information|segment revenue|revenue by segment", re.I)
-_PDF_NOTES_PAGE = re.compile(r"notes (?:forming part of|to) (?:the )?(?:standalone |consolidated )?"
-                             r"(?:financial statements|accounts)", re.I)
+_PDF_NOTES_PAGE = re.compile(r"notes (?:forming part of|to) (?:the )?(?:(?:interim|condensed|abridged|unaudited|special purpose|standalone|consolidated|separate)\s+)*"
+                             r"(?:interim )?(?:financial statements|financial information|accounts)", re.I)
 # a statement's own title line (not a phrase inside a note, e.g. "fair value through profit and loss")
-_PDF_TITLE = re.compile(r"^\s*(?:standalone |consolidated )?(?:balance sheet|statement of (?:profit|cash|changes)|"
+_PDF_TITLE = re.compile(r"^\s*(?:(?:interim|condensed|abridged|unaudited|special purpose|standalone|consolidated|separate)\s+)*(?:balance sheet|statement of (?:profit|cash|changes)|"
                         r"profit (?:and|&) loss|cash flow statement)[^.]{0,60}$", re.I)
 # "(Cont.)", "(contd.)", "(continued)" after a statement's title: the statement runs on from the page before
 _PDF_CONT = re.compile(r"\(\s*cont(?:d|inued)?\.?\s*\)", re.I)
@@ -1149,7 +1149,11 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                         nums = nums[:len(nums) - len(labels)]
                         nums = [m for m in nums if m.start() < mref_list.start() + 1] + tail
                 multi = len(nums) - len(labels) >= 2     # e.g. quarter columns before the year columns
-                if multi:
+                # one figure more than the columns read: a figure column without its own heading, not a note
+                # number (a note number is a small integer or a dotted reference such as 2.21)
+                extra = (len(nums) - len(labels) == 1 and not re.fullmatch(
+                    r"\d{1,2}(?:\.\d{1,2}){0,3}", nums[-len(labels) - 1].group(0).strip()))
+                if multi or extra:
                     label = re.sub(r"(?:\s+(?:\(?-?[\d,]+(?:\.\d+)?\)?|[-–—]))+$", "", label).strip(" .:")
                 if is_notes and not label and not multi and note_heading:
                     # an unlabelled figure line in a note is the total of the lines above it (a sub-total when

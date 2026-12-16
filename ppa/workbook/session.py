@@ -231,7 +231,7 @@ class Case:
         if sheet == MASTER:
             head = ws.cell(MASTER_FIRST - 1, col).value
             return (row >= MASTER_FIRST and ws.cell(row, 1).value is not None and 5 <= col
-                    and isinstance(head, str) and head not in ("Source", "Review"))
+                    and isinstance(head, str) and head not in ("Source", "Review", "Level"))
         if row in self.added.get(sheet, ()) or col in self.added_cols.get(sheet, ()):
             return True
         if is_formula(raw):

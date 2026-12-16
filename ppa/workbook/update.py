@@ -133,7 +133,7 @@ def _lines(case: Case) -> dict[tuple, dict]:
         return {}
     ws, out, seen = case.wb[MASTER], {}, {}
     heads = {c: str(ws.cell(MASTER_FIRST - 1, c).value) for c in range(5, ws.max_column + 1)
-             if ws.cell(MASTER_FIRST - 1, c).value not in (None, "Source", "Review")}
+             if ws.cell(MASTER_FIRST - 1, c).value not in (None, "Source", "Review", "Level")}
     for r in range(MASTER_FIRST, ws.max_row + 1):
         key = tuple(case.line_key(r))
         if key[1]:
