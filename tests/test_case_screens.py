@@ -6,8 +6,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 from app import case_view
-from app.routes import case
+from app.routes import api, case
 from app.web import APP_DIR
+from ppa.config import ROOT
 from ppa.state import store
 from ppa.state.models import AgentState, CheckResult, DealMeta, DealState, MappingDecision, SourceRef
 
@@ -67,10 +68,10 @@ def client_with_fake(tmp_path):
 
 def test_routes_render_files_workbook_agents_and_old_case(tmp_path):
     client, _, deal = client_with_fake(tmp_path)
-    assert "Build workbook" in client.get(f"/deals/{deal}").text
-    page = client.get(f"/deals/{deal}?view=workbook")
-    assert page.status_code == 200 and 'id="grid"' in page.text and "Needs attention" in page.text
-    assert client.get(f"/deals/{deal}?view=agents").status_code == 200
+    for address in ("/", f"/deals/{deal}", f"/deals/{deal}?view=workbook", f"/deals/{deal}?view=agents"):
+        page = client.get(address)
+        assert page.status_code == 200 and "ui/screens.js" in page.text and "ui/screens.css" in page.text
+    assert (APP_DIR / "static" / "ui" / "screens.js").is_file()
     assert client.get(f"/deals/{deal}/old").status_code == 200
     assert client.get("/deals/missing").status_code == 404
 
@@ -83,32 +84,29 @@ def test_generated_workbook_fake_refuses_formula_and_accepts_input(tmp_path):
     client.post(f"/deals/{deal}/workbook/edit", json={"sheet": "Summary", "cell": "B1", "value": 125})
     assert load_workbook(path)["Summary"]["B1"].value == 125
 
-def test_status_text_and_empty_dcf_value():
-    assert [case_view.status_label(x) for x in ("not_run", "queued", "running", "done", "error")] == [
-        "Not run", "Waiting", "Reading", "Done", "Could not finish"]
+def test_empty_dcf_value():
     from app.results import dcf
     class Example: dcf = {"readback": {}}
     assert next(f for f in dcf(Example())["figures"] if f["label"] == "IRR")["text"] == "Not set"
 
-def test_pane_never_claims_pass_when_checks_are_missing_or_fail():
-    from app.case_view import attention_view
+def test_pane_lists_failed_checks_by_cause():
     example = DealState(deal=DealMeta(id="pane-check", name="Example"))
-    view = attention_view(example)
-    assert view["nothing_to_fix"] and not view["all_pass"]
-    example.financials.checks = [CheckResult(id="bs:FY24A", name="Balance sheet balances",
-        period="FY24A", status="fail", message="Balance sheet is out of balance.")]
-    view = attention_view(example)
-    assert len(view["fixes"]) == 1 and not view["all_pass"]
+    assert case_view.attention(example)["fixes"] == []
+    example.financials.checks = [CheckResult(id=f"bs:{year}", name="Balance sheet balances",
+        period=year, status="fail", message="Balance sheet is out of balance.") for year in ("FY23A", "FY24A")]
+    fixes = case_view.attention(example)["fixes"]
+    assert [x["name"] for x in fixes] == ["Balance sheet does not balance"]
+    assert case_view.attention(example, {fixes[0]["key"]: {"action": "keep", "reason": "Agreed"}})["fixes"] == []
 
 def test_rendered_copy_has_no_internal_terms():
-    paths = [APP_DIR / "templates" / "case.html", *sorted((APP_DIR / "templates" / "case").glob("*.html")),
-             APP_DIR / "templates" / "deals.html", APP_DIR / "static" / "workbook.js"]
-    source = "\n".join(p.read_text(encoding="utf-8") for p in paths)
-    fragments = re.findall(r">([^<>]+)<|textContent\s*=\s*['\"]([^'\"]+)", source)
-    copy = " ".join(a or b for a, b in fragments)
-    assert not re.search(r"\b(spec|override|state|blocked|pending|data_entry|spa_reader|customer_relationships|"
-                         r"contributory_assets|consideration_fv|customer_contracts)\b", copy, re.I)
-    assert not re.search(r"\b(workbook\.js|workbook\.css|univer\.js|univer\.css|case\.html)\b", source, re.I)
+    """Words between tags, and quoted sentences, in every screen."""
+    source = "\n".join(re.sub(r"/\*.*?\*/|(?<!:)//[^\n]*", "", p.read_text(encoding="utf-8"), flags=re.S)
+                       for p in sorted((ROOT / "ui" / "src").glob("*.js*")))
+    copy = " | ".join([*re.findall(r">([^<>{}=;]*[A-Za-z][^<>{}=;]*)<", source),
+                       *re.findall(r"['\"`]([A-Z][^'\"`\n]* [^'\"`\n]*)['\"`]", source)])
+    assert "Needs attention" in copy
+    assert not re.search(r"\b(spec|override|blocked|pending|data_entry|spa_reader|customer_relationships|backend|server|"
+                         r"json|contributory_assets|consideration_fv|customer_contracts|\w+\.(?:py|jsx?|css|json))\b", copy, re.I)
 
 def test_confirming_a_line_is_remembered_without_starting_a_build(tmp_path):
     deal_id = "mapping-screen"
@@ -117,9 +115,9 @@ def test_confirming_a_line_is_remembered_without_starting_a_build(tmp_path):
         saved.mapping_log.append(MappingDecision(id="row-1", source=SourceRef(file="report.pdf", page=4),
             source_label="Service revenue", fsa_id="revenue_from_operations", method="llm", confidence="medium"))
     client = TestClient(FastAPI())
-    client.app.include_router(case.router)
-    result = client.post(f"/deals/{deal_id}/mappings/row-1/confirm")
-    assert result.status_code == 200 and result.json() == {"ok": True}
+    client.app.include_router(api.router)
+    result = client.post(f"/api/deals/{deal_id}/lines/confirm", json={"ids": ["row-1"]})
+    assert result.status_code == 200 and result.json() == {"confirmed": 1}
     updated = store.load(deal_id).mapping_log[0]
     assert updated.confidence == "high" and updated.status == "overridden"
     from ppa.intake.mapper import client_memory_path, load_client_memory

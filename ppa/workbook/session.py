@@ -13,7 +13,7 @@ from openpyxl.formula.translate import Translator
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
-from ppa.excel import calc
+from ppa.excel import calc, look
 from ppa.excel.ownership import OWNERSHIP
 from ppa.workbook import rows, store
 
@@ -71,7 +71,7 @@ def parse(value, cell, formulas: bool = False):
     if re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", number.rstrip("%")):
         n = float(number.rstrip("%")) * (-1 if negative else 1)
         if percent or "%" in (cell.number_format or ""):
-            n = round(n / 100, 12)
+            n = round(n / 100, 12) if percent or abs(n) >= 1 else n     # 15, 15% and 0.15 are all 15%
         return int(n) if n == int(n) and abs(n) < 1e15 else n
     for pattern in DATES:
         try:
@@ -87,6 +87,7 @@ class Case:
     def __init__(self, deal_id: str, base=None, records: list[dict] | None = None):
         self.deal_id = deal_id
         self.wb = load_workbook(base or store.folder(deal_id) / "base.xlsx")
+        look.dress(self.wb)
         self.inputs = store.read(deal_id, "base_inputs.json", {}) or {}
         self.records = store.log(deal_id) if records is None else records
         self.first: dict[int, tuple] = {}              # id(cell) -> (cell, value in the base, edit that changed it)

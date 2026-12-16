@@ -33,7 +33,7 @@ from ppa.intake.periods import parse_period
 from ppa.state.models import DealState
 
 NUM_FMT = '#,##0.0;(#,##0.0);"-"'
-HEAD_FILL = PatternFill("solid", fgColor="4F2D7F")
+HEAD_FILL = PatternFill("solid", fgColor="000000")
 HEAD_FONT = Font(bold=True, color="FFFFFF")
 SHEET_NAMES = {"pnl": "FSA-PL", "bs": "FSA -BS"}     # GT's sheet names
 BAND_FILL = PatternFill("solid", fgColor="000000")      # GT's black header band

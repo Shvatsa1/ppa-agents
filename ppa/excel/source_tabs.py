@@ -82,7 +82,7 @@ class SourceTabs:
                 r += 1
             ws.column_dimensions["A"].width = 48; ws.column_dimensions["B"].width = 12
             for col in range(3, page_col + 1): ws.column_dimensions[get_column_letter(col)].width = 16
-            for cell in ws[header]: cell.font = Font(bold=True); cell.fill = PatternFill("solid", fgColor="D9EAF7")
+            for cell in ws[header]: cell.font = Font(bold=True, color="FFFFFF"); cell.fill = PatternFill("solid", fgColor="000000")
         self.workbook._sheets.remove(divider)
         self.workbook._sheets.insert(index, divider)
 

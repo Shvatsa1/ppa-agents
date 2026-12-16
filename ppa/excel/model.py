@@ -11,7 +11,7 @@ from datetime import date, datetime
 from openpyxl import load_workbook
 
 from ppa.agents.registry import all_agents
-from ppa.excel import attrition_cr
+from ppa.excel import attrition_cr, look
 from ppa.excel.contributions import CellWrite, apply, excel_serial, pending_inputs
 from ppa.state import store
 from ppa.state.models import DealState
@@ -144,6 +144,7 @@ def assemble(state: DealState, upload_dir, *, include_attrition: bool | None = N
         state, upload_dir, de_out, include_attrition=include_attrition)
     _contribute(state, wb, rep, attrition_cr.model_template(state, upload_dir))
     _calculation_settings(wb)
+    look.dress(wb)
     wb.assemble_report = rep
     return wb
 

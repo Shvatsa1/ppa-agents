@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from openpyxl import load_workbook
 from openpyxl.utils.cell import coordinate_to_tuple
 
+from ppa.excel import look
 from ppa.state import store as deals
 from ppa.workbook import changes, store, update, view
 from ppa.workbook.session import MASTER, MASTER_FIRST, Case, EditRefused, from_json, get, is_formula, keep
@@ -48,6 +49,7 @@ def _guarded(deal_id: str, work):
 
 
 def _may_edit(deal_id: str, user: str) -> None:
+    _first_build_over(deal_id)
     holder = store.editor(deal_id)
     if holder and holder != user:
         raise Busy(f"Being edited by {holder}.")
@@ -56,8 +58,21 @@ def _may_edit(deal_id: str, user: str) -> None:
     store.take_lock(deal_id, user)
 
 
+def _first_build_over(deal_id: str) -> None:
+    """Agents fill the workbook during the first run; it can be edited once that run ends, however it ended."""
+    from ppa.orchestrator import runner
+    if not store.building(deal_id):
+        return
+    if runner.is_running(deal_id):
+        raise Busy("Agents are still filling the workbook. You can edit it when they finish.")
+    (store.folder(deal_id) / "building.json").unlink(missing_ok=True)
+    if not changes.versions(deal_id):
+        changes.new_version(Case(deal_id), "", "First build", with_changes=False)
+
+
 def _running(deal_id: str) -> bool:
-    return any(a.status in ("running", "queued") for a in deals.load(deal_id).agents.values())
+    from ppa.orchestrator import runner
+    return runner.is_running(deal_id)
 
 
 def _meta(deal_id: str, case: Case, user: str) -> dict:
@@ -71,13 +86,15 @@ def _meta(deal_id: str, case: Case, user: str) -> dict:
             if case.wb[sheet].cell(here, c).value is None:
                 flags[sheet] = flags.get(sheet, 0) + 1
     holder = store.editor(deal_id)
-    return {"tabs": [{"name": ws.title, "flags": flags.get(ws.title, 0)} for ws in case.wb
+    return {"tabs": [{"name": ws.title, "flags": flags.get(ws.title, 0),
+                      "dark": bool(ws.sheet_properties.tabColor) and ws.sheet_properties.tabColor.rgb == look.BLACK} for ws in case.wb
                      if ws.sheet_state == "visible"],
             "version": row["n"], "status": row["status"], "edited": changes.edited_since(deal_id),
             "editor": holder if holder and holder != user else None, "count": case.count,
             "base": (store.folder(deal_id) / "base.xlsx").stat().st_mtime_ns // 1000,
             "changes": len(changes.listing(case, effects=False)), "can_undo": bool(done), "can_redo": bool(undone),
-            "update": update.waiting(deal_id), "running": _running(deal_id), "summary": view.headline(case)}
+            "update": update.waiting(deal_id), "running": _running(deal_id),
+            "filling": store.building(deal_id) and _running(deal_id), "summary": view.headline(case)}
 
 
 def _after(deal_id: str, case: Case, changed, user: str) -> dict:
@@ -124,8 +141,9 @@ def _do(deal_id: str, request: Request, work):
     user = _user(request)
 
     def inner():
-        case = _open(deal_id)
+        _open(deal_id)
         _may_edit(deal_id, user)
+        case = _open(deal_id)
         return _after(deal_id, case, work(case, user), user)
     return _guarded(deal_id, inner)
 

@@ -78,6 +78,9 @@ PLAIN = {
 }
 
 
+UNIT_LABELS = units.LABELS
+
+
 def visible_agents() -> set[str] | None:
     raw = (config.setting("PPA_VISIBLE_AGENTS", "all") or "").strip()
     return None if raw.lower() == "all" else {x.strip() for x in raw.split(",") if x.strip()}
@@ -204,7 +207,7 @@ def view_globals(state: DealState) -> dict:
             "file_names": {f.original_name: f.name for f in state.files} | {f.name: f.name for f in state.files}}
 
 
-def _question_links(state: DealState) -> dict[str, str]:
+def question_links(state: DealState) -> dict[str, str]:
     """Question -> evidence fragment URL, where the question is about one figure or one client line."""
     out = {}
     ids = fsa.by_id()
@@ -245,7 +248,7 @@ def workspace_context(state: DealState) -> dict:
         "file_groups": about.grouped(state.files), "files_reading": about.is_reading(state.deal.id),
         "role_choices": about.CHOICES, "role_label": about.ROLE_LABEL,
         "doc_counts": doc_counts(state),
-        "question_links": _question_links(state),
+        "question_links": question_links(state),
         "check_links": _check_links(state, g["file_names"]),
         "mappings_unused": sum(1 for m in state.mapping_log if not m.fsa_id or m.fsa_id in ("unmapped", "ignore")),
         "summary": summary_view(state, board, open_q),

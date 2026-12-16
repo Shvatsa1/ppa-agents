@@ -1,6 +1,8 @@
 """Evidence drawer and document viewer: every figure shown on the document it came from."""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
@@ -21,6 +23,13 @@ def _load(deal_id: str):
         raise HTTPException(404, "Deal not found")
 
 
+def _over_case(request: Request, deal_id: str):
+    """An evidence panel opened as a page of its own: show it over the case instead."""
+    if request.headers.get("sec-fetch-dest") == "document":
+        return RedirectResponse(f"/deals/{quote(deal_id)}?view=agents&evidence={quote(str(request.url.path) + '?' + request.url.query, safe='')}")
+    return None
+
+
 def _file(state, name: str):
     rec = E.file_record(state, name)
     path = E.file_path(state, rec) if rec else None
@@ -31,6 +40,8 @@ def _file(state, name: str):
 
 @router.get("/deals/{deal_id}/evidence/cell", response_class=HTMLResponse)
 def cell(request: Request, deal_id: str, fid: str, period: str):
+    if page := _over_case(request, deal_id):
+        return page
     state = _load(deal_id)
     try:
         ev = E.cell_evidence(state, fid, period)
@@ -60,6 +71,8 @@ def figure(request: Request, deal_id: str, path: str, label: str = "", agent: st
     from app.results import figure_at, fmt
     if not path.startswith(_FIGURE_ROOTS):
         raise HTTPException(404, "Unknown figure")
+    if page := _over_case(request, deal_id):
+        return page
     state = _load(deal_id)
     v, questions = figure_at(state, path)
     if v is None:
@@ -84,6 +97,8 @@ def figure(request: Request, deal_id: str, path: str, label: str = "", agent: st
 
 @router.get("/deals/{deal_id}/evidence/mapping", response_class=HTMLResponse)
 def mapping(request: Request, deal_id: str, mid: str):
+    if page := _over_case(request, deal_id):
+        return page
     state = _load(deal_id)
     try:
         me = E.mapping_evidence(state, mid)

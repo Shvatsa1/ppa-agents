@@ -10,7 +10,7 @@ from openpyxl.packaging.custom import IntProperty, StringProperty
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from ppa.excel import calc
+from ppa.excel import calc, look
 from ppa.workbook import store, view
 from ppa.workbook.session import FSA, MASTER, MASTER_FIRST, Case, EditRefused, forget, is_formula
 
@@ -94,6 +94,12 @@ def save_workbook(case: Case, path: Path, version: int | None, with_changes: boo
     """The workbook with every result stored, so it opens complete even where Excel does not recalculate."""
     rows = listing(case) if with_changes else []
     wb = case.wb
+    for ws in wb:
+        if ws.max_row <= view.LONG:
+            text = view.text_of(case, ws.title)
+            look.fit(ws, text)
+            for r, h in look.heights(ws, text, lambda c, at=ws: at.column_dimensions[get_column_letter(c)].width).items():
+                ws.row_dimensions[r].height = h
     sheet = _changes_sheet(wb, rows) if rows else None
     props = wb.custom_doc_props
     for name in ("Case", "Version"):
@@ -119,7 +125,7 @@ def _changes_sheet(wb, rows: list[dict]):
     ws = wb.create_sheet("Changes" if "Changes" not in wb.sheetnames else "Changes made")
     ws.append(["Input", "Tab", "Cell", "First build", "Now", "Goodwill moves by", "Reason", "By"])
     for c in ws[1]:
-        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="4F2D7F")
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="000000")
     for r in rows:
         ws.append([r["label"], r["sheet"], r["cell"], r["first"], r["value"], r["effect"], r["reason"], r["by"]])
     for letter, width in zip("ABCDEFGH", (48, 18, 9, 18, 18, 18, 50, 16)):

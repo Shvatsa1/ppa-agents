@@ -454,9 +454,11 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
 # --------------------------------------------------------------------------- file readers
 
 def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, str] | None = None,
-                     skip_columns: dict[str, set[str]] | None = None) -> tuple[list[SourceTable], list[str]]:
+                     skip_columns: dict[str, set[str]] | None = None,
+                     plain_years: str | None = None) -> tuple[list[SourceTable], list[str]]:
     """Return (tables, notes). sheet_overrides: sheet name -> classification set by the analyst.
-    skip_columns: sheet name -> column letters that do not hold the amounts (a quantity, a rate)."""
+    skip_columns: sheet name -> column letters that do not hold the amounts (a quantity, a rate).
+    plain_years: "A" or "E" for years whose heading does not say, when the user has said what the file is."""
     skip_columns = skip_columns or {}
     ext = path.suffix.lower()
     notes: list[str] = []
@@ -490,7 +492,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                         row[c] = None
             t = extract_grid(grid, display_name, ws.title, None,
                              lambda r, c: f"{get_column_letter(c + 1)}{r + 1}",
-                             default_kind=_default_kind(ws.title, sheet_overrides.get(ws.title)))
+                             default_kind=plain_years or _default_kind(ws.title, sheet_overrides.get(ws.title)))
             if t:
                 _unit_from_sheet_name(t)
                 t.scope = scope_of(ws.title) or scope_of(t.title)

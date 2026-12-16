@@ -13,6 +13,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from openpyxl.utils.datetime import from_excel, to_excel
 
+from ppa.excel import look
 from ppa.workbook import rows
 from ppa.workbook.session import IRR, MASTER, MASTER_FIRST, Case, is_client, is_formula
 
@@ -31,6 +32,8 @@ def shown(value, number_format: str = "General") -> str:
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
     fmt = number_format or "General"
+    if value == 0 and fmt.count(";") >= 2 and not fmt.split(";")[2].strip():
+        return ""                                     # the format leaves nothing blank
     if isinstance(value, (datetime, date)):
         return value.strftime("%d-%b-%Y")
     if isinstance(value, str):
@@ -112,7 +115,7 @@ def _style(wb, cell) -> dict:
     if align.wrap_text:
         out["tb"] = 3
     if cell.number_format and cell.number_format != "General":
-        out["n"] = {"pattern": cell.number_format}
+        out["n"] = {"pattern": ("[$-409]" if "mmm" in cell.number_format else "") + cell.number_format}
     return out
 
 
@@ -173,6 +176,11 @@ def _first_text(case: Case, cell, value) -> str:
         except Exception:
             return ""
     return shown(value, cell.number_format)
+
+
+def text_of(case: Case, sheet: str):
+    """What each cell of a sheet shows, for fitting its column."""
+    return lambda cell: shown(case.value(sheet, cell.row, cell.column), cell.number_format)
 
 
 def cell_record(case: Case, sheet: str, row: int, col: int, waiting: set, no_irr: set) -> dict:
@@ -240,7 +248,13 @@ def sheet(case: Case, name: str, full: bool = False) -> dict:
     for dim in ws.column_dimensions.values():
         for c in range(dim.min or 0, min(dim.max or 0, last_col) + 1):
             widths[c] = 0 if dim.hidden else round((dim.width or 8.43) * 7 + 5)
+    if last <= LONG:                                  # every figure in full; long client sheets keep their own widths
+        text = text_of(case, name)
+        need = look.widths(ws, text, last + 5)
+        widths.update({c: round(w * 7 + 5) for c, w in need.items() if widths.get(c) != 0})
     heights = {r: round(d.height * 4 / 3) for r, d in ws.row_dimensions.items() if d.height and r <= last + 5}
+    if last <= LONG:
+        heights.update({r: round(h * 4 / 3) for r, h in look.heights(ws, text, lambda c: need.get(c, 8.43)).items()})
     closed = {r for r, d in ws.row_dimensions.items() if d.hidden and r <= last}
     freeze = range_boundaries(ws.freeze_panes) if ws.freeze_panes else None
     base_width = ws.sheet_format.defaultColWidth or 8.43

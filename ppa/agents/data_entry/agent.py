@@ -65,6 +65,13 @@ def _option_id(answer: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _plain_years(record) -> str | None:
+    """The user's own words for a statement file: its years are past or planned where the heading does not say."""
+    if record.role != "client_data" or record.role_set_by != "user":
+        return None
+    return {"projections": "E", "financial_statements": "A"}.get(record.file_kind or "")
+
+
 class DataEntryAgent(Agent):
     name = "data_entry"
     title = "Data entry"
@@ -116,7 +123,8 @@ class DataEntryAgent(Agent):
             overrides.update({s.name: "ignore" for s in f.sheets
                               if answers.get(_qid("classify", f.name, s.name), "").startswith("No")})
             try:
-                found, file_notes = tables_from_file(ctx.inputs.path(f.name), f.original_name, overrides)
+                found, file_notes = tables_from_file(ctx.inputs.path(f.name), f.original_name, overrides,
+                                                     plain_years=_plain_years(f))
             except Exception as exc:  # one unreadable file must not sink the run
                 notes.append(f"Could not read {f.original_name}: {type(exc).__name__}: {exc}")
                 continue
