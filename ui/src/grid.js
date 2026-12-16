@@ -287,12 +287,13 @@ export function createGrid({ id, box, host, editor, bar, request, on }) {
   // ---------------------------------------------------------------------------------------------- rows
   const openMenu = (x, y) => {
     const data = sheets.get(active), items = [];
-    if (data.rows_allowed) items.push(['above', 'Insert row above'], ['below', 'Insert row below']);
+    if (data.rows_allowed) items.push(['above', 'Insert row above'], ['below', 'Insert row below'], ['left', 'Insert column left'], ['right', 'Insert column right']);
     if (data.rows_allowed && /^FSA/.test(active)) items.push(['line', 'Add FSA line here']);
     if ((data.added || []).includes(row)) items.push(['delete', 'Delete row']);
+    if ((data.added_cols || []).includes(col)) items.push(['delete-col', 'Delete column']);
     items.push(['hide-row', 'Hide row'], ['hide-col', 'Hide column']);
     if (data.hidden.length || Object.values(data.widths).includes(0)) items.push(['show', 'Show hidden rows and columns']);
-    if (items.length) on.menu({ items, x: Math.min(x, box.clientWidth - 190), y: Math.min(y, box.clientHeight - 130) });
+    if (items.length) on.menu({ items, x: Math.min(x, box.clientWidth - 190), y: Math.min(y, box.clientHeight - 32 * items.length - 10) });
   };
   const rowAction = async key => {
     on.menu(null); const at = row;
@@ -302,6 +303,8 @@ export function createGrid({ id, box, host, editor, bar, request, on }) {
       try { await request('/layout', json(body)); sheets.delete(active); await reopen(); } catch (error) { say(error.message); }
     }
     else if (key === 'delete') post('/rows', { type: 'delete_rows', sheet: active, before: at, count: 1 });
+    else if (key === 'left' || key === 'right') post('/rows', { type: 'insert_cols', sheet: active, before: key === 'left' ? col : col + 1, count: 1 });
+    else if (key === 'delete-col') post('/rows', { type: 'delete_cols', sheet: active, before: col, count: 1 });
     else post('/rows', { sheet: active, before: key === 'above' ? at : at + 1, count: 1 });
   };
   box.addEventListener('contextmenu', event => {
@@ -338,10 +341,13 @@ export function createGrid({ id, box, host, editor, bar, request, on }) {
       row = r0; col = c0; whole = ctrl ? 'col' : 'row';
     });
     if (ctrl && event.shiftKey && (event.key === '+' || event.key === '=' || event.code === 'Equal')) return run(() => {
-      if (whole === 'col') say('Columns cannot be added to this sheet.');
-      else if (sheets.get(active)?.rows_allowed) rowAction('above');
+      if (!sheets.get(active)?.rows_allowed) say(whole === 'col' ? 'Columns cannot be added to this sheet.' : 'Rows cannot be added to this sheet.');
+      else rowAction(whole === 'col' ? 'left' : 'above');
     });
-    if (ctrl && !event.shiftKey && (event.key === '-' || event.code === 'Minus')) return run(() => { if ((sheets.get(active)?.added || []).includes(row)) rowAction('delete'); });
+    if (ctrl && !event.shiftKey && (event.key === '-' || event.code === 'Minus')) return run(() => {
+      const d = sheets.get(active) || {};
+      if (whole === 'col' ? (d.added_cols || []).includes(col) : (d.added || []).includes(row)) rowAction(whole === 'col' ? 'delete-col' : 'delete');
+    });
     if (ctrl && (event.code === 'Digit9' || event.code === 'Digit0')) return run(() => rowAction(event.shiftKey ? 'show' : event.code === 'Digit9' ? 'hide-row' : 'hide-col'));
     if (ctrl || event.altKey) return;
     if (event.key === 'F2') return run(() => openEditor());

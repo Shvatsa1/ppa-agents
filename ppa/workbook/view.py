@@ -198,7 +198,7 @@ def cell_record(case: Case, sheet: str, row: int, col: int, waiting: set, no_irr
         if raw is None and (sheet, f"{get_column_letter(col)}{case.base_row(sheet, row)}") in waiting:
             rec["att"] = 1
     first = case.first.get(id(cell)) if cell is not None else None
-    if (first is not None and first[1] != raw) or (raw is not None and row in case.added.get(sheet, ())):
+    if (first is not None and first[1] != raw) or (raw is not None and (row in case.added.get(sheet, ()) or col in case.added_cols.get(sheet, ()))):
         rec["ch"] = 1
     return rec
 
@@ -265,7 +265,8 @@ def sheet(case: Case, name: str, full: bool = False) -> dict:
                        if m.min_col <= last_col],
             "freeze": [freeze[1] - 1, freeze[0] - 1] if freeze else None,
             "gridlines": ws.sheet_view.showGridLines is not False, "client": is_client(name),
-            "rows_allowed": case.rows_allowed(name), "added": sorted(case.added.get(name, ())), "count": case.count}
+            "rows_allowed": case.rows_allowed(name), "added": sorted(case.added.get(name, ())),
+            "added_cols": sorted(case.added_cols.get(name, ())), "count": case.count}
 
 
 def changed_cells(case: Case, keys) -> dict[str, dict]:
@@ -286,7 +287,8 @@ def detail(case: Case, name: str, row: int, col: int) -> dict:
     fmt = cell.number_format if cell is not None else "General"
     out = {"cell": coord, "formula": raw if is_formula(raw) else None, "text": shown(case.value(name, row, col), fmt),
            "input": case.is_input(name, row, col)}
-    out["override"] = case.may_override(name, row, col) and row not in case.added.get(name, ())
+    out["override"] = (case.may_override(name, row, col) and row not in case.added.get(name, ())
+                       and col not in case.added_cols.get(name, ()))
     if is_formula(raw):
         out["goto"] = first_precedent(case, name, raw)
     if name == MASTER and row >= MASTER_FIRST:

@@ -96,6 +96,8 @@ class Case:
         self.first: dict[int, tuple] = {}              # id(cell) -> (cell, value in the base, edit that changed it)
         self.added: dict[str, set[int]] = {}
         self.moves: dict[str, list[tuple[int, int]]] = {}
+        self.added_cols: dict[str, set[int]] = {}
+        self.col_moves: dict[str, list[tuple[int, int]]] = {}
         self.before: dict[str, tuple] = {}             # edit id -> (cell, value, number format) for a quick undo
         self.taken = 0                                 # agents whose cells arrived since the file was opened
         self.unplaced: list[dict] = []                 # edits whose line is no longer in the workbook
@@ -174,6 +176,15 @@ class Case:
                 row -= n
         return row
 
+    def base_col(self, sheet: str, col: int) -> int | None:
+        """The column in GT's original layout, or None for an added column."""
+        for at, n in reversed(self.col_moves.get(sheet, [])):
+            if n > 0 and at <= col < at + n:
+                return None
+            if col >= at:
+                col -= n
+        return col
+
     def _locate(self, op: dict):
         """The cell of a recorded edit. Lines of Master Data are found by what they are, not by row number."""
         ws = self.wb[op["sheet"]]
@@ -221,11 +232,12 @@ class Case:
             head = ws.cell(MASTER_FIRST - 1, col).value
             return (row >= MASTER_FIRST and ws.cell(row, 1).value is not None and 5 <= col
                     and isinstance(head, str) and head not in ("Source", "Review"))
-        if row in self.added.get(sheet, ()):
+        if row in self.added.get(sheet, ()) or col in self.added_cols.get(sheet, ()):
             return True
         if is_formula(raw):
             return False
         base = self.base_row(sheet, row)
+        col = self.base_col(sheet, col) or col
         if sheet in FSA:
             return base >= FSA_FIRST and 3 <= col <= 12 and bool(self.label_of(sheet, row, 3)) and not isinstance(raw, str)
         if (sheet, f"{get_column_letter(col)}{base}") in OWNERSHIP and (sheet != "Attrition" or base <= self.last_customer):
@@ -272,6 +284,22 @@ class Case:
             self.added[sheet] = {r if r < at else r - n for r in self.added[sheet] if not at <= r < at + n}
         elif kind == "fsa_line":
             self._add_fsa_line(sheet, op["before"], op["name"])
+        elif kind == "insert_cols":
+            at, n = op["before"], op["count"]
+            rows.insert_columns(self.wb, sheet, at, n)
+            self.col_moves.setdefault(sheet, []).append((at, n))
+            self.added_cols[sheet] = ({c if c < at else c + n for c in self.added_cols.get(sheet, set())}
+                                      | set(range(at, at + n)))
+        elif kind == "delete_cols":
+            at, n = op["before"], op["count"]
+            if not set(range(at, at + n)) <= self.added_cols.get(sheet, set()):
+                raise EditRefused("Only columns you added can be deleted.")
+            try:
+                rows.delete_columns(self.wb, sheet, at, n)
+            except rows.RowsInUse as exc:
+                raise EditRefused("Another formula uses this column.") from exc
+            self.col_moves.setdefault(sheet, []).append((at, -n))
+            self.added_cols[sheet] = {c if c < at else c - n for c in self.added_cols[sheet] if not at <= c < at + n}
         return None
 
     def _insert(self, sheet: str, at: int, n: int) -> None:
@@ -366,7 +394,7 @@ class Case:
             if sheet not in self.wb.sheetnames or not re.fullmatch(r"[A-Z]{1,3}\d{1,7}", coord):
                 raise EditRefused("This cell is not in the workbook.")
             row, col = coordinate_to_tuple(coord)
-            in_added = row in self.added.get(sheet, ())
+            in_added = row in self.added.get(sheet, ()) or col in self.added_cols.get(sheet, ())
             if not self.is_input(sheet, row, col) and not in_added:
                 if not self.may_override(sheet, row, col):
                     raise EditRefused("This cell is locked.")
@@ -393,6 +421,12 @@ class Case:
             if value == cell.value:
                 return set()
             op["value"], op["line"] = to_json(value), self._line(sheet, coord)
+        elif op["type"] in ("insert_cols", "delete_cols"):
+            if not self.rows_allowed(op["sheet"]):
+                raise EditRefused("Columns cannot be added to this sheet.")
+            op["count"] = max(1, min(int(op.get("count") or 1), 50))
+            if not 1 <= int(op["before"]) <= self.wb[op["sheet"]].max_column + 1:
+                raise EditRefused("Choose a column inside the sheet.")
         elif op["type"] in ("insert_rows", "fsa_line", "delete_rows"):
             if not self.rows_allowed(op["sheet"]):
                 raise EditRefused("Rows cannot be added to this sheet.")

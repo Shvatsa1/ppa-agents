@@ -55,10 +55,11 @@ def listing(case: Case, effects: bool = True) -> list[dict]:
                     "restore": to_json(first) if is_formula(first) else None,
                     "effect": _effect(case, cell, first, goodwill) if effects and len(out) < 25 else ""})
     for op in store.effective(case.records)[0]:
-        if op["type"] in ("fsa_line", "insert_rows"):
+        if op["type"] in ("fsa_line", "insert_rows", "insert_cols"):
             label = (f"Line added: {op['name']}" if op["type"] == "fsa_line" else
+                     ("Column added" if op["count"] == 1 else f"{op['count']} columns added") if op["type"] == "insert_cols" else
                      "Row added" if op["count"] == 1 else f"{op['count']} rows added")
-            out.append({"id": op["id"], "label": label, "sheet": op["sheet"], "cell": f"B{op['before']}", "first": "",
+            out.append({"id": op["id"], "label": label, "sheet": op["sheet"], "cell": (f"{get_column_letter(op['before'])}1" if op["type"] == "insert_cols" else f"B{op['before']}"), "first": "",
                         "value": "", "by": op["user"], "reason": "", "needs_reason": False, "effect": ""})
     return out
 

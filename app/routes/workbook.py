@@ -174,7 +174,7 @@ async def set_layout(deal_id: str, request: Request):
 @router.post("/rows")
 async def add_rows(deal_id: str, request: Request):
     body = await request.json()
-    kind = "delete_rows" if body.get("type") == "delete_rows" else "insert_rows"
+    kind = body.get("type") if body.get("type") in ("delete_rows", "insert_cols", "delete_cols") else "insert_rows"
     return _do(deal_id, request, lambda case, user: case.act(
         {"type": kind, "sheet": str(body.get("sheet")), "before": int(body.get("before") or 0),
          "count": int(body.get("count") or 1)}, user))
