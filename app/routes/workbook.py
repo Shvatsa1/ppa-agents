@@ -8,7 +8,7 @@ from urllib.parse import quote, unquote
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from openpyxl import load_workbook
-from openpyxl.utils.cell import coordinate_to_tuple
+from openpyxl.utils.cell import range_boundaries
 
 from ppa.excel import look
 from ppa.state import store as deals
@@ -81,7 +81,7 @@ def _meta(deal_id: str, case: Case, user: str) -> dict:
     flags: dict[str, int] = {}
     for sheet, coord in view.waiting_cells(case):
         if sheet in case.wb.sheetnames:
-            r, c = coordinate_to_tuple(coord)
+            c, r, _, _ = range_boundaries(coord)       # a waiting input can be one cell or a range
             here = next((x for x in range(r, r + 200) if case.base_row(sheet, x) == r), r)
             if case.wb[sheet].cell(here, c).value is None:
                 flags[sheet] = flags.get(sheet, 0) + 1
