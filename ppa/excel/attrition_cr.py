@@ -99,8 +99,9 @@ COL_TITLES = {1: "S. No.", 2: "Customer", 3: "Merge into (blank = own name)", 4:
 
 
 def lost_rule() -> str:
-    r = (config.setting("CR_LOST_RULE", "first_drop") or "first_drop").strip().lower()
-    return r if r in RULES else "first_drop"
+    """GT's own rule by default: a customer is lost only if it stays at zero in every later year."""
+    r = (config.setting("CR_LOST_RULE", "template") or "template").strip().lower()
+    return r if r in RULES else "template"
 
 
 def top_n_setting() -> int:
