@@ -125,7 +125,7 @@ def test_a_total_shows_gts_formula_and_its_parts(tmp_path, quiet_llm):
 
 def test_the_workspace_and_viewer_render_and_files_stay_inside_the_deal(tmp_path, quiet_llm):
     s = _xlsx_deal(tmp_path)
-    page = client.get("/deals/evx?fid=employee_costs&period=FY24A")
+    page = client.get("/deals/evx/old?fid=employee_costs&period=FY24A")
     assert page.status_code == 200 and 'class="brand"' in page.text   # the logo file itself is not in the repo
     assert 'data-goto-first="FSA-PL!' in page.text           # the workspace opens on that figure's cell
     rec = s.files[0]

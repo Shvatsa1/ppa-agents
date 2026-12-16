@@ -42,7 +42,7 @@ def topo_order(agents: list[Agent]) -> list[str]:
 
 def stages(agents: list[Agent]) -> dict[str, int]:
     """Stage number per agent (1 = no upstream agents). Agents in the same stage do not depend on
-    each other and could run in parallel; the runner currently runs them one after another."""
+    each other: the run starts them together (flow.py)."""
     deps = build_graph(agents)
     stage: dict[str, int] = {}
     for name in topo_order(agents):

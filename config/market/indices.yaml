@@ -1,0 +1,35 @@
+# Canonical index names and the old names stitched onto them at pack build.
+# `CNX <rest>` is also stitched onto `Nifty <rest>` when that series is in the
+# source (ppa/market/stitch.py). On a shared date the canonical close is kept.
+# This file does not contain levels.
+aliases:
+  "Nifty 50":
+    - "CNX Nifty"
+  # The prefix rule would look for "Nifty Junior", which is not this series.
+  "Nifty Next 50":
+    - "CNX Nifty Junior"
+
+# Lower-case industry text -> canonical index name. An industry with no entry
+# has no sector index; the caller reports that option as unavailable.
+# Keys follow the industry labels on the NSE constituent files, lower-cased.
+sectors:
+  information technology: "Nifty IT"
+  financial services: "Nifty Financial Services"
+  banks: "Nifty Bank"
+  healthcare: "Nifty Healthcare Index"
+  pharmaceuticals: "Nifty Pharma"
+  fast moving consumer goods: "Nifty FMCG"
+  automobile and auto components: "Nifty Auto"
+  oil gas and consumable fuels: "Nifty Oil & Gas"
+  metals and mining: "Nifty Metal"
+  construction: "Nifty Construction"
+  construction materials: "Nifty Cement"
+  power: "Nifty Power"
+  realty: "Nifty Realty"
+  telecommunication: "Nifty Telecommunications"
+  services: "Nifty Services Sector"
+  consumer durables: "Nifty Consumer Durables"
+  capital goods: "Nifty Capital Goods"
+  chemicals: "Nifty Chemicals"
+  media entertainment and publication: "Nifty Media"
+  consumer services: "Nifty Consumer Services"

@@ -2,7 +2,7 @@
 
 Layout under DATA_DIR (gitignored):
   runs/<deal_id>/state.json            latest state
-  runs/<deal_id>/events.jsonl          append-only event log
+  runs/<deal_id>/events.jsonl          append-only event log: the run log (not kept inside state.json)
   runs/<deal_id>/<run_ts>/state.json   snapshot after every agent step of that run
   runs/<deal_id>/<run_ts>/...          run outputs (output.xlsx, questions.json, llm/ call folders)
   uploads/<deal_id>/<file>             uploaded client files
@@ -77,22 +77,37 @@ def save(state: DealState, snapshot_dir: Path | None = None) -> None:
 
 
 @contextmanager
-def edit(deal_id: str) -> Iterator[DealState]:
+def edit(deal_id: str, snapshot_dir: Path | None = None) -> Iterator[DealState]:
     """Load, let the caller mutate, save — under the store lock."""
     with _lock:
         state = load(deal_id)
         yield state
-        save(state)
+        save(state, snapshot_dir)
 
 
 def log_event(state: DealState, event: RunEvent) -> None:
-    """Append to the in-state log (shown in UI) and the append-only events.jsonl."""
+    """Append to the deal's run log, events.jsonl (append-only; shown in the UI's run log)."""
     with _lock:
-        state.run_log.append(event)
         d = deal_dir(state.deal.id)
         d.mkdir(parents=True, exist_ok=True)
         with (d / "events.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(event.model_dump_json() + "\n")
+
+
+def run_log(deal_id: str, last: int | None = None) -> list[RunEvent]:
+    """The deal's run log, oldest first (the last `last` events when given). A damaged line is skipped."""
+    p = deal_dir(deal_id) / "events.jsonl"
+    if not p.exists():
+        return []
+    with _lock:
+        lines = p.read_text(encoding="utf-8").splitlines()
+    out = []
+    for line in lines[-last:] if last else lines:
+        try:
+            out.append(RunEvent.model_validate_json(line))
+        except ValueError:
+            continue
+    return out
 
 
 def list_deals() -> list[DealMeta]:

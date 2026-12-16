@@ -9,8 +9,9 @@ from fastapi.responses import HTMLResponse
 
 from app.web import templates, workspace_context
 from ppa import config
+from ppa.intake import about
 from ppa.intake.profiler import kind_of, profile_file
-from ppa.intake.uploads import guess_role as _guess_role, safe_name as _safe_name, unique_dest
+from ppa.intake.uploads import assign_role, note_model_upload, safe_name as _safe_name, unique_dest
 from ppa.state import store
 from ppa.state.models import FileRecord, RunEvent
 
@@ -21,7 +22,8 @@ MAX_FILES = int(config.setting("PPA_MAX_FILES", "20") or 20)
 MAX_FILE_MB = int(config.setting("PPA_MAX_FILE_MB", "50") or 50)
 MAX_BYTES = MAX_FILE_MB * 1024 * 1024
 templates.env.globals.update(MAX_FILES=MAX_FILES, MAX_FILE_MB=MAX_FILE_MB)
-ROLES = {"client_data", "template", "spa", "deal_doc", "market_data", "other"}
+ROLES = {"client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other",
+         "order_book", "headcount", "tax_report", "model", "business_profile"}
 
 
 def _files_panel(request: Request, deal_id: str):
@@ -55,15 +57,20 @@ async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(
                     raise HTTPException(413, f"{up.filename} is larger than {MAX_FILE_MB} MB")
                 fh.write(chunk)
         kind = kind_of(name)
-        rec = FileRecord(name=dest.name, original_name=up.filename, kind=kind, size_bytes=size,
-                         role=_guess_role(up.filename, kind))
-        records.append(profile_file(dest, rec))
+        rec = profile_file(dest, FileRecord(name=dest.name, original_name=up.filename, kind=kind,
+                                            size_bytes=size, role="other"))
+        rec.role = assign_role(up.filename, kind, [s.name for s in rec.sheets])
+        records.append((rec, dest))
 
     with store.edit(deal_id) as state:
-        state.files.extend(records)
-        for r in records:
-            store.log_event(state, RunEvent(kind="upload", message=r.original_name,
-                                            data={"kind": r.kind, "role": r.role}))
+        for rec, dest in records:
+            state.files.append(rec)
+            note_model_upload(state, rec, dest)
+            store.log_event(state, RunEvent(kind="upload", message=rec.original_name,
+                                            data={"kind": rec.kind, "role": rec.role}))
+    from ppa.workbook import store as workbook
+    (workbook.folder(deal_id) / "answering.json").unlink(missing_ok=True)      # new files are confirmed first
+    about.start(deal_id)
     return _files_panel(request, deal_id)
 
 
@@ -75,7 +82,11 @@ def set_role(request: Request, deal_id: str, name: str, role: str = Form(...)):
         f = next((f for f in state.files if f.name == name), None)
         if f is None:
             raise HTTPException(404)
-        f.role = role
+        was_held = f.held
+        about.set_by_user(f, role)
+        store.log_event(state, RunEvent(kind="override", message=f"{f.original_name} = {role}"))
+    if was_held:
+        about.rerun_after_choice(deal_id, f)
     return _files_panel(request, deal_id)
 
 

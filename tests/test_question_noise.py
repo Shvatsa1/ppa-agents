@@ -86,7 +86,8 @@ def test_conflict_between_two_files_is_still_asked(tmp_path, no_model_needed):
     add_local_file("cf2", a)
     add_local_file("cf2", b)
     s = runner.run_agent("cf2", "data_entry")
-    assert any(q.id == "data_entry:conflict:other_income:FY26A" for q in s.questions)
+    # one question per pair of files, naming each line and year that differs
+    assert any(":conflict:" in q.id and "Other Income FY26A" in q.text for q in s.questions)
 
 
 def test_grand_total_adds_the_totals_before_it():
@@ -112,7 +113,8 @@ def test_two_statements_of_one_document_that_disagree_are_still_asked(tmp_path, 
     store.create_deal(DealMeta(id="sc", name="Example", base_unit="INR_crore"))
     add_local_file("sc", p)
     s = runner.run_agent("sc", "data_entry")
-    assert any(q.id.startswith("data_entry:conflict:revenue_from_operations") for q in s.questions)
+    assert any(":conflict:" in q.id and "FY26A" in q.text and "p.1" in q.text and "p.2" in q.text
+               for q in s.questions)
 
 
 def test_a_sentence_mentioning_an_amount_is_not_a_unit_caption():

@@ -1,0 +1,13 @@
+# Column headings a Capital IQ or Bloomberg peer export may use.
+# Matching is case-insensitive and ignores punctuation. The first alias that
+# matches a heading wins. This file has no client names and no figures.
+fields:
+  ticker: ["ticker", "symbol", "exchange ticker", "exchange:ticker"]
+  company: ["company", "company name", "name", "security"]
+  isin: ["isin"]
+  levered_beta: ["levered beta", "raw beta", "beta", "adjusted beta"]
+  beta_basis: ["beta basis", "beta period", "beta source", "beta date"]
+  total_debt: ["total debt", "debt", "total debt inr"]
+  market_cap: ["market cap", "market capitalization", "mkt cap"]
+  de: ["d/e", "de", "debt/equity", "debt to equity", "total debt/equity"]
+  tax_rate: ["tax rate", "effective tax rate", "tax"]

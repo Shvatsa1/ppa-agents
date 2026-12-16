@@ -9,22 +9,28 @@ from __future__ import annotations
 import csv
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
+from ppa.intake import columns
 from ppa.intake.classifier import classify_sheet
 from ppa.intake.periods import Period, parse_period
 from ppa.intake.units import detect_unit
 
 DERIVED_LABEL = re.compile(r"(%|(?<!gross )(?<!contribution )\bmargin\b|\bgrowth\b|\bratio\b|per share|\beps\b|\bdays\b|\byoy\b|\bcagr\b)", re.I)
+# a rate stated inside a line's name ("Tax @ 25%", "Interest at 9.5% p.a."): the line is an
+# amount worked out at that rate, not a ratio
+STATED_RATE = re.compile(r"\(?\s*(?:@|\bat\b)\s*\d+(?:\.\d+)?\s*%\s*\)?", re.I)
 NOTE_REF = re.compile(r"\(?\s*(?:refer\s+(?:to\s+)?)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2}){0,3})\s*\)?", re.I)
 NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 # a column for part of a year (a quarter, a half, nine months, year-to-date): not a full-year period
 PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[12]h|(?:[1-9]|1[01])m(?=\s*(?:fy|\d|ended|$))|ytd|qtd|mtd|ltm|"
                           r"ttm|quarter|half[- ]year|(?:[1-9]|1[01]|one|two|three|four|five|six|seven|eight|nine|"
                           r"ten|eleven)[\s-]*months?)(?:\b|(?=fy))", re.I)
+ANNUAL_PERIOD = re.compile(r"\b(?:year ended|twelve months ended|12 months ended)\b", re.I)
 # a balance sheet heading that says which side of the 12-month line the rows below it sit on
 SECTION_HEAD = re.compile(r"\b(?:non[\s-]?current|long[\s-]?term|current)\b(?!\s+(?:tax|maturit|portion|investments?\b))",
                           re.I)
@@ -45,6 +51,9 @@ class SourceRow:
     prev_label: str = ""
     next_label: str = ""
     note: str | None = None               # note number the row refers to ("Note 12" / Note column)
+    alt: dict[str, float] = field(default_factory=dict)     # another reading of a figure whose digit grouping is impossible
+    corrected: list[str] = field(default_factory=list)      # periods where that reading is used: the subtotal proves it
+    said_total: bool = False              # the table check calls this row a total
     section: str = ""                     # the last current / non-current heading above it ("Non-current assets")
 
 
@@ -57,6 +66,10 @@ class SourceTable:
     unit: str | None
     unit_evidence: str | None
     periods: list[str]                    # GT labels, in source order
+    interim: dict[str, str] = field(default_factory=dict)  # I:date -> exact statement date
+    period_dates: dict[str, str] = field(default_factory=dict)  # dated annual label -> printed date
+    interim_partial: list[str] = field(default_factory=list)  # explicitly partial dated columns
+    period_annual: list[str] = field(default_factory=list)  # exact dates explicitly called year ended / 12 months
     rows: list[SourceRow] = field(default_factory=list)
     classification: str = "other"
     classification_confidence: str = "low"
@@ -64,10 +77,23 @@ class SourceTable:
     footnotes: list[str] = field(default_factory=list)   # text printed under the table ("figures include ...")
     stored: str = ""                      # the upload's stored file name (display names can repeat)
     kinds_stated: bool = True             # False: no column says actual/estimate; the sheet's default was used
+    part: str = ""                        # PDF: "left" / "right" half of a two-page spread, or "–2" (runs on to p.2)
+    one_period: bool = False              # a statement with a single date or year ("As at 31 March 2026")
+    as_at: str | None = None              # that date, when it is printed in full: ISO, for the year-end check
+    heads: str = ""                       # the headings over the figure columns, as printed
+    owner: str = ""                       # whose figures these are, from the table check
+    pages_unread: list[int] = field(default_factory=list)   # PDF, first table only: pages with figures but no table
+    context: str = ""                     # PDF: what is printed above the table (and at the end of the page before)
+    remarks: list[str] = field(default_factory=list)     # how a figure or column was read, when not as printed
+    scope: str | None = None              # "consolidated" | "standalone" when the title or section says so
+    in_statements: bool = False           # PDF: on a primary statement page or in the notes to the statements
 
     @property
     def where(self) -> str:
-        return f"{self.file} › {self.sheet}" if self.sheet else f"{self.file} p.{self.page}"
+        if self.sheet:
+            return f"{self.file} › {self.sheet}"
+        part = self.part if self.part.startswith("–") else (f" {self.part}" if self.part else "")
+        return f"{self.file} p.{self.page}{part}"
 
 
 def parse_number(v: Any) -> float | None:
@@ -77,7 +103,8 @@ def parse_number(v: Any) -> float | None:
         return float(v)
     if not isinstance(v, str):
         return None
-    t = v.strip().replace("₹", "").replace("Rs.", "").replace(",", "").replace(" ", "")
+    t = v.strip().replace("₹", "").replace("Rs.", "").replace(" ", "")
+    t = t.replace(",", "")
     if t in ("-", "–", "—", "nil", "Nil", "NIL"):
         return 0.0
     neg = t.startswith("(") and t.endswith(")")
@@ -95,11 +122,31 @@ def _text(v: Any) -> str:
     return "" if v is None else str(v).strip()
 
 
+# "61,77": no grouping of thousands, Indian or Western, ends in two digits, so the last comma may stand for a decimal
+# point. It is read as printed (6,177) until a printed subtotal shows otherwise: reconcile.settle_misprints
+_DECIMAL_COMMA = re.compile(r"^(\(?-?\d[\d,]*),(\d{2}\)?)$")
+
+
+def other_reading(v: Any) -> float | None:
+    """The figure with its last comma as a decimal point, when the printed grouping is impossible; else None."""
+    m = _DECIMAL_COMMA.match(v.strip()) if isinstance(v, str) else None
+    return parse_number(f"{m.group(1)}.{m.group(2)}") if m else None
+
+
+def is_derived(label: str) -> bool:
+    """A ratio, margin, per-share or growth line. A rate quoted in an amount line's own name does not make it one."""
+    rest = STATED_RATE.sub(" ", label)
+    if rest != label and re.search(r"\brates?\b", rest, re.I):
+        return True                       # "Effective tax rate (25%)" is the rate itself
+    return bool(DERIVED_LABEL.search(rest))
+
+
 # --------------------------------------------------------------------------- grid -> table
 
 def _period_cells(cells: list[Any]) -> dict[int, Period]:
     found = {i: p for i, c in enumerate(cells) if (p := parse_period(c)) is not None
-             and not (isinstance(c, str) and PARTIAL_YEAR.search(c))}
+             and not (isinstance(c, str) and PARTIAL_YEAR.search(c)
+                      and not _full_date(c))}
     # A bare number (e.g. 2023) only counts as a period if neighbours are periods too.
     if len(found) < 2:
         return {}
@@ -111,10 +158,112 @@ def _period_cells(cells: list[Any]) -> dict[int, Period]:
     return found
 
 
+_AS_AT = re.compile(r"\b(?:as (?:at|on|of)|(?:year|twelve months|12 months) end(?:ed|ing)|position (?:at|on))\b", re.I)
+
+
+def _full_date(v: Any) -> str | None:
+    """ISO date when the cell prints a day, month and year."""
+    if isinstance(v, (datetime, date)):
+        return (v.date() if isinstance(v, datetime) else v).isoformat()
+    if not isinstance(v, str):
+        return None
+    mon = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+    low = v.lower()
+    m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s\-./,]*([a-z]{3})[a-z]*[\s\-./,']*(\d{4}|\d{2})\b", low)
+    if m and m.group(2) in mon:
+        d, mo, y = int(m.group(1)), mon[m.group(2)], int(m.group(3))
+    elif (m := re.search(r"\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s*,?\s*(\d{4})\b", low)) and m.group(1) in mon:
+        d, mo, y = int(m.group(2)), mon[m.group(1)], int(m.group(3))
+    elif m := re.search(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b", low):
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    else:
+        return None
+    try:
+        return date(y if y > 99 else 2000 + y, mo, d).isoformat()
+    except ValueError:
+        return None
+
+
+def _single_header(grid: list[list[Any]]) -> tuple[int, int, Any] | None:
+    """(header row, amount column, the date or year as printed) of a table with one period.
+
+    Either the period heads the figures, or the title gives it ("Balance sheet as at 31 March 2026") and one
+    column holds the amounts. A bare number (2026) is never enough: a code or an amount looks the same. Nothing
+    is returned when more than one column could be the amounts."""
+    def number(v):
+        return parse_number(v) is not None
+
+    def lines_under(r, c):
+        return sum(1 for row in grid[r + 1:] if c < len(row) and number(row[c])
+                   and any(isinstance(x, str) and not number(x) and len(x.strip()) > 2 for x in row[:c]))
+    top = grid[:40]
+    for r, row in enumerate(top):
+        hits = [c for c, v in enumerate(row) if c and not isinstance(v, (int, float)) and parse_period(v)
+                and not (isinstance(v, str) and PARTIAL_YEAR.search(v)
+                         and not _full_date(v))]
+        if len(hits) == 1 and lines_under(r, hits[0]) >= 3:
+            return r, hits[0], row[hits[0]]
+    for r, row in enumerate(top[:12]):
+        for v in row:
+            m = _AS_AT.search(v) if isinstance(v, str) else None
+            when = _PDF_PERIOD.search(v, m.end()) if m else None
+            if not when or PARTIAL_YEAR.search(v) or not parse_period(when.group(0)):
+                continue
+            width = max(len(x) for x in grid)
+            cols = [c for c in range(1, width) if lines_under(r, c) >= 3]
+            if not cols:
+                continue
+            first = next(i for i in range(r + 1, len(grid)) if any(c < len(grid[i]) and number(grid[i][c]) for c in cols))
+            h = max(r, first - 1)
+            heads = {c: columns.heading(grid, h, c, cols[0], number) for c in cols}
+            cols = [c for c in cols if not re.search(r"\bnotes?\b|\bsch(?:edule)?\b", heads[c], re.I)]
+            if len(cols) > 1:             # an unnamed column of small whole numbers beside the amounts: note numbers
+                cols = [c for c in cols if not all(NOTE_CELL.match(_text(x[c])) for x in grid[h + 1:]
+                                                   if c < len(x) and number(x[c]))]
+            cols = columns.money_columns(cols, heads)
+            if len(cols) == 1:
+                return h, cols[0], when.group(0)
+    return None
+
+
+_LIAB_HEAD = re.compile(r"^\s*(?:capital\s*(?:and|&)\s*|equity\s*(?:and|&)\s*)?liabilities\b(?!.*total)", re.I)
+_ASSET_HEAD = re.compile(r"^\s*(?:property\s*(?:and|&)\s*)?assets\b(?!.*total)", re.I)
+
+
+def _stack_sides(grid: list[list[Any]], coord: Callable[[int, int], str]):
+    """A two-sided balance sheet (liabilities on the left, assets on the right) as one list of lines: the
+    right half is moved under the left one. Returns (grid, coord), unchanged for any other layout."""
+    for r, row in enumerate(grid[:20]):
+        a = next((c for c, v in enumerate(row) if isinstance(v, str) and _LIAB_HEAD.match(v)), None)
+        b = next((c for c, v in enumerate(row) if isinstance(v, str) and _ASSET_HEAD.match(v)), None)
+        if a is None or b is None:
+            continue
+        lo, hi = min(a, b), max(a, b)
+        width = max(len(x) for x in grid)
+
+        def has_figures(c0, c1):
+            return sum(1 for x in grid[r + 1:] if any(parse_number(v) is not None for v in x[c0:c1])) >= 2
+        if not (has_figures(lo + 1, hi) and has_figures(hi + 1, width)):
+            continue
+        out = [list(x) for x in grid[:r]]
+        at = [(i, 0) for i in range(r)]
+        for x, i in ((x, i) for i, x in enumerate(grid) if i >= r):
+            out.append(list(x[lo:hi]))
+            at.append((i, lo))
+        out.append([row[hi]])               # the right side's own heading, without its repeated column heads
+        at.append((r, hi))
+        for i in range(r + 1, len(grid)):
+            out.append(list(grid[i][hi:]))
+            at.append((i, hi))
+        return out, (lambda rr, cc: coord(at[rr][0], at[rr][1] + cc))
+    return grid, coord
+
+
 def extract_grid(grid: list[list[Any]], file: str, sheet: str | None, page: int | None,
                  coord: Callable[[int, int], str], default_kind: str = "A") -> SourceTable | None:
     if not grid:
         return None
+    grid, coord = _stack_sides(grid, coord)
     width = max((len(r) for r in grid), default=0)
     grid = [list(r) + [None] * (width - len(r)) for r in grid]
 
@@ -138,15 +287,31 @@ def extract_grid(grid: list[list[Any]], file: str, sheet: str | None, page: int 
             t.orientation = "rows"
         return t
     if best_row is None:
-        return None
+        one = _single_header(grid)
+        if one is None:
+            return None
+        h, c, when = one
+        marked = [list(r) for r in grid]
+        marked[h][c] = when
+        t = _extract_across(marked, h, file, sheet, page, coord, default_kind, grid, only=c)
+        if t:
+            t.one_period, t.as_at = True, _full_date(when)
+        return t
     return _extract_across(grid, best_row, file, sheet, page, coord, default_kind, grid)
 
 
-def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -> SourceTable | None:
-    pcols = _period_cells(grid[h])
+def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
+                    only: int | None = None) -> SourceTable | None:
+    pcols = _period_cells(grid[h]) if only is None else {only: parse_period(grid[h][only])}
     if not pcols:
         return None
     first_pcol = min(pcols)
+
+    def number(v) -> bool:
+        return parse_number(v) is not None
+    if only is None:
+        pcols = columns.spread(grid, h, pcols, number, lambda v: parse_period(v) is not None)
+    heads = {c: columns.heading(grid, h, c, first_pcol, number) for c in pcols}
 
     # Actual/estimate markers in the row just below or above the header.
     kinds: dict[int, str] = {}
@@ -158,19 +323,48 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
                     w = m.group(1).lower()
                     kinds[c] = "A" if w in ("actual", "actuals", "audited", "reported", "a") else "E"
     labels: dict[int, str] = {}
+    by_label: dict[str, list[int]] = {}
+    annual_columns: set[int] = set()
+    dated_columns: dict[int, str] = {}
+    partial_columns: set[int] = set()
     seen_actual = False
     for c in sorted(pcols):
         p = pcols[c]
+        full_date = _full_date(grid[h][c])
+        header_text = f"{_text(grid[h][c])} {heads.get(c, '')}"
+        explicitly_annual = bool(full_date and ANNUAL_PERIOD.search(header_text))
+        explicitly_partial = bool(PARTIAL_YEAR.search(header_text) and not explicitly_annual)
+        if explicitly_annual:
+            year = int(full_date[:4])
+            by_label[f"FY{year % 100:02d}A"] = [c]
+            annual_columns.add(c)
+            continue
+        if full_date and (not full_date.endswith("-03-31") or explicitly_partial):
+            dated_columns[c] = full_date
+            by_label[f"I:{full_date}"] = [c]
+            if explicitly_partial:
+                partial_columns.add(c)
+            continue
         kind = p.kind or kinds.get(c)
         if kind == "A":
             seen_actual = True
         if kind is None:
             kind = "E" if (seen_actual and default_kind == "A" and any(
                 (pcols[x].kind or kinds.get(x)) == "A" for x in pcols)) else default_kind
-        lab = Period(p.fy, kind).label()
-        if lab in labels.values():
+        by_label.setdefault(Period(p.fy, kind).label(), []).append(c)
+    remarks: list[str] = []
+    for lab, cs in by_label.items():
+        money = columns.money_columns(cs, heads)
+        if not money:
+            remarks.append(f"{lab}: no column of amounts ('{heads[cs[0]][:60]}')")
             continue
-        labels[c] = lab
+        labels[money[0]] = lab
+        if len(cs) > 1:
+            rest = ", ".join(f"'{heads[c][:40]}'" for c in cs if c != money[0])
+            remarks.append(f"{lab}: column '{heads[money[0]][:40]}' used, not {rest}")
+    labels = dict(sorted(labels.items()))
+    if not labels:
+        return None
 
     # Label column: left of the first period column, most text cells below the header.
     best_c, best_n = 0, -1
@@ -210,11 +404,13 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
         if not label:
             label = next((_text(grid[r][c]) for c in range(first_pcol) if isinstance(grid[r][c], str)
                           and parse_number(grid[r][c]) is None), "")
-        vals, cells = {}, {}
+        vals, cells, alts = {}, {}, {}
         for c, lab in labels.items():
             n = parse_number(grid[r][c])
             if n is not None:
                 vals[lab], cells[lab] = n, coord(r, c)
+                if (alt := other_reading(grid[r][c])) is not None:
+                    alts[lab] = alt
         if not label:
             continue
         if not vals:
@@ -225,7 +421,7 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
                 section = label if SECTION_HEAD.search(label) else ("" if SECTION_END.search(label) else section)
             continue
         trailing = []
-        if DERIVED_LABEL.search(label):
+        if is_derived(label):
             continue
         note = None
         if note_col is not None and NOTE_CELL.match(_text(grid[r][note_col])):
@@ -235,7 +431,7 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
             note = note or m.group(1)
             label = (label[:m.start()] + label[m.end():]).strip(" -–:,") or label
         rows.append(SourceRow(key=f"{file}|{sheet or page}|{coord(r, best_c)}", label=label, values=vals,
-                              cells=cells, heading=heading, note=note, section=section))
+                              cells=cells, heading=heading, note=note, section=section, alt=alts))
         if SECTION_TOTAL.match(label):
             section = ""          # 'Total current assets' closes the section; what follows is not under it
     for i, row in enumerate(rows):
@@ -244,16 +440,27 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
     if len(rows) < 2:
         return None
     return SourceTable(file=file, sheet=sheet, page=page, orientation="columns", unit=unit,
-                       unit_evidence=unit_ev, periods=list(labels.values()), rows=rows, title=title,
-                       footnotes=[x for x in trailing if len(x) > 12],
+                       unit_evidence=unit_ev, periods=list(labels.values()),
+                       interim={lab: lab[2:] for lab in labels.values() if lab.startswith("I:")},
+                       interim_partial=sorted({labels[c] for c in partial_columns if c in labels}),
+                       period_annual=sorted({labels[c] for c in annual_columns if c in labels}),
+                       period_dates={lab: _full_date(grid[h][c]) for c, lab in labels.items()
+                                     if _full_date(grid[h][c]) and not lab.startswith("I:")},
+                       rows=rows, title=title,
+                       footnotes=[x for x in trailing if len(x) > 12], remarks=remarks,
+                       heads="; ".join(f"{lab}: {heads[c]}" for c, lab in labels.items()),
                        kinds_stated=any((pcols[c].kind or kinds.get(c)) for c in pcols))
 
 
 # --------------------------------------------------------------------------- file readers
 
-def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, str] | None = None
-                     ) -> tuple[list[SourceTable], list[str]]:
-    """Return (tables, notes). sheet_overrides: sheet name -> classification set by the analyst."""
+def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, str] | None = None,
+                     skip_columns: dict[str, set[str]] | None = None,
+                     plain_years: str | None = None) -> tuple[list[SourceTable], list[str]]:
+    """Return (tables, notes). sheet_overrides: sheet name -> classification set by the analyst.
+    skip_columns: sheet name -> column letters that do not hold the amounts (a quantity, a rate).
+    plain_years: "A" or "E" for years whose heading does not say, when the user has said what the file is."""
+    skip_columns = skip_columns or {}
     ext = path.suffix.lower()
     notes: list[str] = []
     tables: list[SourceTable] = []
@@ -261,6 +468,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
     if ext in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
         wb = load_workbook(path, data_only=True, read_only=False)
+        formulas: dict[str, Any] = {}
         for ws in wb.worksheets:
             if ws.sheet_state != "visible":
                 notes.append(f"Skipped hidden sheet '{ws.title}' in {display_name}.")
@@ -269,15 +477,29 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                 continue
             grid = [list(r) for r in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 400),
                                                   max_col=min(ws.max_column, 60), values_only=True)]
+            if ws.max_row > 400 and any(v not in (None, "") for r in ws.iter_rows(min_row=401, values_only=True) for v in r):
+                notes.append(f"Only the first 400 rows of '{ws.title}' in {display_name} were read for the statements.")
             grid, hidden = _spread_merged_labels(ws, grid)
             if hidden:
                 notes.append(f"Skipped {hidden} hidden column(s) on '{ws.title}' in {display_name}.")
+            if _is_trial_balance(ws.title, grid):
+                notes.append(f"{TRIAL_BALANCE}{display_name} › {ws.title}")
+                continue
+            _note_empty_formulas(path, ws.title, grid, display_name, formulas, notes)
+            for row in grid:
+                for letter in skip_columns.get(ws.title, ()):
+                    c = column_index_from_string(letter) - 1
+                    if c < len(row):
+                        row[c] = None
             t = extract_grid(grid, display_name, ws.title, None,
                              lambda r, c: f"{get_column_letter(c + 1)}{r + 1}",
-                             default_kind=_default_kind(ws.title, sheet_overrides.get(ws.title)))
+                             default_kind=plain_years or _default_kind(ws.title, sheet_overrides.get(ws.title)))
             if t:
                 _unit_from_sheet_name(t)
+                t.scope = scope_of(ws.title) or scope_of(t.title)
                 tables.append(_classify(t, sheet_overrides.get(ws.title)))
+            elif sum(1 for r in grid for v in r if parse_number(v) is not None) >= 3:
+                notes.append(f"{display_name} › {ws.title}: holds figures, but no table with years was found on it.")
         _kinds_from_sibling_sheets(tables)
     elif ext == ".xls":
         import xlrd
@@ -292,6 +514,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                              default_kind=_default_kind(sh.name, sheet_overrides.get(sh.name)))
             if t:
                 _unit_from_sheet_name(t)
+                t.scope = scope_of(sh.name) or scope_of(t.title)
                 tables.append(_classify(t, sheet_overrides.get(sh.name)))
         _kinds_from_sibling_sheets(tables)
     elif ext == ".csv":
@@ -302,9 +525,90 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
         if t:
             tables.append(_classify(t, None))
     elif ext == ".pdf":
-        tables.extend(_tables_from_pdf(path, display_name))
+        read = pdf_tables(path, display_name)
+        unread = next((t.pages_unread for t in read if t.pages_unread), [])
+        if unread:
+            notes.append(f"{display_name}: figures but no table with years on page(s) "
+                         f"{', '.join(str(p) for p in unread[:30])}{' and others' if len(unread) > 30 else ''}.")
+        tables.extend(_statements_only(read, display_name, notes))
+    elif ext == ".docx":
+        from docx import Document
+        doc = Document(str(path))
+        for i, table in enumerate(doc.tables, 1):
+            grid = [[cell.text.strip() for cell in row.cells] for row in table.rows]
+            t = extract_grid(grid, display_name, f"Table {i}", None,
+                             lambda r, c: f"table{i}!{get_column_letter(c + 1)}{r + 1}")
+            if t:
+                tables.append(_classify(t, None))
+    elif ext in (".html", ".htm"):
+        from html.parser import HTMLParser
+
+        class Tables(HTMLParser):
+            def __init__(self):
+                super().__init__(); self.tables = []; self.table = None; self.row = None; self.cell = None
+            def handle_starttag(self, tag, attrs):
+                if tag == "table": self.table = []
+                elif tag == "tr" and self.table is not None: self.row = []
+                elif tag in ("td", "th") and self.row is not None: self.cell = ""
+            def handle_data(self, data):
+                if self.cell is not None: self.cell += data
+            def handle_endtag(self, tag):
+                if tag in ("td", "th") and self.row is not None and self.cell is not None:
+                    self.row.append(re.sub(r"\s+", " ", self.cell).strip()); self.cell = None
+                elif tag == "tr" and self.table is not None and self.row is not None:
+                    self.table.append(self.row); self.row = None
+                elif tag == "table" and self.table is not None:
+                    self.tables.append(self.table); self.table = None
+        parser = Tables(); parser.feed(path.read_text(encoding="utf-8", errors="replace"))
+        for i, grid in enumerate(parser.tables, 1):
+            t = extract_grid(grid, display_name, f"Table {i}", None,
+                             lambda r, c: f"table{i}!{get_column_letter(c + 1)}{r + 1}")
+            if t: tables.append(_classify(t, None))
     _unit_from_document(tables)
     return tables, notes
+
+
+TRIAL_BALANCE = "Trial balance: "        # a note that starts so is turned into a message by Data Entry
+_TRIAL = re.compile(r"\btrial\s+balance\b", re.I)
+
+
+def _is_trial_balance(name: str, grid: list[list[Any]]) -> bool:
+    """Named so on its tab or in a short title line: a sentence that mentions one is not a trial balance."""
+    top = [v for r in grid[:6] for v in r if isinstance(v, str) and len(v) <= 80]
+    return bool(_TRIAL.search(name)) or any(_TRIAL.search(v) for v in top)
+
+
+def _note_empty_formulas(path, sheet, grid, display_name, formulas: dict, notes: list[str]) -> None:
+    """A formula saved without its result (a file written by another program, never opened in Excel) reads as an
+    empty cell. The line would vanish without a word, so it is named."""
+    if not any(v is None for r in grid for v in r):
+        return
+    if "wb" not in formulas:
+        from openpyxl import load_workbook
+        formulas["wb"] = load_workbook(path, data_only=False, read_only=True)
+    cells = [f"{get_column_letter(c.column)}{c.row}" for row in formulas["wb"][sheet].iter_rows(max_row=400, max_col=60)
+             for c in row if isinstance(c.value, str) and c.value.startswith("=")
+             and c.row <= len(grid) and c.column <= len(grid[c.row - 1]) and grid[c.row - 1][c.column - 1] is None]
+    if cells:
+        notes.append(f"{display_name} › {sheet}: {len(cells)} formula cell(s) hold no saved value and were read as "
+                     f"empty ({', '.join(cells[:8])}). Open the file in Excel, save it and upload it again.")
+
+
+def _statements_only(tables: list[SourceTable], display_name: str, notes: list[str]) -> list[SourceTable]:
+    """A document that contains primary financial statements (a titled balance sheet or P&L page) feeds the
+    FSA from those statements and what follows them (their notes and schedules). The front of the
+    document, before the first statement (a directors' report summary, sustainability data, a ten-year
+    highlights page), is left out: those tables carry statement-like words and totals but are not the
+    accounts. A document without a titled statement (a management pack, a plan) is read as before."""
+    starts = [t.page for t in tables if t.in_statements and t.classification in ("pnl", "bs")]
+    if not starts:
+        return tables
+    first = min(starts)
+    kept = [t for t in tables if t.in_statements or (t.page or 0) >= first]
+    if len(kept) < len(tables):
+        notes.append(f"{display_name}: read from the financial statements onwards; "
+                     f"{len(tables) - len(kept)} table(s) before them in the document left out.")
+    return kept
 
 
 def _spread_merged_labels(ws, grid: list[list[Any]]) -> tuple[list[list[Any]], int]:
@@ -376,6 +680,8 @@ def _kinds_from_sibling_sheets(tables: list[SourceTable]) -> None:
             r.cells = {relabel.get(p, p): c for p, c in r.cells.items()}
         if all(p.endswith("E") for p in t.periods) and t.classification in ("pnl", "bs", "other"):
             t.classification = "projections"
+
+
 _UNIT_CAPTION = re.compile(r"^\s*\(?\s*(?:in|amounts?|all (?:amounts|figures)|figures|rs\.?|inr|₹|usd)\b", re.I)
 
 
@@ -429,9 +735,9 @@ def _classify(t: SourceTable, override: str | None) -> SourceTable:
 
 
 _MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
-_PDF_PERIOD = re.compile(r"(\b" + _MON + r"\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b|"          # March 31, 2025
+_PDF_PERIOD = re.compile(r"(\b" + _MON + r"\s+\d{1,2}(?:st|nd|rd|th)?\s*,?\s*\d{4}\b|"          # March 31, 2025
                          r"\b\d{1,2}(?:st|nd|rd|th)?\s+" + _MON + r",?\s+\d{4}\b|"          # 31 March 2025
-                         r"(?:FY\s?)?\b\d{4}\s?[-–]\s?\d{2,4}\b|FY\s?'?\d{2,4}\s?[AEP]?|\b(?:Mar|March)[\s-]'?\d{2,4}\b|"
+                         r"(?:FY\s?)?\b\d{4}\s?[-–]\s?\d{2,4}\b|FY\s?'?\d{2,4}\s?[AEP]?|\b(?:Mar|March)[\s-]'?\d{2,4}\b(?!\s*,?\s*(?:19|20)\d{2})|"
                          r"\b31[./-]0?3[./-]\d{4}\b|\b(?:19|20)\d{2}\b)", re.I)
 _PDF_NUM = re.compile(r"\(?-?\d[\d,]*(?:\.\d+)?\)?|(?<=\s)[-–—](?=\s|$)")
 
@@ -444,9 +750,36 @@ _PDF_NOTES_PAGE = re.compile(r"notes (?:forming part of|to) (?:the )?(?:standalo
 # a statement's own title line (not a phrase inside a note, e.g. "fair value through profit and loss")
 _PDF_TITLE = re.compile(r"^\s*(?:standalone |consolidated )?(?:balance sheet|statement of (?:profit|cash|changes)|"
                         r"profit (?:and|&) loss|cash flow statement)[^.]{0,60}$", re.I)
+# "(Cont.)", "(contd.)", "(continued)" after a statement's title: the statement runs on from the page before
+_PDF_CONT = re.compile(r"\(\s*cont(?:d|inued)?\.?\s*\)", re.I)
+# a balance sheet's closing total: once printed, the statement is complete
+_PDF_BS_END = re.compile(r"^\s*total\s+(?:equity\s+(?:and|&)\s+liabilities|liabilities\s+(?:and|&)\s+"
+                         r"(?:shareholders'?\s+|stockholders'?\s+)?(?:equity|funds))\b", re.I)
+# words that leave a label unfinished at the end of a line ("... other than", "... of foreign")
+_PDF_OPEN_END = re.compile(r"(?:\b(?:and|or|of|the|than|from|to|in|on|for|with|by|at|a|an)|[,/&-])\s*$", re.I)
+# a figure, not a year: "1,000", "(58.33)", "400"
+_PDF_AMOUNT = re.compile(r"(?<![\w.,])\(?(?!(?:19|20)\d{2}\b)\d[\d,]*(?:\.\d+)?\)?(?![\w.,])")
 # "2. Revenue", "2.7 OTHER FINANCIAL ASSETS", "12.3.1 Leases"; some PDFs draw a check-box glyph ("X") first
 _PDF_NOTE_HEADING = re.compile(r"^\s*X*\s*\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+[A-Z][A-Za-z]")
 _PDF_STATEMENT = re.compile(r"statement of (?:profit|cash|changes)|balance sheet|profit and loss|cash flow", re.I)
+
+
+_PERSON = re.compile(r"^\s*X*\s*\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+(?:mr|ms|mrs|miss|dr|prof|shri|smt|sri)\b", re.I)
+
+
+def _note_number(line: str) -> tuple[int, ...] | None:
+    m = re.match(r"^\s*X*\s*(\d{1,2}(?:\.\d{1,2}){0,3})", line)
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def _next_note(line: str, last: tuple[int, ...] | None) -> bool:
+    """A numbered line opens a note only if it continues the notes' numbering (2.7 after 2.6, 12 after 11)
+    and names a subject, not a person: a numbered list inside a note (serial numbers of related parties,
+    "7 Mr. A B") restarts at 1 or names people, and must not be read as note 7."""
+    if _PERSON.match(line):
+        return False
+    n = _note_number(line)
+    return n is not None and (last is None or n >= last)
 
 
 def _statement_kind(title: str) -> str | None:
@@ -466,6 +799,43 @@ def _statement_kind(title: str) -> str | None:
 def _page_text(page) -> str:
     """Page text without phantom spaces (see clean_page). Line i of this text is 'p<n> line <i+1>' in sources."""
     return clean_page(page).extract_text() or ""
+
+
+class _FigureColumns:
+    """Where each period's figures end on a printed statement. Figures are right-aligned under their column, so a
+    line with a figure for one year only ("- " left out, the cell simply blank) still says which year it is."""
+
+    def __init__(self, page, lines: list[str], count: int):
+        self.count, self.edges = count, []
+        found = clean_page(page).extract_text_lines(return_chars=True)
+        self.lines = found if [f["text"] for f in found] == lines else None
+        if self.lines is None or count < 2:
+            return
+        rows = [ends for i, line in enumerate(lines)
+                if len(ends := self._ends(i, line)) >= count and all(re.search(r"\d", t) for _, t in ends[-count:])]
+        if len(rows) >= 3:
+            self.edges = [sorted(x)[len(x) // 2] for x in zip(*[[e for e, _ in r[-count:]] for r in rows])]
+
+    def _ends(self, i: int, line: str) -> list[tuple[float, str]]:
+        chars = [c for c in self.lines[i]["chars"] if c["text"].strip()]
+        out = []
+        for m in _PDF_NUM.finditer(" " + line):
+            at = len(re.sub(r"\s", "", (" " + line)[:m.end()])) - 1
+            if 0 <= at < len(chars):
+                out.append((chars[at]["x1"], m.group(0)))
+        return out
+
+    def place(self, i: int, line: str) -> dict[int, "re.Match"]:
+        """{column number: figure} for a line with fewer figures than columns, or {} when any is unclear."""
+        if not self.edges:
+            return {}
+        gap = min(b - a for a, b in zip(self.edges, self.edges[1:]))
+        out: dict[int, re.Match] = {}
+        for (end, _), m in zip(self._ends(i, line), _PDF_NUM.finditer(" " + line)):
+            near = min(range(self.count), key=lambda k: abs(self.edges[k] - end))
+            if gap > 0 and abs(self.edges[near] - end) <= min(6.0, gap / 4):
+                out[near] = m
+        return out
 
 
 def clean_page(page):
@@ -492,14 +862,172 @@ def clean_page(page):
     return page.filter(lambda o: o.get("object_type") != "char" or not phantom(o))
 
 
+def _spread_halves(page) -> list[tuple[str, Any]]:
+    """A landscape page that carries two printed pages side by side (an annual report saved as spreads)
+    is read as two pages, left then right. Text extraction otherwise runs each line across both: the left
+    page's label and figures, then the right page's label and figures, on one line. A spread is recognised
+    from its content alone: a vertical strip near the middle that no character crosses, figures on both
+    sides of it, and a right side whose lines start with words (labels), not figures. A wide single table
+    fails the last test: what sits right of a gap between its columns is figures."""
+    w, h = float(page.width), float(page.height)
+    if w <= h:
+        return [("", page)]
+    chars = [c for c in page.chars if (c.get("text") or "").strip()]
+    if len(chars) < 100:
+        return [("", page)]
+    cover = [0] * (int(w) + 2)
+    for c in chars:
+        for x in range(max(int(c["x0"]), 0), min(int(c["x1"]) + 1, len(cover))):
+            cover[x] += 1
+    best_len, best_at, run = 0, None, None
+    for x in range(int(w * 0.35), int(w * 0.65) + 1):
+        if cover[x] == 0:
+            run = x if run is None else run
+            if x - run + 1 > best_len:
+                best_len, best_at = x - run + 1, run
+        else:
+            run = None
+    if best_at is None or best_len < 6:
+        return [("", page)]
+    gx = best_at + best_len / 2
+    left, right = page.crop((0, 0, gx, h)), page.crop((gx, 0, w, h))
+    ltext, rtext = left.extract_text() or "", right.extract_text() or ""
+    if len(_PDF_AMOUNT.findall(ltext)) < 3 or len(_PDF_AMOUNT.findall(rtext)) < 3:
+        return [("", page)]
+    starts = [ln.split()[0] for ln in rtext.splitlines() if ln.split()]
+    worded = sum(1 for s in starts if re.match(r"\(?[A-Za-z]", s))
+    if worded < 0.6 * len(starts):
+        return [("", page)]
+    return [("L", left), ("R", right)]
+
+
+def _parts(pdf):
+    """(page number, side, page or half) one at a time. A parsed page is dropped before the next is read: kept
+    to the end, one annual report took 3.9 GB."""
+    for pno, page in enumerate(pdf.pages, 1):
+        for side, half in _spread_halves(page):
+            yield pno, side, half
+        page.close()
+
+
+_SIDE = {"": "", "L": "left", "R": "right"}
+
+
+def _link_neighbours(rows: list[SourceRow]) -> None:
+    for j, row in enumerate(rows):
+        row.prev_label = rows[j - 1].label if j else ""
+        row.next_label = rows[j + 1].label if j + 1 < len(rows) else ""
+
+
+def _continues_label(label: str, text: str) -> bool:
+    """A text-only line that finishes the label before it ("... of foreign" / "operations"): it starts in
+    lower case or the label is left open ("... other than"), and it is not a heading of its own (a
+    current / non-current or equity heading). Some PDFs extract headings in odd case ("non-current
+    assets", "equITy"), so the heading test comes first."""
+    if not label or not text or SECTION_HEAD.search(text) or SECTION_END.search(text):
+        return False
+    return text[:1].islower() or bool(_PDF_OPEN_END.search(label))
+
+
+def _repeats(before: list[SourceRow], after: list[SourceRow]) -> bool:
+    """A page that repeats most of the lines already read is a second statement, not the rest of the first."""
+    seen = {re.sub(r"\W+", " ", r.label).strip().lower() for r in before}
+    again = [r for r in after if re.sub(r"\W+", " ", r.label).strip().lower() in seen]
+    return len(again) * 2 >= len(after)
+
+
+_SCOPE = re.compile(r"\b(consolidated|consol|standalone|stand-alone|separate)\b", re.I)
+
+
+def scope_of(text: str | None) -> str | None:
+    """'consolidated' or 'standalone' when a title, sheet name or page header names the entity scope."""
+    found = {("standalone" if m.group(1).lower() in ("standalone", "stand-alone", "separate") else "consolidated")
+             for m in _SCOPE.finditer(text or "")}
+    return found.pop() if len(found) == 1 else None
+
+
+def _page_scope(lines: list[str]) -> str | None:
+    """The scope a page's running header or title names ("Standalone Financial Statements", "Notes to the
+    consolidated financial statements"). Only short lines near the top count: a sentence in a report that
+    mentions both is not a header."""
+    for line in lines[:8]:
+        if len(line) <= 90 and re.search(r"financial statements|balance sheet|statement of|notes", line, re.I):
+            sc = scope_of(line)
+            if sc:
+                return sc
+    return None
+
+
+def _same_entity_scope(a: str, b: str) -> bool:
+    """A standalone statement never runs on into a consolidated one (or the other way round)."""
+    sa = {w for w in ("standalone", "consolidated") if w in a.lower()}
+    sb = {w for w in ("standalone", "consolidated") if w in b.lower()}
+    return not (sa and sb and sa != sb)
+
+
+def _reader_code() -> tuple[str, ...]:
+    """The modules that decide what a PDF page reads as: a change in any of them makes the cache stale."""
+    here = Path(__file__).resolve().parent
+    return tuple(str(p) for p in sorted(here.glob("*.py")) if p.name in READER_MODULES)
+
+
+READER_MODULES = {"tables.py", "columns.py", "periods.py", "profiler.py", "units.py", "normaliser.py", "notes.py", "classifier.py"}
+
+
+def pdf_tables(path: Path, display_name: str) -> list[SourceTable]:
+    """Every table of a PDF, read once per document (pdf_cache)."""
+    from dataclasses import asdict
+
+    from ppa.intake import pdf_cache
+    data = pdf_cache.cached("tables", path, display_name, _reader_code(),
+                            lambda: [asdict(t) for t in _tables_from_pdf(path, display_name)])
+    return [SourceTable(**{**t, "rows": [SourceRow(**r) for r in t["rows"]]}) for t in data]
+
+
+def _read_one(args: tuple[str, str, str]) -> None:
+    path, name, data_dir = args
+    from ppa import config
+    config.DATA_DIR = Path(data_dir)
+    pdf_tables(Path(path), name)
+
+
+def read_ahead(files: list[tuple[Path, str]], min_bytes: int = 1_000_000) -> None:
+    """Read several large PDFs side by side, each in its own process, into the cache. Only a head start: any
+    failure is ignored and the caller reads the document itself. Two at a time (memory on a laptop)."""
+    from ppa import config
+    from ppa.intake import pdf_cache
+    todo = [(str(p), n, str(config.DATA_DIR)) for p, n in files
+            if p.suffix.lower() == ".pdf" and p.exists() and p.stat().st_size >= min_bytes
+            and not pdf_cache.has("tables", p, n, _reader_code())]
+    if len(todo) < 2:
+        return
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=2) as pool:
+            list(pool.map(_read_one, todo))
+    except Exception:
+        return
+
+
 def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     import pdfplumber
     out = []
     note_heading, note_closed = "", False          # notes run across pages ("(Contd.)")
+    note_seq: tuple[int, ...] | None = None        # number of the last note opened
     in_notes = False
+    doc_scope: str | None = None                   # standalone / consolidated section the pages are in
+    # the statement table read from the part (page, or half of a spread) before this one, and whether it ended
+    # there (signatures / "see accompanying notes" / its closing total): a statement that did not end runs on
+    prev: dict[str, Any] | None = None
+    unread: list[int] = []
+    tail_before: list[str] = []                    # the last lines of the page before: what introduces a table
     with pdfplumber.open(str(path)) as pdf:
-        for pno, page in enumerate(pdf.pages, 1):
+        for part_i, (pno, side, page) in enumerate(_parts(pdf)):
+            pk = f"p{pno}{side}"                         # row keys: unique per half of a spread
+            pc = f"p{pno}" + (f" {_SIDE[side]}" if side else "")    # what a reviewer reads: "p1 right line 9"
             lines = _page_text(page).splitlines()
+            doc_scope = _page_scope(lines) or doc_scope
+            before, tail_before = tail_before, lines[-12:]
             header_idx, periods = None, []
             for i, line in enumerate(lines[:40]):
                 if len(_PDF_PERIOD.sub("", line).strip()) > 60:
@@ -509,22 +1037,37 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 found = [p for k, p in enumerate(found) if p not in found[:k]]
                 if len(found) >= 2 and len(found) > len(periods):
                     header_idx, periods = i, found
+            one_line = None
+            if header_idx is None and any(_PDF_TITLE.match(l := _PDF_CONT.sub("", x)) and _statement_kind(l) in ("pnl", "bs")
+                                          for x in lines[:12]):
+                # a statement page with one date: "Balance sheet as at 31 March 2026" over a single column
+                for i, line in enumerate(lines[:15]):
+                    m = _PDF_PERIOD.search(line)
+                    p = parse_period(m.group(0)) if m and not m.group(0).strip().isdigit() else None
+                    if p and not PARTIAL_YEAR.search(line):
+                        header_idx, periods, one_line = i, [p], m.group(0)
             # a page that opens the notes often has no table of its own (an overview, accounting policies):
             # it still starts the notes, so this is decided before skipping pages without a year header
             # a statement's title may sit under the company's name, CIN and address; on a page with a table it
             # must come before the column header
             top = lines[:(header_idx + 1) if header_idx is not None else 5][:12]
-            statement_page = any(_PDF_TITLE.match(l) for l in top)
+            statement_page = any(_PDF_TITLE.match(_PDF_CONT.sub("", l)) for l in top)
             # "Notes to the financial statements" as a heading; a contents line ends with its page number
-            notes_head = any(_PDF_NOTES_PAGE.search(l) and not re.search(r"\s\d{1,3}\s*$", l) for l in lines[:8])
+            # the heading may wrap: "Notes forming part of the Standalone" / "Financial Statements"
+            notes_head = any(_PDF_NOTES_PAGE.search(pair) and not re.search(r"\s\d{1,3}\s*$", pair)
+                             for pair in (l + " " + (lines[k + 1] if k + 1 < len(lines) else "")
+                                          for k, l in enumerate(lines[:8])))
             if notes_head and not statement_page:
                 in_notes = True                # every later page of the file is notes, until a statement
             elif statement_page and header_idx is not None:
-                in_notes = False
+                in_notes, note_seq = False, None
+            if header_idx is None and sum(1 for l in lines if len(_PDF_AMOUNT.findall(l)) >= 2) >= 5:
+                unread.append(pno)
             if header_idx is None:
                 if in_notes:                   # a note that starts on this page continues on the next
                     for line in lines:
-                        if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1:
+                        if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1 and _next_note(line, note_seq):
+                            note_seq = _note_number(line)
                             note_heading, note_closed, sub = re.sub(r"^\s*X+\s*", "", line.strip()), False, ""
                 continue
             is_notes = in_notes
@@ -536,26 +1079,60 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 # a unit caption printed further down the page ("(In Rs. crore)" above a later table)
                 unit_line = next((l for l in lines if _is_unit_caption(l)), None)
                 unit = detect_unit([unit_line]) if unit_line else None
-            rows, heading, sub = [], "", ""
-            rows, heading, sub, section = [], "", "", ""
+            title = next((l.strip() for l in lines[:header_idx + 1] if _PDF_STATEMENT.search(l)),
+                         lines[0] if lines else "")
+            # a statement that runs on from the part before (the liabilities of a balance sheet on the next
+            # page, the right half of a spread): both parts carry the statement's title, the same columns, and
+            # the first did not end (no signatures, no closing total) or the second says "(contd.)". Its lines
+            # join that table, and its headings carry over.
+            runs_on = (not is_notes and statement_page and prev is not None and prev["part"] == part_i - 1
+                       and prev["table"].periods == labels
+                       and _statement_kind(_PDF_CONT.sub("", title)) == prev["table"].classification
+                       and (bool(_PDF_CONT.search(title)) or not prev["closed"])
+                       and _same_entity_scope(prev["table"].title, title))
+            rows, sub = [], ""
+            heading, section = (prev["heading"], prev["section"]) if runs_on else ("", "")
+            closed = False
             seg_at = None                      # index in rows where a segment-wise block starts
             start = 0 if is_notes else header_idx + 1
+            last_row_line = None               # line index of the last row read, for wrapped labels
+            text_line = None                   # (line index, heading and section before it) of the last text-only line
+            columns_at = None if is_notes or len(labels) < 2 else _FigureColumns(page, lines, len(labels))
             for i, line in enumerate(lines[start:], start=start + 1):
                 if _PDF_FOOTER.search(line):
+                    closed = True
                     break                      # signatures / "accompanying notes" / page footer
                 if not is_notes and seg_at is None and _PDF_SEGMENT.search(line):
                     seg_at = len(rows)         # revenue / results by segment: a separate, reference table
                     heading = line.strip()
                     continue
                 if is_notes:
-                    if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1:
+                    if _PDF_NOTE_HEADING.match(line) and len(_PDF_NUM.findall(" " + line)) <= 1 and _next_note(line, note_seq):
+                        note_seq = _note_number(line)
                         note_heading, note_closed, sub = re.sub(r"^\s*X+\s*", "", line.strip()), False, ""
                         continue
                     if _PDF_PERIOD.search(line):
                         continue               # repeated column header inside a note
                 nums = list(_PDF_NUM.finditer(" " + line))
+                placed = columns_at.place(i - 1, line) if columns_at and 0 < len(nums) <= len(labels) else {}
+                if placed and len(placed) < len(labels) and max(placed.values(), key=lambda m: m.end()).end() == nums[-1].end():
+                    first = min(m.start() for m in placed.values())
+                    text = re.sub(r"\s+\d{1,2}(?:\.\d+)?\s*$", "", (" " + line)[:first]).strip(" .:")
+                    vals = {labels[k]: v for k, m in placed.items() if (v := parse_number(m.group(0))) is not None}
+                    if vals and text.strip("()[]-–—.,0123456789 ") and not is_derived(text) and not _PDF_PERIOD.search(text):
+                        rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label=text, values=vals,
+                                              cells={kk: f"{pc} line {i}" for kk in vals}, heading=heading,
+                                              section=section))
+                        last_row_line = i
+                        continue
                 if len(nums) < len(labels):
                     if line.strip() and not nums:
+                        if (not is_notes and rows and last_row_line == i - 1
+                                and _continues_label(rows[-1].label, line.strip())):
+                            rows[-1].label = f"{rows[-1].label} {line.strip()}"     # a label wrapped under its figures
+                            last_row_line = i
+                            continue
+                        text_line = (i, heading, section)
                         heading = line.strip()
                         sub = line.strip()
                         section = (heading if SECTION_HEAD.search(heading) else
@@ -578,54 +1155,83 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     # an unlabelled figure line in a note is the total of the lines above it (a sub-total when
                     # more follow): notes.blocks decides from the figures which lines it closes
                     vals = {lab: parse_number(m.group(0)) for lab, m in zip(labels, tail)}
-                    vals = {k: v for k, v in vals.items() if v is not None}
+                    vals = {kk: v for kk, v in vals.items() if v is not None}
                     if vals:
-                        rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label="Total", values=vals,
-                                              cells={k: f"p{pno} line {i}" for k in vals}, heading=note_heading))
+                        rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label="Total", values=vals,
+                                              cells={kk: f"{pc} line {i}" for kk in vals}, heading=note_heading))
                     continue
                 if not label.strip("()[]-–—.,0123456789 ") or (not is_notes and _PDF_PERIOD.search(label)):
                     continue                   # a wrapped label's figures, or a sentence quoting a date
+                if not is_notes and any(m.start() < tail[-1].end() - 1 and m.end() > tail[0].start() - 1
+                                        and not m.group(0).strip().isdigit() for m in _PDF_PERIOD.finditer(line)):
+                    continue                   # the "figures" are a year ("Annual Report 2025-26"): a running footer
+                if (not is_notes and text_line and text_line[0] == i - 1 and label[:1].islower()
+                        and _continues_label(heading, label)):
+                    # a label wrapped above its figures: "Bank balances other than cash and" / "cash equivalents 9 8"
+                    label, heading, section = f"{heading} {label}", text_line[1], text_line[2]
                 if not is_notes and not multi:
                     # trailing note number(s) -> row.note, e.g. "... 21" or "... 3 & 32" or "... 5(a)"
                     mnote = re.search(r"\s+(\d{1,2}(?:\.\d+)*(?:\s?\([a-z]{1,4}\))?(?:\s*(?:&|,|and)\s*\d{1,2}(?:\.\d+)*(?:\s?\([a-z]{1,4}\))?)*)\s*&?$", label)
                     if mnote:
                         label = label[:mnote.start()].strip()
                 vals = {lab: parse_number(m.group(0)) for lab, m in zip(labels, tail)}
-                vals = {k: v for k, v in vals.items() if v is not None}
+                vals = {kk: v for kk, v in vals.items() if v is not None}
+                alts = {lab: a for lab, m in zip(labels, tail) if (a := other_reading(m.group(0))) is not None}
                 if is_notes:
                     if not label:
                         # an unlabelled figure line closes the note's main breakdown: it is the note total.
                         # Anything after it (disaggregations, reconciliations) is a separate table.
                         if note_heading and not note_closed and vals:
-                            rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label="Total", values=vals,
-                                                  cells={k: f"p{pno} line {i}" for k in vals}, heading=note_heading))
+                            rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label="Total", values=vals,
+                                                  cells={kk: f"{pc} line {i}" for kk in vals}, heading=note_heading))
                         continue
                     heading = note_heading if (note_heading and not note_closed) else (sub or "")
-                if not label or DERIVED_LABEL.search(label):
+                if not label or is_derived(label):
                     continue
                 note = mnote.group(1) if mnote else None
                 mref = NOTE_REF.search(label)
                 if mref:
                     note = note or mref.group(1)
                     label = (label[:mref.start()] + label[mref.end():]).strip(" -–:,") or label
-                rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label=label, values=vals,
-                                      cells={k: f"p{pno} line {i}" for k in vals}, heading=heading, note=note,
-                                      section=section))
+                rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label=label, values=vals,
+                                      cells={kk: f"{pc} line {i}" for kk in vals}, heading=heading, note=note,
+                                      section=section, alt=alts))
+                last_row_line = i
                 if SECTION_TOTAL.match(label):
                     section = ""
-            for j, row in enumerate(rows):
-                row.prev_label = rows[j - 1].label if j else ""
-                row.next_label = rows[j + 1].label if j + 1 < len(rows) else ""
+                if _PDF_BS_END.match(label):
+                    closed = True              # the balance sheet's closing total: nothing of it follows
             seg_rows = rows[seg_at:] if seg_at is not None else []
             rows = rows[:seg_at] if seg_at is not None else rows
             if len(seg_rows) >= 2:
+                _link_neighbours(seg_rows)
                 out.append(_classify(SourceTable(file=display_name, sheet=None, page=pno, orientation="columns",
                                                  unit=unit, unit_evidence=None, periods=labels, rows=seg_rows,
-                                                 title=seg_rows[0].heading), "segments"))
+                                                 title=seg_rows[0].heading, part=_SIDE[side], scope=doc_scope,
+                                                 in_statements=is_notes or statement_page), "segments"))
+            if runs_on and rows and _repeats(prev["table"].rows, rows):
+                runs_on = False                # the same lines again: a second statement (another entity, a restatement)
+            if runs_on and rows:
+                t = prev["table"]
+                t.rows.extend(rows)
+                t.part = f"–{pno}" if pno != t.page else ("" if t.part in ("left", "right") else t.part)
+                t.unit = t.unit or unit
+                _link_neighbours(t.rows)
+                prev.update(part=part_i, closed=closed or seg_at is not None, heading=heading, section=section)
+                continue
+            prev = None
             if len(rows) >= 2:
-                title = next((l.strip() for l in lines[:header_idx + 1] if _PDF_STATEMENT.search(l)),
-                             lines[0] if lines else "")
+                _link_neighbours(rows)
                 t = SourceTable(file=display_name, sheet=None, page=pno, orientation="columns", unit=unit,
-                                unit_evidence=unit_line, periods=labels, rows=rows, title=title)
-                out.append(_classify(t, "notes" if is_notes else _statement_kind(title)))
+                                unit_evidence=unit_line, periods=labels, rows=rows, title=title, part=_SIDE[side],
+                                scope=scope_of(title) or doc_scope, in_statements=is_notes or statement_page,
+                                one_period=one_line is not None,
+                                as_at=_full_date(one_line) if one_line else None,
+                                context="\n".join(before + ["[this page]"] + lines[:header_idx + 1])[-2500:])
+                out.append(_classify(t, "notes" if is_notes else _statement_kind(_PDF_CONT.sub("", title))))
+                if not is_notes and statement_page and t.classification in ("pnl", "bs", "cashflow"):
+                    prev = {"table": t, "part": part_i, "closed": closed or seg_at is not None,
+                            "heading": heading, "section": section}
+    if out:
+        out[0].pages_unread = sorted(set(unread))
     return out

@@ -1,0 +1,40 @@
+{# expects: label, agent, text, unit_label, v (Val as dict), files (SourceView), other (SourceRef), questions, deal, file_names #}
+<div class="ev-hd">
+  {% if agent %}<div class="kicker">{{ agent }}</div>{% endif %}
+  <h2>{{ label }}</h2>
+  <div class="ev-val">
+    <span class="big">{{ text or "—" }}</span>{% if unit_label %}<span class="muted">{{ unit_label }}</span>{% endif %}
+    <span class="sp"></span>
+    {% if v.confidence %}<span class="pill {{ v.confidence }}">{{ v.confidence }} confidence</span>{% endif %}
+    {% if v.status %}<span class="pill {{ v.status }}">{{ v.status }}</span>{% endif %}
+    <span class="pill">{{ (files | length) + (other | length) }} source{{ 's' if (files | length) + (other | length) != 1 }}</span>
+  </div>
+</div>
+
+{% if v.reasoning %}
+<div class="ev-sec"><p class="small" style="margin:0"><b>Agent's note:</b> {{ v.reasoning }}</p></div>
+{% endif %}
+
+<div class="ev-sec">
+  <h3>Source document{{ 's' if (files | length) + (other | length) != 1 }}</h3>
+  {% for sv in files %}
+    {% include "partials/source_card.html" %}
+  {% endfor %}
+  {% if other %}
+  <dl class="facts-grid">
+    {% for r in other %}
+      <dt>{{ r.file }}</dt>
+      <dd>{% if r.sheet %}{{ r.sheet }}{% if r.cell %} › {{ r.cell }}{% endif %}{% elif r.page %}p.{{ r.page }}{% endif %}
+        {% if r.quote %}<span class="quote">{{ r.quote }}</span>{% endif %}</dd>
+    {% endfor %}
+  </dl>
+  {% endif %}
+  {% if not files and not other %}<p class="muted small" style="margin:0">No source recorded.</p>{% endif %}
+</div>
+
+{% if questions %}
+<div class="ev-sec"><h3>Open questions on this line</h3>
+  {% for q in questions %}<div class="callout warn small">{{ q.text }}</div>{% endfor %}
+  <a class="btn small" href="#questions" onclick="closeDrawer()">Answer in Questions →</a>
+</div>
+{% endif %}

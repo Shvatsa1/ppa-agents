@@ -1,18 +1,22 @@
 """Deals list, deal workspace, panels, runs, run log and downloads."""
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.web import choose_step, not_final, templates, waiting, workspace_context
+from ppa.agents.registry import active_agents
 from ppa.orchestrator import runner
+from ppa.orchestrator.graph import downstream, readers_of
 from ppa.state import issues, store
 from ppa.state.models import DealMeta, RunEvent
 
 router = APIRouter()
 
-PANELS = {"files", "mappings", "agents", "consideration", "summary", "dealbar",
-          "agent_panel"}
+PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration", "summary", "checks", "results",
+          "dealbar", "agent_panel"}
 
 
 def _load(deal_id: str):
@@ -140,10 +144,33 @@ def run(request: Request, deal_id: str, agent: str = Form("")):
     return resp
 
 
+@router.post("/deals/{deal_id}/valuation-date")
+def set_valuation_date(deal_id: str, valuation_date: str = Form(...)):
+    """The analyst's valuation date. The SPA reader fills it from the closing date when it is empty, and leaves
+    a date set here alone. Agents that use the date and have already run are run again."""
+    try:
+        new = date.fromisoformat(valuation_date.strip()).isoformat()
+    except ValueError:
+        raise HTTPException(400, "valuation date must be YYYY-MM-DD")
+    state = _load(deal_id)
+    if runner.is_running(deal_id):
+        raise HTTPException(409, "a run is in progress")
+    if new != state.deal.valuation_date:
+        with store.edit(deal_id) as saved:
+            store.log_event(saved, RunEvent(kind="override", message=f"valuation date {new}"))
+            saved.deal.valuation_date = new
+            ran = {n for n, a in saved.agents.items() if a.last_run}
+        agents = active_agents()
+        again = downstream(agents, readers_of(agents, ["deal.valuation_date"]))
+        if ran & again:
+            runner.start_run(deal_id, again)
+    return RedirectResponse(f"/deals/{deal_id}", status_code=303)
+
+
 @router.get("/deals/{deal_id}/log", response_class=HTMLResponse)
 def run_log(request: Request, deal_id: str):
     state = _load(deal_id)
-    events = list(reversed(state.run_log[-500:]))
+    events = list(reversed(store.run_log(deal_id, last=500)))
     llm_calls = [e for e in events if e.kind == "llm_call"]
     return templates.TemplateResponse(request, "runlog.html",
                                       {"deal": state.deal, "events": events, "llm_calls": llm_calls})
@@ -152,15 +179,31 @@ def run_log(request: Request, deal_id: str):
 @router.get("/deals/{deal_id}/download")
 def download(deal_id: str, draft: int = 0):
     state = _load(deal_id)
-    if not state.output_workbook:
-        raise HTTPException(404, "No workbook produced yet")
-    path = (store.deal_dir(deal_id) / state.output_workbook).resolve()
-    if store.deal_dir(deal_id).resolve() not in path.parents or not path.exists():
-        raise HTTPException(404)
     if not draft:                                # no "final" while something blocks it; the draft is always there
         why = not_final(state)
         if why:
             raise HTTPException(409, f"The final workbook is not ready: {why} Download the draft instead.")
     note = issues.balance_note(state)
     tag = "" if not draft else ("_DRAFT_does-not-balance" if note and not note[1] else "_DRAFT")
-    return FileResponse(path, filename=f"{state.deal.id}{tag}_output.xlsx")
+    from ppa.excel.model import newest_model_file
+    newest = newest_model_file(deal_id)
+    if newest is not None:
+        return FileResponse(newest, filename=f"{state.deal.id}{tag}_model.xlsx")
+    report = state.output_report or {}
+    model = report.get("model") or {}
+    if model.get("path"):
+        folder = store.deal_dir(deal_id).resolve()
+        path = (folder / model["path"]).resolve()
+        if folder in path.parents and path.is_file():
+            return FileResponse(path, filename=f"{state.deal.id}{tag}_model.xlsx")
+    if state.output_workbook and "model" not in report:
+        folder = store.deal_dir(deal_id).resolve()
+        path = (folder / state.output_workbook).resolve()
+        if folder in path.parents and path.is_file():
+            return FileResponse(path, filename=f"{state.deal.id}{tag}_output.xlsx")
+    from ppa.excel.attrition_cr import model_template
+
+    path = model_template(state, store.upload_dir(deal_id))
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, filename=f"{state.deal.id}{tag}_model.xlsx")

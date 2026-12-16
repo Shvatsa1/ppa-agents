@@ -24,6 +24,7 @@ def now_iso() -> str:
 
 
 class SourceRef(BaseModel):
+    multiplier: float | None = None
     file: str
     sheet: str | None = None
     cell: str | None = None
@@ -55,6 +56,7 @@ class Question(BaseModel):
     answer: str | None = None
     answered_by: str | None = None
     created_at: str = Field(default_factory=now_iso)
+    detail: dict | None = None           # structured figures a screen lays out as a table (e.g. two names by year)
 
 
 class DealMeta(BaseModel):
@@ -66,7 +68,15 @@ class DealMeta(BaseModel):
     currency: str = "INR"
     base_unit: str = "INR_mn"
     valuation_date: str | None = None
+    fiscal_year_end: str | None = None          # "MM-DD"; no default. Required before customer contracts.
     client: str = ""
+    # Filled from the SPA when the analyst left them empty (see SpaReaderAgent._deal_fields).
+    sellers: str = ""
+    pct_acquired: float | None = None
+    deal_structure: str | None = None
+    # field name -> agent that filled it. An agent may update a field only while it is listed here as
+    # that agent's; a value typed by the analyst is never listed, so it is never overwritten.
+    prefilled: dict[str, str] = {}
     created_at: str = Field(default_factory=now_iso)
 
 
@@ -91,10 +101,28 @@ class FileRecord(BaseModel):
     # client_data: financials, projections, customer list, order book, headcount, fixed asset register
     # spa: the share purchase agreement · deal_doc: funds flow, closing statement, disclosure letter
     # market_data: Capital IQ / Bloomberg peer export, Rf / ERP / size premium / CRP tables
-    role: Literal["client_data", "template", "spa", "deal_doc", "market_data", "other"] = "client_data"
+    # customer_list: customer-wise revenue by year (Customer Attrition & Relationships agent)
+    role: Literal["client_data", "customer_list", "template", "spa", "deal_doc", "market_data", "other",
+                  "order_book", "headcount", "tax_report", "model", "business_profile"] = "client_data"
     sheets: list[SheetProfile] = []
     pages: int | None = None
     profile_error: str | None = None
+    # What the file is, from its contents (ppa/intake/about.py). `held`: no agent reads it until the user confirms.
+    role_set_by: Literal["user", "model"] | None = None
+    read_status: Literal["read", "failed"] | None = None
+    held: bool = False
+    suggested_role: str | None = None
+    also: list[str] = []                        # further roles it serves: an offer letter with the target's accounts
+    file_kind: str | None = None
+    reason: str | None = None
+    helps_with: str | None = None
+    fs_version: int = 1
+    superseded_by: str | None = None
+
+    @property
+    def uses(self) -> set[str]:
+        """Every role an agent may read this file for."""
+        return {self.role, *self.also}
 
 
 class MappingDecision(BaseModel):
@@ -102,7 +130,7 @@ class MappingDecision(BaseModel):
     source: SourceRef
     source_label: str
     fsa_id: str | None                          # None = unmapped; "ignore" = deliberately skipped
-    method: Literal["client_memory", "synonym", "fuzzy", "llm", "user", "none"]
+    method: Literal["client_memory", "synonym", "schedule_iii", "fuzzy", "llm", "user", "none"]
     confidence: Confidence
     reasoning: str | None = None
     status: Status = "suggested"
@@ -167,6 +195,10 @@ class CheckAcceptance(BaseModel):
     gaps: dict[str, float] = {}                 # period -> the gap that was accepted; a different gap is open again
     by: str = "user:analyst"
     at: str = Field(default_factory=now_iso)
+    statement_tables: list[dict[str, Any]] = []
+    note_gaps: list[dict[str, Any]] = []
+    tallies: list[dict[str, Any]] = []
+    closing_balance_sheet: dict[str, Any] | None = None
 
 
 class ConsiderationItem(BaseModel):
@@ -191,6 +223,16 @@ class Consideration(BaseModel):
     pct_acquired: Val[float] | None = None
     adjustments: list[dict[str, Any]] = []             # net debt, working capital, leakage
     non_compete: dict[str, Any] | None = None
+    # PPA inputs from the SPA; each entry carries verified + source like adjustments
+    deal_structure: Val[str] | None = None
+    currency: Val[str] | None = None
+    earn_out_terms: list[dict[str, Any]] = []
+    working_capital_peg: dict[str, Any] | None = None
+    transaction_costs: list[dict[str, Any]] = []
+    share_consideration: list[dict[str, Any]] = []
+    pre_existing_relationships: list[dict[str, Any]] = []
+    specific_indemnities: list[dict[str, Any]] = []
+    governing_law: Val[str] | None = None
     source_file: str | None = None
     source_files: list[str] = []                       # SPA first, then any deal documents read
     terms: dict[str, Any] = {}
@@ -233,6 +275,8 @@ class DealState(BaseModel):
     figure_edits: list[FigureEdit] = []         # figures typed over by the analyst, with reasons
     accepted_checks: list[CheckAcceptance] = [] # failed checks accepted by the analyst, with reasons
     agents: dict[str, AgentState] = {}
-    run_log: list[RunEvent] = []
+    # The run log is not part of the state: it is the append-only events.jsonl beside it (store.run_log), so
+    # the state stays small enough to checkpoint. Older state files that still carry `run_log` load fine:
+    # unknown keys are ignored.
     output_workbook: str | None = None          # path relative to the deal's run folder
     output_report: dict[str, Any] = {}          # what the writer did (cells written, placeholders, skips)

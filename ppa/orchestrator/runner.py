@@ -1,38 +1,36 @@
-"""Runs agents over a deal's state (CLAUDE.md section 6).
+"""Runs agents over a deal's state (CLAUDE.md section 6). The run itself is a LangGraph graph (flow.py).
 
-* run_all / run_agent / rerun_downstream. One run at a time per deal, in a background thread
+* run_all / run_agent / rerun_downstream / resume. One run at a time per deal, in a background thread
   (start_run) so the web UI stays responsive and polls the agent board.
-* Agents run in dependency order. An agent is `blocked` if one of its `required` paths is empty, the
-  agent producing a required path errored or has unanswered blocking questions, or its precheck fails.
-  Optional upstream agents (producing only non-required reads) never block it: it runs with what is
+* Agents run in dependency order, one graph node each; those that do not depend on each other run together. An agent is `blocked` if one of its `required` paths is
+  empty, the agent producing a required path errored, or its precheck fails. Questions never block: the agent
+  runs on what is there and the asked-about input stays a placeholder in the model. Optional upstream agents (producing only non-required reads) never block it: it runs with what is
   there and leaves placeholders / questions. Other branches always continue.
 * Writes outside an agent's declared `writes` are rejected. Analyst overrides
   (status == "overridden", mapping method == "user") are never overwritten by a re-run.
-* State is saved after every agent step, with a snapshot in the run folder.
+* State is saved after every agent step, with a snapshot in the run folder, and checkpointed by the graph.
+* Questions do not pause a run. A run paused by an earlier version (at `ask`) is still continued by the next
+  run of the deal (an answer from the app, or `resume` with answers).
 """
 from __future__ import annotations
 
 import json
 import threading
 import traceback
-from datetime import datetime, timezone
-from typing import Any
 
-from pydantic import BaseModel
-
-from ppa.agents.base import Agent, AgentResult, RunContext
+from ppa.agents.base import Agent
 from ppa.agents.registry import active_agents
-from ppa.orchestrator.graph import paths_overlap, build_graph, downstream, readers_of, topo_order
-from ppa.state import edits, issues, store
-from ppa.state.models import AgentState, DealState, Question, RunEvent, now_iso
-
-
-class WriteViolation(Exception):
-    pass
+from ppa.orchestrator import flow
+from ppa.orchestrator.graph import downstream, readers_of
+from ppa.orchestrator.step import (WriteViolation, apply_answer, apply_result, blocked_reason, get_path, is_empty, is_locked,
+                                   merge_preserving_overrides, run_step, set_path)
+from ppa.state import store
+from ppa.state.models import AgentState, DealState, RunEvent
 
 
 _active: dict[str, threading.Thread] = {}
 _active_lock = threading.Lock()
+_later: dict[str, set[str]] = {}
 
 
 # --------------------------------------------------------------------------- public API
@@ -48,6 +46,8 @@ def start_run(deal_id: str, only: set[str] | None = None) -> bool:
     with _active_lock:
         t = _active.get(deal_id)
         if t and t.is_alive():
+            if only:                                   # an answer given during a run is worked on when it ends
+                _later.setdefault(deal_id, set()).update(only)
             return False
         # Mark targets queued before the thread starts so the UI shows it on the very next render.
         agents = active_agents()
@@ -70,6 +70,13 @@ def run_agent(deal_id: str, name: str, agents: list[Agent] | None = None) -> Dea
     return _run(deal_id, {name}, agents or active_agents())
 
 
+def resume(deal_id: str, answers: dict[str, str], user: str = "analyst",
+           agents: list[Agent] | None = None) -> DealState:
+    """Answer blocking questions and continue the paused run: the answers are applied inside the graph, and the
+    asking agents plus every agent downstream of the answered paths run again."""
+    return _run(deal_id, None, agents or active_agents(), {"answers": dict(answers), "user": user})
+
+
 def rerun_downstream(deal_id: str, changed_paths: list[str],
                      agents: list[Agent] | None = None) -> DealState:
     agents = agents or active_agents()
@@ -80,6 +87,16 @@ def rerun_downstream(deal_id: str, changed_paths: list[str],
 # --------------------------------------------------------------------------- internals
 
 def _safe_run(deal_id: str, only: set[str] | None) -> None:
+    while True:
+        _run_once(deal_id, only)
+        with _active_lock:
+            only = _later.pop(deal_id, None)
+            if not only:
+                _active.pop(deal_id, None)
+                return
+
+
+def _run_once(deal_id: str, only: set[str] | None) -> None:
     try:
         _run(deal_id, only, active_agents())
     except Exception:  # surfaced through the event log; never kill the server thread silently
@@ -89,105 +106,23 @@ def _safe_run(deal_id: str, only: set[str] | None) -> None:
         store.save(state)
 
 
-def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
-    by_name = {a.name: a for a in agents}
-    order = [n for n in topo_order(agents) if only is None or n in only]
-    deps = build_graph(agents)
-    run_ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = store.deal_dir(deal_id) / run_ts
-    ctx = RunContext(deal_id=deal_id, run_ts=run_ts, run_dir=run_dir,
-                     upload_dir=store.upload_dir(deal_id))
+def _run(deal_id: str, only: set[str] | None, agents: list[Agent], resume: dict | None = None) -> DealState:
+    return flow.run(deal_id, only, agents, resume)
 
-    state = store.load(deal_id)
-    from ppa.agents.registry import ACTIVE       # questions/status left by agents no longer in the app
-    state.questions = [q for q in state.questions if q.agent in ACTIVE or q.agent.startswith("user")]
-    state.agents = {k: v for k, v in state.agents.items() if k in ACTIVE}
-    ctx.llm = LazyLLM(lambda rec: store.log_event(state, RunEvent(
-        kind="llm_call", agent=rec.get("agent"), message=rec.get("purpose", ""), data=rec)))
-    for n in order:
-        state.agents.setdefault(n, AgentState()).status = "queued" if by_name[n].built else "not_built"
-    store.log_event(state, RunEvent(kind="run_start", message=f"run {run_ts}",
-                                    data={"agents": order}))
-    store.save(state)
 
-    for name in order:
-        agent = by_name[name]
-        st = state.agents.setdefault(name, AgentState())
-        if not agent.built:
-            st.status = "not_built"
-            st.notes = [f"Planned for phase {agent.phase}."]
-            continue
-
-        reason = _blocked_reason(agent, state, deps, by_name)
-        if reason:
-            st.status, st.notes, st.last_run = "blocked", [reason], now_iso()
-            store.log_event(state, RunEvent(kind="agent_blocked", agent=name, message=reason))
-            store.save(state, snapshot_dir=run_dir)
-            continue
-
-        st.status, st.error = "running", None
-        store.log_event(state, RunEvent(kind="agent_start", agent=name))
-        store.save(state)
-        ctx.log = lambda msg, _n=name: store.log_event(state, RunEvent(kind="info", agent=_n, message=msg))
-        try:
-            result = agent.run(state.model_copy(deep=True), ctx)
-            answered_ids = {q.id for q in state.questions if q.answer}
-            if any(w.split(".")[0] == "financials" for w in agent.writes):
-                edits.strip(state)                 # the agent's output goes in clean, then the edits go back on
-                _apply(state, agent, result)
-                if state.figure_edits:
-                    edits.apply(state)
-                issues.sync(state)
-            else:
-                _apply(state, agent, result)
-            open_blocking = [q for q in state.questions if q.agent == agent.name
-                             and q.blocking and not q.answer and q.id not in answered_ids]
-            st.status = "blocked" if open_blocking else "done"
-            st.notes = result.notes + (
-                [f"{len(open_blocking)} blocking question(s) need an answer."] if open_blocking else [])
-            store.log_event(state, RunEvent(kind="agent_end", agent=name,
-                                            message=st.status, data={"questions": len(result.questions)}))
-        except Exception as exc:
-            st.status, st.error = "error", f"{type(exc).__name__}: {exc}"
-            store.log_event(state, RunEvent(kind="agent_error", agent=name, message=st.error,
-                                            data={"traceback": traceback.format_exc()[-2000:]}))
-        st.last_run = now_iso()
-        store.save(state, snapshot_dir=run_dir)
-
-    _export(state, ctx)
-    store.log_event(state, RunEvent(kind="run_end", message=f"run {run_ts}"))
-    store.save(state, snapshot_dir=run_dir)
-    return state
+# The workbook writers and the lazy model client live in flow.py; these names stay for existing callers.
+_export = flow.export_workbook
 
 
 CELL_INDEX = "cells.json"          # next to output.xlsx: what each cell holds (WriteReport.index)
 
 
-def _export(state: DealState, ctx: RunContext) -> None:
-    """Write the FSA workbook after every run that has something to write."""
-    if not (state.financials.historicals or state.financials.projections or state.consideration.items):
-        return
-    try:
-        from ppa.excel.writer import export
-        out = ctx.run_dir / "output.xlsx"
-        report = export(state, ctx.upload_dir, out)
-        (ctx.run_dir / CELL_INDEX).write_text(json.dumps(report.index), encoding="utf-8")
-        state.output_workbook = f"{ctx.run_ts}/output.xlsx"
-        state.output_report = {"summary": report.summary(), "template": report.template,
-                               "written": report.written, "placeholders": report.placeholders,
-                               "skipped_formula": report.skipped_formula, "unplaced": report.unplaced,
-                               "renamed": report.renamed, "year_cell": report.year_cell, "notes": report.notes,
-                               "completed": report.completed, "links": report.links}
-        store.log_event(state, RunEvent(kind="info", message=report.summary()))
-    except Exception as exc:
-        store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
-                                        message=f"workbook export failed: {type(exc).__name__}: {exc}",
-                                        data={"traceback": traceback.format_exc()[-2000:]}))
-
-
 def rewrite_workbook(deal_id: str, change=None) -> DealState:
     """Write the workbook again from the saved state, without running any agent or model (about a second).
     `change(state)` is applied first, under the store lock, so an edit and its workbook are saved together."""
+    from datetime import datetime, timezone
+    from ppa.agents.base import RunContext
+    from ppa.state import issues
     with store.edit(deal_id) as state:
         if change is not None:
             change(state)
@@ -196,147 +131,18 @@ def rewrite_workbook(deal_id: str, change=None) -> DealState:
         _export(state, RunContext(deal_id=deal_id, run_ts=run_ts, run_dir=store.deal_dir(deal_id) / run_ts,
                                   upload_dir=store.upload_dir(deal_id)))
     return state
+_export_model = flow.export_model
+LazyLLM = flow.LazyLLM
 
 
-class LazyLLM:
-    """Creates the model client on first use, so runs that need no model never require one."""
-
-    def __init__(self, on_call):
-        self._on_call, self._client = on_call, None
-
-    def complete(self, req):
-        if self._client is None:
-            from ppa.llm.provider import get_client
-            self._client = get_client(on_call=self._on_call)
-        return self._client.complete(req)
-
-
-def _blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]],
-                    by_name: dict[str, Agent] | None = None) -> str | None:
-    by_name = by_name or {}
-    ups = deps.get(agent.name, set())
-    required_ups: set[str] = set()
-    for path in agent.required:
-        producers = [u for u in sorted(ups) if u in by_name
-                     and any(paths_overlap(path, w) for w in by_name[u].writes)]
-        if not producers:
-            continue                                   # uploads / deal form: the precheck covers these
-        required_ups.update(producers)
-        if _is_empty(_get_path(state, path)):
-            who = ", ".join(f"{by_name[u].title} ({_status(state, u)})" for u in producers)
-            return f"Needs {path} from {who} or an analyst entry."
-    if not agent.required:                             # no declaration: every upstream agent is required
-        required_ups = set(ups)
-    for up in sorted(required_ups):
-        status = _status(state, up)
-        if status in ("error", "queued", "running", "not_run"):
-            if status == "not_run" and not _is_empty(_outputs(state, by_name.get(up))):
-                continue                               # produced in an earlier run
-            return f"Waiting on upstream agent '{up}' ({status.replace('_', ' ')})."
-    pending = [q for q in state.questions if q.blocking and not q.answer and q.agent in required_ups]
-    if pending:
-        return f"{len(pending)} unanswered blocking question(s) from upstream agents."
-    return agent.precheck(state)
-
-
-def _status(state: DealState, name: str) -> str:
-    st = state.agents.get(name)
-    return st.status if st else "not_run"
-
-
-def _outputs(state: DealState, agent: Agent | None) -> Any:
-    return [_get_path(state, w) for w in agent.writes] if agent else None
-
-
-def _get_path(state: DealState, path: str) -> Any:
-    obj: Any = state
-    for p in path.split("."):
-        if obj is None:
-            return None
-        obj = obj.get(p) if isinstance(obj, dict) else getattr(obj, p, None)
-    return obj
-
-
-def _is_empty(v: Any) -> bool:
-    if v is None or v == "" or v == [] or v == {}:
-        return True
-    if isinstance(v, list):
-        return all(_is_empty(x) for x in v)
-    if isinstance(v, BaseModel):
-        if hasattr(v, "value") and hasattr(v, "set_by"):           # Val
-            return v.value is None
-        return not v.model_dump(exclude_defaults=True)
-    return False
-
-
-def _apply(state: DealState, agent: Agent, result: AgentResult) -> None:
-    for path in result.updates:
-        if not any(path == w or path.startswith(w + ".") for w in agent.writes):
-            raise WriteViolation(f"{agent.name} may not write '{path}' (allowed: {agent.writes})")
-    for path, value in result.updates.items():
-        _set_path(state, path, value)
-
-    # Questions: keep answered ones; replace this agent's unanswered ones with the new set.
-    answered = {q.id: q for q in state.questions if q.answer}
-    kept = [q for q in state.questions if q.agent != agent.name or q.answer]
-    for q in result.questions:
-        q.agent = agent.name
-        if q.id in answered:
-            continue
-        kept.append(q)
-    state.questions = kept
-
-
-def _set_path(state: DealState, path: str, value: Any) -> None:
-    parts = path.split(".")
-    obj: Any = state
-    for p in parts[:-1]:
-        nxt = obj.get(p) if isinstance(obj, dict) else getattr(obj, p)
-        if nxt is None:
-            nxt = {}
-            _assign(obj, p, nxt)
-        obj = nxt
-    last = parts[-1]
-    existing = obj.get(last) if isinstance(obj, dict) else getattr(obj, last, None)
-    _assign(obj, last, _merge_preserving_overrides(existing, value))
-
-
-def _assign(obj: Any, key: str, value: Any) -> None:
-    if isinstance(obj, dict):
-        obj[key] = value
-    else:
-        setattr(obj, key, value)
-
-
-def _is_locked(v: Any) -> bool:
-    if isinstance(v, BaseModel):
-        return getattr(v, "status", None) == "overridden" or getattr(v, "method", None) == "user"
-    if isinstance(v, dict):
-        return v.get("status") == "overridden" or v.get("method") == "user"
-    return False
-
-
-def _merge_preserving_overrides(existing: Any, new: Any) -> Any:
-    """Recursively merge, keeping any analyst-overridden leaf from `existing`."""
-    if _is_locked(existing):
-        return existing
-    if isinstance(existing, BaseModel) and isinstance(new, BaseModel) and type(existing) is type(new):
-        for field in type(new).model_fields:
-            setattr(new, field, _merge_preserving_overrides(getattr(existing, field), getattr(new, field)))
-        return new
-    if isinstance(existing, dict) and isinstance(new, dict):
-        out = dict(new)
-        for k, v in existing.items():
-            if k in out:
-                out[k] = _merge_preserving_overrides(v, out[k])
-            elif _is_locked(v):
-                out[k] = v
-        return out
-    if isinstance(existing, list) and isinstance(new, list):
-        locked = [x for x in existing if _is_locked(x)]
-        locked_ids = {getattr(x, "id", None) for x in locked} - {None}
-        return locked + [x for x in new if getattr(x, "id", None) not in locked_ids]
-    return new
+# The rules live in step.py; these names stay for callers of the old private helpers.
+_blocked_reason = blocked_reason
+_apply = apply_result
+_set_path = set_path
+_merge_preserving_overrides = merge_preserving_overrides
+_is_locked = is_locked
+_get_path = get_path
+_is_empty = is_empty
 
 
 def targets_after_answer(agent_name: str, changed_paths: list[str],
@@ -349,8 +155,8 @@ def targets_after_answer(agent_name: str, changed_paths: list[str],
 def answer_question(deal_id: str, question_id: str, answer: str, user: str = "analyst") -> list[str]:
     """Record an answer. Returns the changed field paths so the caller can rerun downstream."""
     with store.edit(deal_id) as state:
+        changed = apply_answer(state, question_id, answer, user)
         q = next(q for q in state.questions if q.id == question_id)
-        q.answer, q.answered_by = answer, f"user:{user}"
         store.log_event(state, RunEvent(kind="answer", agent=q.agent, message=q.text[:120],
                                         data={"question_id": q.id, "answer": answer}))
-        return [q.field_path]
+        return changed

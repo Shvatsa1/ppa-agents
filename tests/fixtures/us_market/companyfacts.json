@@ -1,0 +1,52 @@
+{
+  "cik": 1,
+  "entityName": "Fixture Co",
+  "facts": {
+    "us-gaap": {
+      "LongTermDebt": {"units": {"USD": [
+        {"end": "2024-12-31", "val": 1000, "accn": "0001-25-000001", "form": "10-K", "filed": "2025-02-01"},
+        {"end": "2025-09-30", "val": 1100, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"},
+        {"start": "2025-01-01", "end": "2025-09-30", "val": 99999, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"},
+        {"end": "2025-12-31", "val": 88888, "accn": "0001-26-000003", "form": "10-K", "filed": "2026-02-01"}
+      ]}},
+      "LongTermDebtNoncurrent": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 900, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "LongTermDebtCurrent": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 200, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "ShortTermBorrowings": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 60, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "DebtCurrent": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 260, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "FinanceLeaseLiability": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 70, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "FinanceLeaseLiabilityCurrent": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 15, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "FinanceLeaseLiabilityNoncurrent": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 55, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 40, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "CommercialPaper": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 25, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "OperatingLeaseLiability": {"units": {"USD": [
+        {"end": "2025-09-30", "val": 500, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}}
+    },
+    "dei": {
+      "EntityCommonStockSharesOutstanding": {"units": {"shares": [
+        {"end": "2025-10-20", "val": 520, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}},
+      "CommonStockSharesOutstanding": {"units": {"shares": [
+        {"end": "2025-09-30", "val": 500, "accn": "0001-25-000002", "form": "10-Q", "filed": "2025-11-01"}
+      ]}}
+    }
+  }
+}

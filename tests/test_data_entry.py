@@ -77,7 +77,7 @@ def test_model_failure_stops_and_blocks():
     s = runner.run_agent(d, "data_entry")
     assert s.agents["data_entry"].status == "blocked"
     q = next(q for q in s.questions if q.id.startswith("data_entry:model_unavailable"))
-    assert q.blocking and "could not be reached" in q.text
+    assert "could not be reached" in q.text
     assert not [q for q in s.questions if q.id.startswith("data_entry:map:")]   # no noise from a half mapping
     assert s.agents["data_entry"].notes[0].startswith("Stopped:")
     assert any("Model unavailable" in n for n in s.agents["data_entry"].notes)
@@ -122,7 +122,7 @@ def test_unknown_unit_blocks_then_answer_unblocks(tmp_path):
     add_local_file(d, p)
     s = runner.run_agent(d, "data_entry")
     q = next(q for q in s.questions if q.id.startswith("data_entry:unit:"))
-    assert q.blocking and s.agents["data_entry"].status == "blocked"
+    assert s.agents["data_entry"].status == "blocked"          # no figure could be written without the unit
     runner.answer_question(d, q.id, "₹ lakh [INR_lakh]")
     s = runner.run_agent(d, "data_entry")
     assert s.agents["data_entry"].status == "done"

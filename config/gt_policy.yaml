@@ -1,0 +1,23 @@
+# Workforce parameters per grade. Null means the consultant is asked; nothing here is invented.
+# workforce_auto_approve is for command-line tests only. It confirms a mapping the agent already
+# produced. It does not choose grades.
+workforce_auto_approve: false
+workforce:
+  1: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
+  2: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
+  3: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
+  4: {productivity: null, months_to_full: null, training_months: null, recruiting_months: null}
+
+# Discount-rate policy. null until GT gives a value; the agent asks per deal and
+# stores the answer on that deal only. It does not write back into this file.
+discount_rates:
+  nwc_debt_weight: null
+  fixed_assets_debt_weight: null
+  premium_over_wacc:
+    customer_contracts: null
+    customer_relationships: null
+    brand: null
+    software: null
+    non_compete: null
+    assembled_workforce: null
+    goodwill: null

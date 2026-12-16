@@ -92,7 +92,7 @@ class System:
         for n in self.order:
             a = self.by[n]
             for r in a.reads:
-                if r.split(".")[0] in EXTERNAL_PATHS and r != "deal.valuation_date":
+                if r.split(".")[0] in EXTERNAL_PATHS:
                     continue
                 if not self.producers(r):
                     found.append(("Gap (derived)", f"{a.title} reads {r} but no agent writes it",

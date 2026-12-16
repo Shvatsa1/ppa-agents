@@ -11,8 +11,10 @@ Conventions chosen where GT's practice was not yet confirmed. Each is configurab
   post-tax royalty rate, so `mpeem` reads `intangibles.rfr`.
 - **Earn-out discount rates come from WACC/Ke, not the IRR.** This breaks the potential circularity
   (IRR needs consideration at FV). If GT derives them from the IRR, a second pass is needed.
-- **Assembled workforce and contributory asset charges belong to MPEEM.** They are used only as charges
-  against CR/CC; the workforce stays in goodwill.
+- **The assembled workforce is an input, not a charge the agent computes.** `contributory_assets` writes
+  headcount and annual pay to Appendix 2 and each grade's parameters to Inputs_v2. The Workforce sheet
+  computes the replacement cost. That cost is a contributory asset charge; the workforce itself stays in
+  goodwill.
 - **Data Entry only inventories supporting schedules** (customer list, order book, headcount, fixed asset
   register); the consuming agent parses them, so nothing is processed twice.
 - **Single tax rate source:** `wacc.capital_structure.tax_rate`, analyst-confirmed, read by DCF, RFR, MPEEM.
@@ -135,6 +137,16 @@ formula outside that scope keeps no stored result rather than a guessed one.
   the total built from the lines (before the one-off); Master Data lists the difference, worked out from the
   client's two figures, with the note quoted.
 
+## Consideration and earn-out (spec 08, 14 Dec 2026)
+
+GT has not confirmed the three open points in the spec (holdback discount rate, volatility basis, monthly or annual paths). Until then:
+
+- Holdbacks and non-contingent deferred payments use `config/consideration.yaml` `fixed_payment_rate`, default the acquirer's pre-tax cost of debt at the tenor nearest the payment. The rate is the consultant's answer. It is never filled from a Treasury yield. A payable working-capital true-up is stored as a negative amount on Inputs_v2 C85; that row is outside total consideration.
+- Year fractions divide day count by 365, the same divisor as Operational Leverage Q23. The simulation steps once a year. `t_mid` is the midpoint of the earn-out year: halfway from the valuation date to the first period end, then halfway between successive period ends.
+- Revenue and EBITDA shocks are correlated at `revenue_ebitda_correlation` (default 1). EBITDA volatility is revenue volatility times `1 + (Operational Leverage H28 / H29)` when both calculated values are present. Weekly equity volatility, when a pack is available, is annualised with sqrt(52) before it is multiplied by E/(D+E), because the simulation's sigma is annual.
+- A catch-up pays the gap between the sum of the annual caps and what the annual tranches paid on that path, when the cumulative metric meets the cumulative target, and caps the gap at the catch-up maximum. A linear catch-up scales that gap by where the cumulative metric sits between the cumulative threshold and the cumulative target.
+- Management-case and discount-rate cells are formulas. The in-memory model build does not calculate them, so a number already on that workbook is used and a formula cell is taken from the saved model when a calculated value is stored there.
+
 ## GT's blank FSA template in the repo (9 Dec 2026)
 
 GT approved committing its blank FSA template. It lives in `templates/GT_FSA_Template.xlsx` and is used when no
@@ -171,3 +183,56 @@ Any future template version must go through the same tool before it is committed
 - **Figures the analyst types over** stay typed in Master Data. Link Check keeps the client's figure and its cell.
 - **Colours:** green text = link to another sheet, blue text = typed figure, green fill in a client tab = feeds the FSA.
 - Deal documents (SPA, funds flow) are not copied: they hold no P&L or balance sheet lines.
+## Assembled workforce (employee file)
+
+- An employee is in the workforce when they joined on or before the valuation date and left after it, or have
+  no exit date. An exit on the valuation date is out. A date written as numbers, with both parts 12 or less,
+  is read as day-month-year. If the first number is above 12 it is day-month-year; if the second is above 12
+  it is month-day-year.
+- Contractors, consultants and interns are left out until the consultant's answer starts with "Include".
+- Pay is annualised from the column heading. "Monthly" wins over "CTC" when both words are in the heading.
+  When the heading says nothing, the scale (annual or monthly, and units, thousands or lakh) is the one
+  within 25% of the last actual year's employee cost, taken as a positive amount in the deal's currency.
+  Millions and crores are used only when the heading says so. A stated scale that misses the 25% band is
+  still used, and the gap is a non-blocking question.
+- Currency comes from a currency column, otherwise from the entity name. The longest matching token wins,
+  so "Pvt Ltd" is rupees rather than pounds. A foreign amount needs a rate stated in the file or answered
+  as `USD=83.2`. A rate below 1 is ignored.
+- Designations or bands become four grades, grade 1 the most senior. The mapping stays a suggestion until
+  the consultant confirms it, or the run is set to approve the workforce without that question. Fewer than
+  four groups leave the spare grades blank. Median pay that rises towards the junior grades is reported and
+  not corrected. A later row with a duplicate employee id is dropped.
+- A sheet that is already one row per grade (a headcount above 1 and no employee id) is summed as groups.
+  When the pay heading says "total", that amount is the group's pay.
+- Grade parameters left blank in the policy are not written. One non-blocking question asks for the sixteen
+  numbers. The template reads a blank as zero. An empty grade is left blank; zero headcount is written only
+  when the consultant asks for it, because pay divided by zero is the error the sheet shows, and that is
+  reported in the run notes.
+- Only confirmed amounts are written into the workbook. The check of the assembled-workforce total uses
+  `assemble`, which builds the model in memory, and then reads the Workforce total back.
+
+## Order book stub (spec 06)
+
+- The stub is the valuation date through the next fiscal year-end, both days included. A column that
+  crosses that window is split by the share of its days inside it. The template counts
+  `next year-end − start` for discounting on the customer-contracts sheet; this agent does not write
+  that cell.
+- A month header is that month. `FY26`, `2025-26` and a bare year are the fiscal year ending in that
+  year, using the deal's fiscal year-end. There is no default year-end.
+- A column with no period is not allocated until the consultant says it is all in the stub, or gives
+  the split. Revenue dated before the valuation date is not written into the order-book total.
+- With no unit caption, the printed figures are taken as the deal's base unit when that stays within
+  150% of last actual revenue for the same fraction of the year, and the consultant is asked to confirm
+  that unit and the figure. A result above that is asked, not written.
+
+## Customer attrition: top-customer rule and exclusions
+
+- `CR_LOST_RULE=gt_top_n` follows GT's top-customer attrition method: a customer is lost when it is at or
+  below the threshold in every year to the last (as `template`); the N largest customers by base-year revenue
+  are never counted lost; attrition per year is the others' lost revenue over the others' base-year revenue;
+  the average is weighted by (1 - the top N's share of revenue in the last year). N is typed on the Attrition
+  sheet (default `CR_TOP_N`, 10). Ties at the N-th place all count as top customers. `first_drop` stays the
+  default rule until Shantanu decides.
+- Exclusions (`intangibles.customer_relationships.exclusions`, reason `related_party` or `not_a_customer`) are
+  set by the analyst, never by an agent. Confirmed ones are left out of the Attrition sheet and their
+  order-book stub amounts are zeroed (kept aside on the row); suggested ones change nothing.

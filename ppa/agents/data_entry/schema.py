@@ -11,4 +11,6 @@ class RowMapping(BaseModel):
 
 
 class MappingBatch(BaseModel):
+    table_is: Literal["statement", "not_a_statement"] = Field(
+        default="statement", description="'not_a_statement' when the rows are customers, people, places or products")
     mappings: list[RowMapping]

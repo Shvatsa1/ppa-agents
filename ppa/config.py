@@ -66,3 +66,14 @@ def file_setting(key: str) -> str | None:
         if p.exists():
             found = dotenv_values(p).get(key) or found
     return found
+def flag(key: str, default: bool = False) -> bool:
+    """A boolean setting. Environment wins, then config/platform.yaml, then `default`."""
+    raw = os.environ.get(key)
+    if raw is None or str(raw).strip() == "":
+        raw = env().get(key)
+    if raw is not None and str(raw).strip() != "":
+        return str(raw).strip().lower() in ("1", "true", "yes", "on")
+    data = load_yaml("platform")
+    if key in data:
+        return bool(data[key])
+    return default

@@ -28,7 +28,7 @@ Users are GT valuation analysts and managers. Reviewers must be able to trace ev
 1. **No client data in this repo, ever.** Real files live only in `data/` (gitignored) on the GT laptop. Commit only synthetic fixtures under `fixtures/synthetic/`, publicly filed SPAs under `fixtures/public_spa/` (SEC/exchange filings, for testing the SPA reader), the Agent Tracker under `docs/tracker/`, and GT's blank FSA template under `templates/` (committed with GT's approval after `python -m ppa.tools.sanitize_template` strips hidden external links, stale names and author metadata). The pre-commit hook fails if a `.xlsx/.xls/.xlsm/.csv/.pdf/.docx` file is staged outside those folders, and scans every staged file against `local/denylist.txt`. Do not paste real client names, numbers or line items into code, tests, prompts or comments.
 2. **Two environments.** The system is built on a dev machine (Linux/macOS) and runs on a **GT Windows laptop** that may have a proxy, no admin rights, no Docker and no Node. Therefore:
    - Use pure Python 3.11+ with pinned versions in `requirements.txt`. Use no packages that need a compiler on Windows.
-   - **No Node build step.** The UI is FastAPI + Jinja2 templates + HTMX (vendored JS file, no CDN).
+   - **No Node build step on the GT laptop.** The case screens are React, built on the dev machine (`ui/`, `node build.mjs`); the built files in `app/static/ui/` are committed and served by FastAPI. Rebuild and commit them with every change under `ui/`. The older workspace and evidence panels are Jinja2 + HTMX. No CDN.
    - Keep all paths OS-agnostic (`pathlib`). Provide `run.bat` and `run.sh`.
    - **PowerShell script execution is disabled on the GT laptop.** Never ship `.ps1` scripts or rely on `Activate.ps1`. Use `.bat` files (Command Prompt), and call the venv's interpreter directly (`.venv\Scripts\python.exe -m ...`) instead of activating it.
 3. **The LLM never does valuation arithmetic.** Agents extract, classify, map, choose and justify. Numbers are computed by GT's Excel formulas or by deterministic, unit-tested Python. If an agent's output contains a computed figure, the code must recompute it, not trust it.
@@ -358,7 +358,7 @@ Pages:
    - **Workbook**: download the latest output.xlsx; list placeholder cells.
 3. **Run log**: events and LLM calls (tokens, latency, cost).
 
-Keep it plain and fast: no SPA framework, no build step.
+Keep it plain and fast. New screens are React, prebuilt (section 2).
 
 ---
 

@@ -42,6 +42,8 @@ def parse_period(value, fye_month: int = 3) -> Period | None:
     if not isinstance(value, str):
         return None
     t = value.strip()
+    if t.startswith("I:"):
+        return None
     if not t or len(t) > 40:
         return None
     kind = None
@@ -63,12 +65,13 @@ def parse_period(value, fye_month: int = 3) -> Period | None:
     if m:
         return Period(_yy(int(m.group(1))), kind or _kind_letter(m.group(2)) or _suffix_kind(low, m.end()))
     # March 31, 2025 / Mar 31 2025 (month, day, year)
-    m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", low)
+    m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s*,?\s*(\d{4})\b", low)
     if m and 1 <= int(m.group(2)) <= 31:
         d = date(int(m.group(3)), MONTHS[m.group(1)], 1)
         return Period(_fy_from_date(d, fye_month), kind or _suffix_kind(low, m.end()))
     # Mar-23, March 2023, 31-Mar-2023, 31 Mar 23, 31st March, 2025
-    m = re.search(r"(?:\d{1,2}[\s\-./])?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\-.'/,]*(\d{4}|\d{2})\b", low)
+    # a 2-digit number followed by a 4-digit year is the day ("March 31 2025" read in pieces), not the year
+    m = re.search(r"(?:\d{1,2}[\s\-./])?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\-.'/,]*(\d{4}|\d{2})\b(?!\s*,?\s*(?:19|20)\d{2})", low)
     if m:
         d = date(_yy(int(m.group(2))), MONTHS[m.group(1)], 1)
         return Period(_fy_from_date(d, fye_month), kind or _suffix_kind(low, m.end()))

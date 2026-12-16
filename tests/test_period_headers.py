@@ -1,7 +1,3 @@
-"""Period headers: actual vs estimate read from a statement page. Synthetic files only."""
-from ppa.intake.tables import tables_from_file
-
-
 """Period headers in client workbooks: merged Actuals/Projections bands, partial-year columns, hidden
 columns, date headers and units carried by the sheet name. Synthetic workbooks only."""
 from datetime import datetime

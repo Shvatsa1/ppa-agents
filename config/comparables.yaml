@@ -1,0 +1,25 @@
+# Comparables defaults. Override any key in local/comparables.yaml.
+# statutory_tax_rate stays null until GT supplies it. The agent asks; it does not fill one.
+beta_windows_years: [2, 3, 5]
+beta_frequency: weekly
+default_window_years: 2
+default_index: "Nifty 500"
+index_options: ["Nifty 500", "Nifty 50", "sector"]
+beta_type: raw
+selection_stat: median
+de_basis: point
+debt_includes_leases: true
+unlever_tax: effective_3y
+statutory_tax_rate: null
+max_candidates: 40
+min_similarity: 3
+target_peer_count: 10
+min_peers: 4
+max_zero_return_weeks: 0.20
+auto_approve: false
+write_peer_table: true
+# US peers (typed as US:SYMBOL on the peer question): weekly betas against this index
+# (SP500 or NASDAQCOM, see config/market/us.yaml), D/E from EDGAR filings.
+us_index: SP500
+# Tax used to unlever US peers: the US federal statutory corporate rate (Internal Revenue Code s.11(b), 21% since 2018).
+us_unlever_tax: 0.21

@@ -28,16 +28,34 @@ _CONTENT_RULES: dict[str, list[str]] = {
                  "financing activities"],
     "order_book": ["order value", "unexecuted", "backlog", "order book", "po number", "purchase order"],
     "headcount": ["designation", "grade", "headcount", "ctc", "employee code", "date of joining"],
+    # revenue by customer: an account column beside geography, currency or vertical columns. A P&L that
+    # mentions "revenue from contracts with customers" scores one of these at most, and more P&L words.
+    "customer_list": ["customer name", "client name", "account name", "account (", "customer id", "client id",
+                      "sold to", "bill to", "ccy", "geo", "vertical", "by customer", "customer-wise",
+                      "customer wise", "top customers"],
 }
+
+
+# work not yet won: a sales pipeline lists the same columns as an order book and is not one
+_NOT_FIRM = re.compile(r"\b(pipeline|unsigned|prospects?|proposals?|opportunit(?:y|ies)|leads)\b", re.I)
 
 
 def classify_sheet(name: str, first_col: list[str], texts: list[str]) -> tuple[str, str]:
     """Return (classification, confidence)."""
+    found, confidence = _classify(name, first_col, texts)
+    if found == "order_book" and _NOT_FIRM.search(name.replace("_", " ")):
+        return "other", "medium"
+    return found, confidence
+
+
+def _classify(name: str, first_col: list[str], texts: list[str]) -> tuple[str, str]:
     lname = name.lower()
     by_name = next((cls for pat, cls in _NAME_RULES if re.search(pat, lname)), None)
 
     blob = " ".join(first_col + texts[:300]).lower()
     scores = {cls: sum(1 for kw in kws if kw in blob) for cls, kws in _CONTENT_RULES.items()}
+    if scores.get("customer_list", 0) < 2:
+        scores["customer_list"] = 0     # one customer word is common in a plan or a note; a list shows several
     best, hits = max(scores.items(), key=lambda kv: kv[1])
 
     if by_name and (by_name == best or hits == 0):

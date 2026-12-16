@@ -55,13 +55,23 @@ regenerates it from the code (one sheet per agent, I/O mapping, external inputs)
 
 1. `git clone https://github.com/Nishant8917/ppa-agents.git` (or `git pull`), then `git config core.hooksPath .githooks`.
 2. Copy `.env.example` to `local/.env`. Model access, one of: Claude Code installed and signed in
-   (`LLM_PROVIDER=claude_code`), or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`. With `mock` there is no
+   (`LLM_PROVIDER=claude_code`), or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`, or OpenAI models:
+   `LLM_PROVIDER=azure_openai` with the endpoint, key and deployment names, or `LLM_PROVIDER=openai_compat`
+   with `OPENAI_COMPAT_API_KEY` and `LLM_MODEL_MAPPING` / `LLM_MODEL_JUDGEMENT` set to model ids (see
+   `.env.example`). Check access with `python -m ppa.llm.selftest`. With `mock` there is no
    model: lines the synonym list can't place become questions.
 3. Start: `./run.sh` (Mac/Linux) or `run.bat` (Windows), open http://127.0.0.1:8000.
 4. New deal → name, currency, base unit (e.g. INR lakh) → upload the company's statements (Excel or PDF annual
    report) and any projections / business plan → **Run** Data Entry → answer questions → download `output.xlsx`.
 5. Check: FSA P&L / FSA BS figures and years, the BS check row ≈ 0, the Master Data tab's sources, Link Check (0 figures typed, largest difference 0), projections in
    the projection columns. Report issues by FSA line and year; keep client files under `data/` and out of the repo.
+6. Customer attrition: upload the customer-wise revenue file (Excel or CSV, any layout) and tag it
+   **Customer list**; **Run**. The Customer Attrition & Relationships agent reads it, merges exact duplicate names
+   (other likely duplicates come up as questions to confirm), ties the customer total to FSA revenue, and writes
+   `model.xlsx` (the full GT model: Data Entry's sheets plus the Attrition sheet) next to `output.xlsx` in the run
+   folder. Settings in `local/.env`: `CR_LOST_RULE` (`template`, default; `first_drop`; `gt_next_year`),
+   `PPA_MODEL_TEMPLATE` (another full model file), `RECALC_BACKEND=xlwings` to recalculate and check `model.xlsx`
+   in desktop Excel.
 
 ## Checking a figure (evidence)
 

@@ -5,7 +5,7 @@ from ppa.agents.registry import all_agents
 from ppa.orchestrator import runner
 from ppa.orchestrator.graph import build_graph, downstream, topo_order
 from ppa.state import store
-from ppa.state.models import DealMeta, FileRecord, Question, SheetProfile, Val
+from ppa.state.models import DealMeta, FileRecord, Question, SheetProfile, SourceRef, Val
 
 
 def _deal(**files):
@@ -17,7 +17,8 @@ def test_registry_graph_matches_spec():
     deps = build_graph(all_agents())
     assert deps["data_entry"] == set() and deps["spa_reader"] == set()
     assert {"data_entry", "spa_reader"} <= deps["identification"]
-    assert deps["comparables"] == set()
+    # comparables reads financials and the valuation date, so it follows data entry and the SPA reader.
+    assert deps["comparables"] == {"data_entry", "spa_reader"}
     assert "comparables" in deps["wacc"]
     assert {"spa_reader", "wacc"} <= deps["consideration_fv"]
     assert {"wacc", "data_entry", "consideration_fv"} <= deps["dcf"]
@@ -32,8 +33,9 @@ def test_registry_graph_matches_spec():
 
 def test_downstream_of_data_entry():
     d = downstream(all_agents(), {"data_entry"})
-    assert {"data_entry", "identification", "wacc", "fair_value", "consideration_fv", "dcf", "mpeem", "rfr",
-            "assembly"} == d
+    assert {"data_entry", "customer_relationships", "contributory_assets", "comparables",
+            "identification", "fair_value", "customer_contracts", "wacc", "consideration_fv",
+            "dcf", "mpeem", "rfr", "assembly"} == d
 
 
 def test_planned_agents_blocked_and_precheck():
@@ -41,7 +43,11 @@ def test_planned_agents_blocked_and_precheck():
     state = runner.run_all("t-deal")
     assert state.agents["data_entry"].status == "blocked"          # no files yet
     assert "Upload" in state.agents["data_entry"].notes[0]
-    assert set(state.agents) == {"data_entry"}                       # only the active agent runs
+    assert set(state.agents) == {"data_entry", "customer_relationships", "contributory_assets", "dcf",
+                                 "customer_contracts", "comparables", "wacc", "consideration_fv",
+                                 "spa_reader"}   # only the active agents run
+    assert state.agents["spa_reader"].status == "blocked"                  # no SPA uploaded
+    assert state.agents["customer_relationships"].status == "blocked"      # waits for Data Entry
 
 
 def test_data_entry_blocked_until_client_files():
@@ -59,13 +65,16 @@ class _Rogue(Agent):
         return AgentResult(updates={"wacc.rate": 0.1})
 
 
+_SRC = [SourceRef(file="fin.xlsx", sheet="P&L", cell="C5")]   # every written value carries provenance
+
+
 class _Writer(Agent):
     name, writes, reads = "writer", ["financials"], []
 
     def run(self, state, ctx):
         return AgentResult(updates={"financials.historicals": {
-            "revenue": {"FY24A": Val[float](value=999.0, set_by="writer", status="filled"),
-                        "FY23A": Val[float](value=1.0, set_by="writer", status="filled")}}})
+            "revenue": {"FY24A": Val[float](value=999.0, set_by="writer", status="filled", sources=_SRC),
+                        "FY23A": Val[float](value=1.0, set_by="writer", status="filled", sources=_SRC)}}})
 
 
 def test_write_outside_declared_paths_is_rejected():

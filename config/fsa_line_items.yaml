@@ -22,6 +22,7 @@ line_items:
     statement: pnl
     section: income
     is_subtotal: true
+    fallback_input: revenue_from_operations
     subtotal_formula: "revenue_from_operations + revenue_segment_2 + revenue_segment_3"
   - {id: cogs, label: "COGS", statement: pnl, section: cogs, is_subtotal: false}
   - id: gross_margin

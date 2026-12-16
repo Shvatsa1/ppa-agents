@@ -5,6 +5,7 @@ You receive:
 - the canonical list: `id | label | statement | section | (subtotal)`
 - source rows from one client table, each with a row number, its label, the heading it sits
   under, the labels just before and after it, and a few values.
+- the whole table's row labels in order, for context. Map only the numbered source rows.
 
 For every source row, choose exactly one:
 - a canonical `id` from the list (never invent one), or
@@ -28,3 +29,10 @@ Rules:
    Low-confidence rows are shown to an analyst as questions, so prefer `low` to guessing.
 6. `reasoning`: one short sentence (max 25 words) a reviewer can check.
 7. Do not do arithmetic and do not change numbers. You only classify rows.
+8. A row and the total of that row are never both inputs. When the table lists the parts of a figure (products,
+   customers, branches) and also their total, use `"ignore"` for the parts if they are people, customers or
+   places rather than statement lines.
+9. A line that joins several items ("Deposits, deferred tax and provisions") is still part of the statement: choose
+   the 'other' line of its section, with `low` confidence, not `"unmapped"`.
+10. `table_is`: `"not_a_statement"` when the table is not a P&L, a balance sheet, a plan of one or a breakdown of its
+   lines, whatever its heading or total says (a list of customers, employees or places). Its rows are then not used.
