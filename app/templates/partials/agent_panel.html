@@ -2,8 +2,9 @@
    folded or set aside. ui.js remembers which cards are folded or set aside (per deal, in this browser). #}
 {% macro later() %}<button class="btn small quiet" type="button" data-later><span>Later</span></button>{% endmacro %}
 <section class="agentp" id="agent-panel" data-deal="{{ deal.id }}"
-  hx-get="/deals/{{ deal.id }}/panel/agent_panel" hx-trigger="{% if running %}every 1500ms, {% endif %}agents-done from:body, agents-changed from:body, workbook-changed from:body"
+  hx-get="/deals/{{ deal.id }}/panel/agent_panel{% if only %}?only={{ only }}{% endif %}" hx-trigger="{% if running %}every 1500ms, {% endif %}agents-done from:body, agents-changed from:body, workbook-changed from:body"
   hx-swap="outerHTML" hx-disinherit="*">
+  {% if only %}{% set board = board | selectattr("name", "equalto", only) | list %}{% endif %}
   {% set de_open = issues_open | length + review.review | length + moved_edits | length %}
   {% set first_open = board | selectattr("open_questions") | first %}
   {% set shown = "data_entry" if de_open or not first_open else first_open.name %}
@@ -22,7 +23,7 @@
   <header class="ap-hd"><div><h3>{{ a.title }} agent</h3>
       <p>{% if busy %}{% if de %}Reading and mapping the files{% else %}Running{% endif %}{% elif a.last_run %}Last run {{ a.last_run[:10] }} {{ a.last_run[11:16] }} UTC{% else %}Not run yet{% endif %}</p></div>
     {% if st != "not_run" %}<span class="badge dot {{ STATUS_TONE.get(st, 'neutral') }}">{{ STATUS_LABEL.get(st, st) }}</span>{% endif %}
-    <button class="iconbtn" type="button" data-fold-panel aria-label="Hide the agent panel" title="Hide the agent panel">{{ icon("arrow-left") }}</button></header>
+    {% if not only %}<button class="iconbtn" type="button" data-fold-panel aria-label="Hide the agent panel" title="Hide the agent panel">{{ icon("arrow-left") }}</button>{% endif %}</header>
   {% if a.error %}<div class="callout rose">{{ icon("circle-x") }}<div class="callout-body"><strong>The run failed</strong>{{ a.error }}</div></div>{% endif %}
 
   {% if not busy %}

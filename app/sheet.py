@@ -259,6 +259,36 @@ def _book(path: str, mtime: float) -> dict:
     return out
 
 
+@lru_cache(maxsize=32)
+def _sheet_names(path: str, mtime: float) -> list[str]:
+    """The visible sheets, read from the workbook's table of contents only: reading every cell of a workbook
+    with the client's files as tabs takes tens of seconds, and a page only needs the names."""
+    wb = load_workbook(path, read_only=True)
+    try:
+        return [ws.title for ws in wb.worksheets if ws.sheet_state == "visible"]
+    finally:
+        wb.close()
+
+
+_warming: set[tuple[str, float]] = set()
+
+
+def _warm(path: str, mtime: float) -> None:
+    """Read every cell in the background, so the first cell card does not wait for it."""
+    import threading
+    key = (path, mtime)
+    if key in _warming:
+        return
+    _warming.add(key)
+
+    def work():
+        try:
+            _book(path, mtime)
+        except Exception:
+            _warming.discard(key)
+    threading.Thread(target=work, name="warm-book", daemon=True).start()
+
+
 @dataclass
 class Workbook:
     path: Path
@@ -275,7 +305,9 @@ def open_workbook(state: DealState) -> Workbook | None:
         return None
     ix = path.with_name(CELL_INDEX)
     index = json.loads(ix.read_text(encoding="utf-8")) if ix.exists() else {}
-    wb = Workbook(path, index, list(_book(str(path), path.stat().st_mtime)))
+    mtime = path.stat().st_mtime
+    wb = Workbook(path, index, _sheet_names(str(path), mtime))
+    _warm(str(path), mtime)
     for sheet, spec in index.items():
         for ref, what in spec["cells"].items():
             if what[2] not in ("line", "client"):

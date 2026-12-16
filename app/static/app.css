@@ -675,3 +675,23 @@ body.drawer-open .veil { opacity: 1; pointer-events: auto; }
 .mapgrid .off .nm { color: var(--ink-600); }
 .gridnote { padding: 8px 16px; font-size: 11px; color: var(--ink-500); border-top: 1px solid var(--gray-200); }
 .ev-sec > .btn { align-self: flex-start; width: fit-content; }
+
+/* workbook panel: questions above, the picked cell's source below, half each */
+.ap.ap-split { overflow: hidden; gap: 0; }
+.ap-split > .ap-q { flex: 1 1 50%; min-height: 0; overflow-y: auto; }
+.ap-split > .cell-slot:not(:empty) { flex: 1 1 50%; min-height: 0; overflow-y: auto; border-top: 1px solid var(--gray-200); }
+.ap-split > .cell-slot .cc { border-radius: 0; }
+
+/* Agents: the list, and one agent's page */
+.agent-list tbody tr { cursor: pointer; }
+.agent-list tbody tr:hover td { background: var(--gt-50); }
+.agent-list td small { display: block; margin-top: 2px; font-size: 11px; color: var(--ink-500); max-width: 640px; }
+.agent-list td a { color: var(--ink-900); }
+.agent-page { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
+.agent-spec { display: flex; flex-direction: column; }
+.agent-does { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.agent-spec h4 { font-size: 12px; margin: 16px 0 0; }
+.agent-spec .cot-chips { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-q { position: sticky; top: 16px; max-height: calc(100vh - 120px); }
+.block-hd h2 .badge { vertical-align: 3px; margin-left: 6px; }
+@media (max-width: 1100px) { .agent-page { grid-template-columns: minmax(0, 1fr); } .agent-q { position: static; max-height: none; } }

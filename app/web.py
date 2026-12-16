@@ -197,6 +197,30 @@ def agent_board(state: DealState) -> list[dict]:
     return rows
 
 
+def agent_detail(name: str) -> dict | None:
+    """What an agent needs, does and produces, in plain words, for its page under Agents. Inputs that are our
+    own configuration (no deal path) are left out: the analyst cannot act on them."""
+    from ppa.agents.specs import spec_by_name
+    from ppa.intake.about import ROLE_LABEL
+    specs = spec_by_name()
+    sp = specs.get(name)
+    if sp is None:
+        return None
+
+    def origin(src: str) -> str:
+        kind, _, rest = src.partition(":")
+        if kind == "upload":
+            return ROLE_LABEL.get(rest, "Client files")
+        if kind == "agent":
+            return f"{specs[rest].title} agent" if rest in specs else "Another agent"
+        return {"analyst": "Your answer", "deal": "Deal details"}.get(kind, "")
+    inputs = [{"what": i.what, "from": origin(i.source), "required": i.required}
+              for i in sp.inputs if not (i.source == "analyst" and i.path is None)]
+    return {"purpose": sp.purpose, "does": sp.responsibilities, "inputs": inputs,
+            "outputs": [{"what": o.what, "tab": o.tab} for o in sp.outputs],
+            "checks": [c.check for c in sp.checks], "tabs": sp.tabs}
+
+
 def fsa_line_items() -> list[dict]:
     return [{"id": li.id, "label": li.label, "statement": li.statement, "is_subtotal": li.is_subtotal}
             for li in fsa.catalog()]
@@ -251,9 +275,11 @@ def view_globals(state: DealState) -> dict:
 # ---------------------------------------------------------------- deal workspace steps
 STEPS = [
     ("documents", "Documents", "file-text"),
-    ("workspace", "Workspace", "table-2"),
-    ("mapping", "Line mapping", "arrow-left-right"),
+    ("workspace", "Workbook", "table-2"),
+    ("agents", "Agents", "list-checks"),
 ]
+# reached from an agent's page (Data Entry) and from "See line mapping" links, not from the tabs
+HIDDEN_STEPS = {"mapping"}
 # the workspace took the place of these steps; links to them still work
 MERGED_STEPS = {"run", "statements", "checks", "output"}
 
@@ -282,7 +308,7 @@ def not_final(state: DealState, found: list | None = None) -> str | None:
 
 def choose_step(state: DealState, wanted: str = "", running: bool = False) -> str:
     """The step a deal opens on: the one asked for, else where the analyst's attention is needed."""
-    if wanted in {k for k, _, _ in STEPS}:
+    if wanted in {k for k, _, _ in STEPS} | HIDDEN_STEPS:
         return wanted
     if wanted in MERGED_STEPS or running:
         return "workspace"

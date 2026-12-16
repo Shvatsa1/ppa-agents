@@ -91,7 +91,7 @@ def create_demo(kind: str = Form("full")):
 
 @router.get("/deals/{deal_id}", response_class=HTMLResponse)
 def workspace(request: Request, deal_id: str, step: str = "", tab: str = "", fid: str = "", period: str = "",
-              mid: str = ""):
+              mid: str = "", agent: str = ""):
     """One step of the deal (?step=documents|workspace|mapping). ?fid=&period= opens the workspace on that
     figure's cell; ?mid= opens the evidence for one client line."""
     from urllib.parse import urlencode
@@ -109,6 +109,11 @@ def workspace(request: Request, deal_id: str, step: str = "", tab: str = "", fid
         step = step or "mapping"
     ctx["step"] = choose_step(state, step, ctx["running"])
     ctx["tab"] = tab
+    if ctx["step"] == "agents" and agent:
+        from app.web import agent_detail
+        ctx["agent"] = next((a for a in ctx["board"] if a["name"] == agent), None)
+        ctx["detail"] = agent_detail(agent) if ctx["agent"] else None
+        ctx["only"] = agent if ctx["agent"] else ""
     return templates.TemplateResponse(request, "workspace.html", ctx)
 
 
@@ -119,6 +124,7 @@ def panel(request: Request, deal_id: str, panel: str):
     ctx = workspace_context(_load(deal_id))
     ctx["tab"] = request.query_params.get("tab", "")
     ctx["step"] = request.query_params.get("step", "")
+    ctx["only"] = request.query_params.get("only", "")
     resp = templates.TemplateResponse(request, f"partials/{panel}.html", ctx)
     # The agent board polls while a run is live; on the first poll after it ends, tell the other
     # panels (questions, mappings, workbook) to refresh.

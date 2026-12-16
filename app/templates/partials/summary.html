@@ -10,7 +10,7 @@
       {% elif s.agent_error == "Failed" %}{% set t, tone = "Failed", "rose" %}
       {% elif qs.open or review.review or moved_edits %}{% set t, tone = (qs.open + review.review | length + moved_edits | length) ~ " open", "amber" %}
       {% else %}{% set t, tone = "", "" %}{% endif %}
-    {% else %}{% set t, tone = ((review.review | length) ~ " to review" if review.review else ""), "amber" %}{% endif %}
-    <a href="/deals/{{ deal.id }}?step={{ key }}" {% if key == step %}aria-current="page"{% endif %}>{{ icon(ic) }}{{ title }}{% if t %}<span class="s {{ tone }}">{{ t }}</span>{% endif %}</a>
+    {% else %}{% set k = board | sum(attribute="open_questions") %}{% set t, tone = ((k ~ " open") if k else ""), "amber" %}{% endif %}
+    <a href="/deals/{{ deal.id }}?step={{ key }}" {% if key == step or (key == "agents" and step == "mapping") %}aria-current="page"{% endif %}>{{ icon(ic) }}{{ title }}{% if t %}<span class="s {{ tone }}">{{ t }}</span>{% endif %}</a>
   {% endfor %}
 </nav>

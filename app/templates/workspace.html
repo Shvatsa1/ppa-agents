@@ -32,16 +32,52 @@
     <p>The client's statements, notes and plan. Each file is profiled: units, years and what each sheet holds.</p></div>
     {% if state.files %}<a class="btn" href="/deals/{{ deal.id }}/docs">Open document viewer</a>{% endif %}</div>
   {% include "partials/files.html" %}
+{% elif step == "agents" and agent %}
+  {% set a = agent %}{% set st = "running" if running and a.status in ("queued", "running") else a.status %}
+  <div class="block-hd"><div>
+    <div class="crumb"><a href="/deals/{{ deal.id }}?step=agents">Agents</a><span>/</span></div>
+    <h2>{{ a.title }} agent{% if st != "not_run" %} <span class="badge dot {{ STATUS_TONE.get(st, 'neutral') }}">{{ STATUS_LABEL.get(st, st) }}</span>{% endif %}</h2>
+    <p>{{ detail.purpose }}</p></div>
+    {% if a.name == "data_entry" %}<a class="btn" href="/deals/{{ deal.id }}?step=mapping">{{ icon("arrow-left-right") }}Line mapping</a>{% endif %}</div>
+  <div class="agent-page">
+    <div class="agent-spec">
+      <section class="panel"><div class="panel-hd"><h3>Inputs</h3></div><div class="panel-bd">
+        <ul class="ap-list">{% for i in detail.inputs %}<li>{{ icon("circle-check" if i.required else "circle") }}<span>{{ i.what }}<small>{{ i.from }}</small></span></li>{% endfor %}</ul>
+        {% if a.needs %}<p class="muted">After {{ a.needs | join(", ") }}</p>{% endif %}</div></section>
+      <section class="panel"><div class="panel-hd"><h3>What it does</h3></div><div class="panel-bd">
+        <ol class="agent-does">{% for d in detail.does %}<li>{{ d }}</li>{% endfor %}</ol>
+        {% if detail.checks %}<h4>Checks</h4><ul class="ap-list">{% for c in detail.checks %}<li>{{ icon("list-checks") }}<span>{{ c }}</span></li>{% endfor %}</ul>{% endif %}</div></section>
+      <section class="panel"><div class="panel-hd"><h3>Output</h3></div><div class="panel-bd">
+        <ul class="ap-list">{% for o in detail.outputs %}<li>{{ icon("arrow-right") }}<span>{{ o.what }}{% if o.tab %}<small>{{ o.tab }}</small>{% endif %}</span></li>{% endfor %}</ul>
+        {% if detail.tabs %}<div class="cot-chips">{% for t in detail.tabs %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}</div></section>
+    </div>
+    <aside class="ap agent-q" aria-label="Queries">{% include "partials/agent_panel.html" %}</aside>
+  </div>
+{% elif step == "agents" %}
+  <div class="block-hd"><div><h2>Agents</h2></div></div>
+  <section class="panel"><table class="tbl agent-list">
+    <thead><tr><th>Agent</th><th>Status</th><th>Last run</th><th class="r">Open</th><th></th></tr></thead>
+    <tbody>{% for a in board %}{% set st = "running" if running and a.status in ("queued", "running") else a.status %}
+      {% set k = a.open_questions + ((issues_open | length + review.review | length + moved_edits | length) if a.name == "data_entry" else 0) %}
+      <tr onclick="location.href='/deals/{{ deal.id }}?step=agents&agent={{ a.name }}'">
+        <td><a href="/deals/{{ deal.id }}?step=agents&agent={{ a.name }}"><strong>{{ a.title }}</strong></a><small>{{ a.plain }}</small></td>
+        <td>{% if st != "not_run" %}<span class="badge dot {{ STATUS_TONE.get(st, 'neutral') }}">{{ STATUS_LABEL.get(st, st) }}</span>{% endif %}</td>
+        <td class="muted">{% if a.last_run %}{{ a.last_run[:10] }} {{ a.last_run[11:16] }} UTC{% endif %}</td>
+        <td class="r">{% if k %}<span class="badge amber">{{ k }}</span>{% endif %}</td>
+        <td class="r">{{ icon("chevron-right") }}</td></tr>{% endfor %}</tbody>
+  </table></section>
 {% elif step == "mapping" %}
+  <div class="crumb"><a href="/deals/{{ deal.id }}?step=agents">Agents</a><span>/</span><a href="/deals/{{ deal.id }}?step=agents&agent=data_entry">Data Entry agent</a><span>/</span></div>
   <div class="block-hd"><div><h2>Line mapping</h2>
     <p>Which FSA line each client line feeds. You can also change a line from its cell in the workspace.</p></div></div>
   {% include "partials/mappings.html" %}
   {% include "partials/note_splits.html" %}
 {% else %}
   <div class="split-ws" id="split" data-deal="{{ deal.id }}">
-    <aside class="ap" aria-label="Agent panel">
+    {# top: what waits on the analyst; bottom (once a cell is picked): where that cell's figure comes from #}
+    <aside class="ap ap-split" aria-label="Agent panel">
+      <div class="ap-q">{% include "partials/agent_panel.html" %}</div>
       <div id="cell-card" class="cell-slot"></div>
-      {% include "partials/agent_panel.html" %}
     </aside>
     {# the workbook: the React grid (ui/src/embed.jsx), editable as in Excel; a cell's source opens in #cell-card #}
     <section class="sheet wb" id="wb-root" aria-label="Workbook" data-deal="{{ deal.id }}" data-goto-first="{{ goto }}">
