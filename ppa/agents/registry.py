@@ -6,6 +6,7 @@ reads/writes (tests/test_specs.py asserts they match the spec); planned agents t
 """
 from __future__ import annotations
 
+from ppa.agents.assembly.agent import AssemblyAgent
 from ppa.agents.base import Agent, PlannedAgent
 from ppa.agents.comparables.agent import ComparablesAgent
 from ppa.agents.consideration_fv.agent import ConsiderationFvAgent
@@ -28,12 +29,13 @@ BUILT: dict[str, type[Agent]] = {
     "wacc": WaccAgent,
     "consideration_fv": ConsiderationFvAgent,
     "spa_reader": SpaReaderAgent,
+    "assembly": AssemblyAgent,
 }
 # What the app runs and shows. The other agents stay in specs.py as the plan (Agent Tracker), not in the app.
 # Journey order (spec 01): data_entry, customer_relationships, contributory_assets, dcf,
 # customer_contracts, comparables, wacc, consideration_fv, spa_reader.
 ACTIVE = ("data_entry", "customer_relationships", "contributory_assets", "dcf",
-          "customer_contracts", "comparables", "wacc", "consideration_fv", "spa_reader")
+          "customer_contracts", "comparables", "wacc", "consideration_fv", "spa_reader", "assembly")
 # Wave 1 placeholders. Packages exist; they are not built and not run. build/integration adds each name
 # to BUILT and ACTIVE when its wave 2 branch is merged.
 PLANNED = ()

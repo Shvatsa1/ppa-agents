@@ -117,6 +117,9 @@ def sheet_items(state, ctx) -> list[dict]:
         if run.status == "blocked" and name not in asking:
             add("question", "blocked", AGENT_SHEET.get(name), None, f"blocked:{name}",
                 "A document is needed to fill this sheet.", agent=name)
+    for c in ((state.assembly or {}).get("checks") or []):          # the cross-sheet checks, on their own sheet
+        add("question", "check", c.get("sheet"), None, f"check:{c.get('id')}", str(c.get("message") or ""),
+            agent="assembly")
     for r in ctx["review"]["review"]:
         m = r["m"]
         if m is None:
