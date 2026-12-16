@@ -125,7 +125,7 @@ def test_a_total_shows_gts_formula_and_its_parts(tmp_path, quiet_llm):
 
 def test_the_workspace_and_viewer_render_and_files_stay_inside_the_deal(tmp_path, quiet_llm):
     s = _xlsx_deal(tmp_path)
-    page = client.get("/deals/evx?fid=employee_costs&period=FY24A")
+    page = client.get("/deals/evx/old?fid=employee_costs&period=FY24A")
     assert page.status_code == 200 and 'class="logo"' in page.text and 'hx-trigger="load"' in page.text
     assert "/evidence/cell?fid=employee_costs" in client.get("/deals/evx/panel/fsa").text
     assert client.get("/deals/evx/panel/checks").status_code == 200

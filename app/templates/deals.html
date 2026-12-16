@@ -15,11 +15,11 @@
 
 <div class="two-col" style="margin-top:28px">
   <section>
-    <div class="page-hd" style="margin-top:0"><div><h2>Deals</h2><p class="sub">{{ deals | length }} on this machine</p></div></div>
+    <div class="page-hd" style="margin-top:0"><div><h2>Cases</h2><p class="sub">{{ deals | length }} on this machine</p></div></div>
     <div class="panel">
       {% if deals %}
       <table class="deals">
-        <thead><tr><th>Deal</th><th>Standard</th><th>Unit</th><th>Documents</th><th>Status</th><th>Questions</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Case</th><th>Standard</th><th>Unit</th><th>Documents</th><th>Status</th><th>Questions</th><th>Created</th><th></th></tr></thead>
         <tbody>
         {% for d in deals %}
           <tr class="rowlink" onclick="if (!event.target.closest('a')) location.href='/deals/{{ d.id }}'">
@@ -31,7 +31,7 @@
             <td><span class="pill {{ d.status }}"><span class="dot {{ d.status }}"></span>{{ STATUS_LABEL.get(d.status, d.status) }}</span></td>
             <td>{% if d.open_q %}<span class="pill low">{{ d.open_q }} open</span>{% else %}<span class="muted">—</span>{% endif %}</td>
             <td class="small muted nowrap">{{ d.created[:10] }}</td>
-            <td><a class="btn small primary" href="/deals/{{ d.id }}">Open →</a></td>
+            <td><a class="btn small primary" href="/deals/{{ d.id }}">Open case</a></td>
           </tr>
         {% endfor %}
         </tbody>

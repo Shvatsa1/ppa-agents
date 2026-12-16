@@ -104,7 +104,8 @@ def test_an_empty_or_odd_section_shows_status_and_never_breaks_the_page(monkeypa
         st.agents["comparables"] = AgentState(status="done")
     r = TestClient(app).get("/deals/rp2/panel/results")
     assert r.status_code == 200 and "No results yet." in r.text
-    assert "Valuation agents" in TestClient(app).get("/deals/rp2").text
+    # The compact case page now owns /deals/{id}; the legacy workspace remains at /old.
+    assert "Valuation agents" in TestClient(app).get("/deals/rp2/old").text
 
 
 def test_a_figure_opens_its_evidence_and_never_shows_a_local_path():

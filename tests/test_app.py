@@ -43,7 +43,7 @@ def test_full_ui_flow():
     assert r.status_code == 303
     deal_id = r.headers["location"].rsplit("/", 1)[-1]
     assert client.get(f"/deals/{deal_id}").status_code == 200
-    assert "Customer Attrition &amp; Relationships" in client.get(f"/deals/{deal_id}").text
+    assert "Customer Attrition &amp; Relationships" in client.get(f"/deals/{deal_id}/old").text
     initial = client.get(f"/deals/{deal_id}/download")
     assert initial.status_code == 200
     with io.BytesIO(initial.content) as content:
@@ -93,7 +93,7 @@ def test_demo_deal_end_to_end(recorded_llm):
                                  "customer_contracts", "comparables", "wacc", "consideration_fv",
                                  "spa_reader"}
     assert state.agents["data_entry"].status == "done"
-    page = client.get(f"/deals/{deal_id}").text
+    page = client.get(f"/deals/{deal_id}/old").text
     assert "FSA-PL" in page and "SPA Reader" in page
     wb = client.get(f"/deals/{deal_id}/download")
     assert wb.status_code == 200
