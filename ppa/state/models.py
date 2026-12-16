@@ -169,6 +169,10 @@ class Financials(BaseModel):
     source_tables: list[dict[str, Any]] = []    # every table read: file, sheet or page, unit, years
     source_files: list[str] = []                # stored names of the client files the last run read
     before_edits: dict[str, Any] = {}           # "fsa id|period" -> the agent's figure under an analyst edit
+    statement_tables: list[dict[str, Any]] = []
+    note_gaps: list[dict[str, Any]] = []
+    tallies: list[dict[str, Any]] = []
+    closing_balance_sheet: dict[str, Any] | None = None
 
 
 class FigureEdit(BaseModel):
@@ -195,10 +199,6 @@ class CheckAcceptance(BaseModel):
     gaps: dict[str, float] = {}                 # period -> the gap that was accepted; a different gap is open again
     by: str = "user:analyst"
     at: str = Field(default_factory=now_iso)
-    statement_tables: list[dict[str, Any]] = []
-    note_gaps: list[dict[str, Any]] = []
-    tallies: list[dict[str, Any]] = []
-    closing_balance_sheet: dict[str, Any] | None = None
 
 
 class ConsiderationItem(BaseModel):
