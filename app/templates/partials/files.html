@@ -26,7 +26,7 @@
       </div>
       <select name="role" data-select aria-label="What {{ f.original_name }} is" hx-post="/deals/{{ deal.id }}/files/{{ f.name | q }}/role"
               hx-target="#files-panel" hx-swap="outerHTML">
-        {% for r, label in [("client_data","Client data"),("spa","SPA"),("deal_doc","Deal document"),("market_data","Market data"),("template","FSA template"),("other","Other (not read)")] %}
+        {% for r, label in [("client_data","Client data"),("customer_list","Customer list (revenue by customer)"),("order_book","Order book"),("headcount","Headcount"),("spa","SPA"),("deal_doc","Deal document"),("tax_report","Tax report"),("business_profile","Business profile"),("market_data","Market data"),("template","FSA template"),("model","GT model"),("other","Other (not read)")] %}
         <option value="{{ r }}" {% if f.role == r %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>

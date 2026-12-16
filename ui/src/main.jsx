@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
-import Cases from './cases.jsx';
-import Case from './case.jsx';
+import Embedded from './embed.jsx';
 
-const id = /^\/deals\/([^/]+)\/?$/.exec(location.pathname)?.[1];
-createRoot(document.getElementById('root')).render(id ? <Case id={decodeURIComponent(id)} /> : <Cases />);
+// The workspace page (app/templates/workspace.html) leaves #wb-root for the grid; the rest of the page is
+// drawn by the server.
+const root = document.getElementById('wb-root');
+if (root) createRoot(root).render(<Embedded id={root.dataset.deal} first={root.dataset.gotoFirst || ''} />);

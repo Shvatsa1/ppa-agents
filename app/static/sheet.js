@@ -69,6 +69,7 @@
 
   function go(ref) {
     if (!ref || !split()) return;
+    if (window.wbGoto) { window.wbGoto(ref); return; }      // the editable grid (ui/src/embed.jsx) has the sheet
     const [sheet, cell] = bare(ref);
     if (wrap() && wrap().dataset.sheet === sheet) { select(tdOf(cell), { scroll: true, centre: true }); wrap().focus({ preventScroll: true }); }
     else { want = ref; open(sheet); }
@@ -246,22 +247,37 @@
       const k = d.dataset.card || "fold:" + d.dataset.fold;
       if (k in opened) d.open = !!opened[k];
     });
-    const box = $("[data-later-box]", panel), openSec = $("[data-open-cards]", panel);
-    if (!box || !openSec) return;
-    $$(".acard", panel).forEach((c) => {
-      const away = !!later[c.dataset.card];
-      const b = $("[data-later] span", c);
-      if (b) b.textContent = away ? "Bring back" : "Later";
-      if (away && c.parentElement !== box.lastElementChild) box.lastElementChild.appendChild(c);
-      if (!away && c.parentElement !== openSec) openSec.insertBefore(c, $("[data-all-clear]", openSec));
+    // one agent's section at a time: its cards stay in its own lists
+    const parts = $$(".ap-agent", panel);
+    (parts.length ? parts : [panel]).forEach((sec) => {
+      const box = $("[data-later-box]", sec), openSec = $("[data-open-cards]", sec);
+      if (!box || !openSec) return;
+      $$(".acard", sec).forEach((c) => {
+        const away = !!later[c.dataset.card];
+        const b = $("[data-later] span", c);
+        if (b) b.textContent = away ? "Bring back" : "Later";
+        if (away && c.parentElement !== box.lastElementChild) box.lastElementChild.appendChild(c);
+        if (!away && c.parentElement !== openSec) openSec.insertBefore(c, $("[data-all-clear]", openSec));
+      });
+      const nOpen = $$(".acard", openSec).length, nAway = $$(".acard", box).length;
+      $("[data-count]", openSec).textContent = nOpen;
+      $("[data-count]", box).textContent = nAway;
+      box.hidden = !nAway;
+      $("[data-all-clear]", openSec).hidden = nOpen + nAway > 0;
     });
-    const nOpen = $$(".acard", openSec).length, nAway = $$(".acard", box).length;
-    $("[data-count]", openSec).textContent = nOpen;
-    $("[data-count]", box).textContent = nAway;
-    box.hidden = !nAway;
-    $("[data-all-clear]", openSec).hidden = nOpen + nAway > 0;
+    // the agent picked last time stays picked when the panel refreshes
+    const pick = $("[data-agent-pick]", panel), was = store.get("agent").name;
+    if (pick && was && $$("option", pick).some((o) => o.value === was)) { pick.value = was; show(was); }
     if (split().classList.contains("folded")) fold(true);
   }
+  function show(name) {
+    $$("#agent-panel .ap-agent").forEach((x) => { x.hidden = x.dataset.agent !== name; });
+  }
+  document.addEventListener("change", (e) => {
+    if (!e.target.matches("[data-agent-pick]")) return;
+    show(e.target.value);
+    store.set("agent", { name: e.target.value });
+  });
   document.addEventListener("click", (e) => {          // remember only what the person folded, not what we set
     const sum = e.target.closest("#agent-panel summary");
     if (!sum) return;

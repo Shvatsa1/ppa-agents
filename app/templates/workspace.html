@@ -2,6 +2,12 @@
 {% block title %}{{ deal.name }} · PPA Workbench{% endblock %}
 {% block body_class %}{% if step == "workspace" %}fit{% endif %}{% endblock %}
 {% block nav %}<a href="/">Deals</a><a href="/deals/{{ deal.id }}/docs">Documents</a><a href="/deals/{{ deal.id }}/log">Run log</a>{% endblock %}
+{% block head %}{% if step == "workspace" %}
+  <link rel="stylesheet" href="{{ asset('grid/univer.css') }}">
+  <link rel="stylesheet" href="{{ asset('ui/screens.css') }}">
+  <script>window.GRID_JS = {{ asset('grid/univer.js') | tojson }};</script>
+  <script src="{{ asset('ui/screens.js') }}" defer></script>
+{% endif %}{% endblock %}
 {% block content %}
 <section class="deal-hd">
   <div class="deal-row">
@@ -37,9 +43,9 @@
       <div id="cell-card" class="cell-slot"></div>
       {% include "partials/agent_panel.html" %}
     </aside>
-    <section class="sheet" id="sheet" aria-label="Output workbook" data-goto-first="{{ goto }}"
-      hx-get="/deals/{{ deal.id }}/sheet" hx-trigger="load, agents-done from:body, workbook-changed from:body" hx-vals='js:{name: sheetName()}' hx-swap="innerHTML" hx-disinherit="*">
-      <div class="empty-state">{{ icon("loader-circle", "spin") }}<span>Opening the workbook (FSA-PL, FSA -BS, Master Data)</span></div>
+    {# the workbook: the React grid (ui/src/embed.jsx), editable as in Excel; a cell's source opens in #cell-card #}
+    <section class="sheet wb" id="wb-root" aria-label="Workbook" data-deal="{{ deal.id }}" data-goto-first="{{ goto }}">
+      <div class="empty-state">{{ icon("loader-circle", "spin") }}<span>Opening the workbook</span></div>
     </section>
   </div>
   {% include "partials/fsa_options.html" %}

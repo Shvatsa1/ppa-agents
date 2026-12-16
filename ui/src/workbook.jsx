@@ -6,7 +6,7 @@ import { Dialog, Points, Question, Status, useScreen } from './parts.jsx';
 const EMPTY = { ref: '', text: '', input: false, locked: false, formula: false, rows: false, source: null, first: '' };
 const LOOK = { Draft: '', 'In review': 'running', Approved: 'done', 'Changes requested': 'error' };
 
-export default function Workbook({ wanted }) {
+export default function Workbook({ wanted, embedded, first }) {
   const screen = useScreen(), { id, data } = screen, url = `/deals/${enc(id)}/workbook`;
   const request = useCallback((path, options) => call(`${url}${path}`, options), [url]);
   const box = useRef(null), host = useRef(null), editor = useRef(null), bar = useRef(null), tabs = useRef(null), grid = useRef(null), live = useRef(screen);
@@ -18,7 +18,7 @@ export default function Workbook({ wanted }) {
 
   useEffect(() => {
     grid.current = createGrid({ id, box: box.current, host: host.current, editor: editor.current, bar: bar.current, request, on: {
-      say: setMessage, meta: setMeta, active: setActive, cell: v => { setCell(v); if (typeof v !== 'function') setTyped(null); }, stats: setStats, menu: setMenu, ready: () => setOpening(false),
+      say: setMessage, meta: setMeta, active: setActive, cell: v => { setCell(v); if (typeof v !== 'function') setTyped(null); }, stats: setStats, menu: setMenu, ready: () => { setOpening(false); if (first) window.wbGoto?.(first); },
       person: () => live.current.needName(), find: () => { finder.current?.focus(); finder.current?.select(); }, ask: (...a) => live.current.ask(...a),
       choose: options => new Promise(done => setChoosing({ options, done: v => { setChoosing(null); done(v); } })),
     } });
@@ -26,6 +26,25 @@ export default function Workbook({ wanted }) {
   }, [id, request]);
   useEffect(() => { tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [active]);
   useEffect(() => { if (wanted) grid.current.find(wanted.sheet, wanted.words); }, [wanted]);
+  useEffect(() => {                                  // the workspace page's links to a cell open it here
+    if (!embedded) return;
+    const goto = ref => { const i = ref.lastIndexOf('!'); grid.current.go(ref.slice(0, i).replace(/^'|'$/g, ''), ref.slice(i + 1)); };
+    window.wbGoto = goto;
+    const again = () => grid.current.check();
+    ['workbook-changed', 'agents-done'].forEach(n => document.body.addEventListener(n, again));
+    return () => { delete window.wbGoto; ['workbook-changed', 'agents-done'].forEach(n => document.body.removeEventListener(n, again)); };
+  }, [embedded, first]);
+  useEffect(() => {                                  // the selected cell's source, in the panel's cell card
+    if (!embedded || !active || !cell.ref) return;
+    const slot = document.getElementById('cell-card'), form = document.getElementById('figure-form');
+    if (!slot || (form && form.contains(document.activeElement))) return;
+    const wait = setTimeout(async () => {
+      const r = await fetch(`/deals/${enc(id)}/cell?sheet=${enc(active)}&ref=${enc(cell.ref)}`).catch(() => null);
+      slot.innerHTML = r?.ok ? await r.text() : '';
+      if (r?.ok) window.htmx?.process(slot);
+    }, 150);
+    return () => clearTimeout(wait);
+  }, [embedded, id, active, cell.ref]);
 
   const step = async action => {
     setStepping(action);
@@ -34,9 +53,9 @@ export default function Workbook({ wanted }) {
     setStepping('');
   };
   const g = () => grid.current, over = data.agents.filter(a => ['done', 'blocked', 'error'].includes(a.status)).length;
-  return <main className="book-view">
+  return <main className={`book-view${embedded ? ' in-page' : ''}`}>
     <div className="toolbar">
-      <button className="btn small ghost" aria-pressed={pane} onClick={() => setPane(!pane)}>Needs attention <span className="count">{data.attention.fixes.length + data.questions.length}</span></button>
+      {!embedded && <button className="btn small ghost" aria-pressed={pane} onClick={() => setPane(!pane)}>Needs attention <span className="count">{data.attention.fixes.length + data.questions.length}</span></button>}
       <span className="sp" />
       {meta && <>
         {meta.version > 0 && <span className={`pill ${LOOK[meta.status] || ''}`}>v{meta.version}{meta.edited ? ' · edited' : ''} · {meta.status}</span>}
@@ -51,7 +70,7 @@ export default function Workbook({ wanted }) {
     {meta?.editor && <div className="band warn">Being edited by {meta.editor}. You can view the workbook.</div>}
     {meta?.status === 'In review' && <div className="band"><b>In review</b><span className="sp" /><button className="btn small" disabled={!!stepping} onClick={() => step('return')}>Request changes</button><button className="btn small primary" disabled={!!stepping} onClick={() => step('approve')}>{stepping === 'approve' && <span className="spin on" />}Approve</button></div>}
     <div className="book-body">
-      {pane && <Attention />}
+      {pane && !embedded && <Attention />}
       <section className="book">
         <div className="gridbar">
           <button className="btn small ghost" title="Ctrl+Z" disabled={!meta?.can_undo} onClick={() => g().undo()}>Undo</button>
@@ -59,12 +78,12 @@ export default function Workbook({ wanted }) {
           <i className="rule" /><button className="btn small ghost" onClick={() => g().rows()}>Rows and columns</button>
           <span className="sp" /><input ref={finder} type="search" className="find" aria-label="Find" placeholder="Find" value={seek} onChange={e => setSeek(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); g().search(seek); } if (e.key === 'Escape') { finder.current.blur(); } }} /></div>
-        <div className="fx"><span className="ref">{cell.ref}</span><i>fx</i>
-          <input ref={bar} aria-label="Cell contents" readOnly={!cell.input} value={typed ?? cell.text} onChange={e => setTyped(e.target.value)}
+        <div className="fx"><span className="fx-ref">{cell.ref || '–'}</span><span className="fx-f">fx</span>
+          <input ref={bar} className="fx-val" aria-label="Cell contents" placeholder="Click a cell to see its formula and its source" readOnly={!cell.input} value={typed ?? cell.text} onChange={e => setTyped(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && cell.input) { e.preventDefault(); if (typed !== null) g().typeInBar(typed); setTyped(null); bar.current.blur(); }
               if (e.key === 'Escape') { setTyped(null); bar.current.blur(); g().resetBar(); }
-            }} />{cell.locked && <span className="pill">Locked</span>}</div>
+            }} />{cell.locked && <span className="fx-legend"><span className="badge">Locked</span></span>}</div>
         <div className="src-strip">{cell.source ? cell.source.href ? <a href={cell.source.href} target="_blank" rel="noreferrer">{cell.source.text}</a> : <span>{cell.source.text}</span> : <span className="muted" />}
           {cell.first && <span className="muted">First build: {cell.first}</span>}<span className="sp" />
           {cell.formula && <button className="btn link small" title="Ctrl+[" onClick={() => g().follow()}>Go to the input</button>}<button className="btn link small" title="F5" onClick={() => g().back()}>Back</button></div>
@@ -73,7 +92,7 @@ export default function Workbook({ wanted }) {
           {menu && <div className="row-menu" role="menu" style={{ left: menu.x, top: menu.y }}>{menu.items.map(([k, l]) => <button key={k} role="menuitem" onClick={() => g().rowAction(k)}>{l}</button>)}</div>}
           {opening && <div className="grid-wait"><span className="spin on" />Opening the workbook…</div>}</div>
         <div className="key"><span className="input">Input</span><span className="calc">Calculated</span><span className="changed">Changed</span><span className="att">Needs attention</span><span className="sp" /><b>{stats}</b></div>
-        <div className="tabs" role="tablist" ref={tabs}>{meta?.tabs.map(t => <button key={t.name} role="tab" className={t.dark ? "dark" : undefined} aria-selected={t.name === active} onClick={() => g().go(t.name)}>{t.name}{t.flags > 0 && <span className="count">{t.flags}</span>}</button>)}</div>
+        <div className="tabs" role="tablist" ref={tabs}>{meta?.tabs.map(t => <button key={t.name} role="tab" className={[t.dark && 'dark', t.client && 'client'].filter(Boolean).join(' ') || undefined} aria-selected={t.name === active} onClick={() => g().go(t.name)}>{t.name}{t.flags > 0 && <span className="count">{t.flags}</span>}</button>)}</div>
       </section>
     </div>
     {choosing && <Lines {...choosing} />}

@@ -87,7 +87,8 @@ def _meta(deal_id: str, case: Case, user: str) -> dict:
                 flags[sheet] = flags.get(sheet, 0) + 1
     holder = store.editor(deal_id)
     return {"tabs": [{"name": ws.title, "flags": flags.get(ws.title, 0),
-                      "dark": bool(ws.sheet_properties.tabColor) and ws.sheet_properties.tabColor.rgb == look.BLACK} for ws in case.wb
+                      "dark": bool(ws.sheet_properties.tabColor) and ws.sheet_properties.tabColor.rgb == look.BLACK,
+                      "client": bool(re.match(r"C\d+ ", ws.title))} for ws in case.wb
                      if ws.sheet_state == "visible"],
             "version": row["n"], "status": row["status"], "edited": changes.edited_since(deal_id),
             "editor": holder if holder and holder != user else None, "count": case.count,

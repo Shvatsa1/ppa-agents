@@ -1,4 +1,4 @@
-"""The case screens: one page that loads the React app, and the decisions taken on checks."""
+"""Decisions taken on checks, and the old address of a deal's page."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,6 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from app.web import asset, templates
 from ppa.state import store
 
 router = APIRouter()
@@ -19,22 +18,8 @@ def _state(deal_id: str):
         raise HTTPException(404, "Case not found")
 
 
-def _page(request: Request, title: str):
-    """The React app: it reads the address and draws the case list or a case."""
-    from app.web import brand_logo
-    return templates.TemplateResponse(request, "app.html", {
-        "title": title, "logo": brand_logo(), "base_css": asset("app.css"), "screen_css": asset("ui/screens.css"),
-        "grid_css": asset("grid/univer.css"), "grid_js": asset("grid/univer.js"), "screen_js": asset("ui/screens.js")})
-
-
-@router.get("/", response_class=HTMLResponse)
-def cases_page(request: Request):
-    return _page(request, "Cases")
-
-
-@router.get("/deals/{deal_id}", response_class=HTMLResponse)
-def case_page(request: Request, deal_id: str):
-    return _page(request, _state(deal_id).deal.name)
+# The deals list and a deal's page are the workspace pages (app/routes/deals.py); the React grid is mounted
+# inside the workbook pane (workspace.html, ui/src/embed.jsx).
 
 
 @router.post("/deals/{deal_id}/attention/decision")

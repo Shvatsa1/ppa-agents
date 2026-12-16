@@ -8,6 +8,7 @@
   <script src="{{ asset('htmx.min.js') }}"></script>
   <script src="{{ asset('ui.js') }}" defer></script>
   <script src="{{ asset("sheet.js") }}" defer></script>
+  {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
 <div class="shell">
