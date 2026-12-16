@@ -340,10 +340,43 @@ def score_pair(ea: Entity, eb: Entity, threshold: float = 0.0) -> Pair:
     return Pair(a, b, score, round(sim, 4), reasons, band)
 
 
+# words that say what a business does, not which business it is: two names sharing only these are not alike
+TRADE = {"laboratories", "laboratory", "labs", "lab", "life", "sciences", "science", "pharma", "pharmaceuticals",
+         "pharmaceutical", "chemicals", "chemical", "chem", "chemie", "agro", "industries", "industry", "enterprises",
+         "enterprise", "traders", "trading", "solutions", "technologies", "technology", "tech", "systems",
+         "services", "supplies", "supply", "scientific", "healthcare", "health", "hospital", "hospitals",
+         "foods", "food", "nutrition", "biotech", "bio", "bioprocess", "products", "manufacturing", "engineering",
+         "exports", "imports", "international", "global", "and", "of", "india"}
+DISTINCT_MIN = 0.75
+
+
+def _distinct(key: str, common: set[str]) -> str:
+    return "".join(t for t in key.split() if t not in TRADE and t not in common)
+
+
+def common_words(entities: list[Entity], at_least: int = 3) -> set[str]:
+    """Words carried by several names in this list ("Laboratories", "Agro Chem"): shared, they say nothing."""
+    seen: dict[str, int] = {}
+    for e in entities:
+        for t in set(e.key.split()):
+            seen[t] = seen.get(t, 0) + 1
+    return {t for t, n in seen.items() if n >= at_least}
+
+
+def alike_beyond_common(ea: Entity, eb: Entity, common: set[str]) -> bool:
+    """The words that tell the two businesses apart are spelled alike (or one is the other's initials). False
+    for "Alvicorin Laboratories" / "Alvifenn Laboratories": only the trade word is shared."""
+    a, b = _distinct(ea.key, common), _distinct(eb.key, common)
+    if not a or not b:
+        return True                      # nothing distinctive left on one side: let the other rules decide
+    return a == b or a.startswith(b) or b.startswith(a) or _ratio(a, b) >= DISTINCT_MIN
+
+
 def candidate_pairs(entities: list[Entity], threshold: float = 0.0) -> list[Pair]:
     """Scored pairs within blocks; excluded pairs are returned too (band 'excluded') so the agent can
     record why a near-identical pair was not offered."""
     blocks: dict[str, list[Entity]] = {}
+    common = common_words(entities)
     for e in entities:
         if not e.key:
             continue
@@ -374,6 +407,12 @@ def candidate_pairs(entities: list[Entity], threshold: float = 0.0) -> list[Pair
                 continue                         # the initials block pairs a short name with a long one only
             seen.add(k)
             p = score_pair(ea, eb, threshold)
+            same_id = bool(ea.ident and eb.ident and ea.ident.strip().lower() == eb.ident.strip().lower())
+            if (p.band in ("suggest", "review") and not same_id
+                    and "one name is the initials of the other" not in p.reasons
+                    and not alike_beyond_common(ea, eb, common)):
+                p.band = "ignore"
+                p.reasons.append("alike only in words several customers share")
             if p.band != "ignore" or p.sim >= REVIEW or p.reasons:
                 out.append(p)
     out.sort(key=lambda p: (-p.score, p.a, p.b))

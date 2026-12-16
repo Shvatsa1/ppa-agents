@@ -222,3 +222,13 @@ dialog::backdrop { background: rgba(43, 20, 77, .35); }
 .gridbar .rule { width: 1px; height: 18px; background: var(--warm-300); margin: 0 4px; }
 .gridbar .find { width: 200px; height: 26px; font-size: 12.5px; padding: 0 8px; }
 .ref-mark { position: absolute; z-index: 20; border: 2px solid; pointer-events: none; box-sizing: border-box; }
+
+.names-t{width:100%;border-collapse:collapse;font-size:13px}
+.names-t th,.names-t td{padding:6px 10px;border-bottom:1px solid #eee;text-align:left;vertical-align:middle}
+.names-t th{font-weight:600;color:#555;background:#fafafa}
+.names-t .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.names-t tbody tr.second td{border-bottom:2px solid #e2e2e2}
+.names-t td.pick{white-space:nowrap}
+.names-t td.pick label{display:block;margin:2px 0}
+.names-t.mini{font-size:12px;margin:6px 0}
+.names-save{display:flex;justify-content:flex-end;padding:10px 12px}

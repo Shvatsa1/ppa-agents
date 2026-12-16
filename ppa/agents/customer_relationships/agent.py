@@ -636,18 +636,17 @@ class CustomerRelationshipsAgent(Agent):
             r["merge_into"] = c if c.lower() != r["name"].lower() else None
 
         # questions for pending suggestions, ordered by block
-        def fmt(e):
-            return ", ".join(f"{_fy(y)} {e.values.get(y, 0.0):,.1f}" for y in years)
         for m in sorted((x for x in merge_map if x["status"] == "suggested"), key=lambda x: (x["key_a"], x["key_b"])):
             ea, eb = by_key[m["key_a"]], by_key[m["key_b"]]
             target = self._canonical(groups[uf.find(m["key_a"])] + groups[uf.find(m["key_b"])])
             questions.append(Question(
                 id=_qid("merge", f"{m['key_a']}|{m['key_b']}"), agent=self.name,
                 field_path="intangibles.customer_relationships.merge_map", blocking=False,
-                text=f"Are “{ea.names[0]}” and “{eb.names[0]}” the same customer? Revenue in {ulabel}: "
-                     f"{ea.names[0]}: {fmt(ea)}. {eb.names[0]}: {fmt(eb)}." +
-                     (f" Why they were paired: {m['reason']}." if m.get("reason") else ""),
-                options=[f"Same customer: merge into “{target}”", "Different customers: keep separate"]))
+                text=f"Are “{ea.names[0]}” and “{eb.names[0]}” the same customer?",
+                options=[f"Same customer: merge into “{target}”", "Different customers: keep separate"],
+                detail={"kind": "names", "unit": ulabel, "years": [_fy(y) for y in years], "into": target,
+                        "names": [{"name": e.names[0], "values": [round(e.values.get(y, 0.0), 2) for y in years]}
+                                  for e in (ea, eb)]}))
         n_auto = sum(1 for m in merge_map if m["status"] in ("auto_exact", "auto_location"))
         note = (f"{n_auto} customer name(s) merged automatically (identical after normalising, or the same name "
                 f"with a branch or location added)." if n_auto else "")

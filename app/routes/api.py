@@ -124,7 +124,8 @@ def case(deal_id: str):
         "ran": any(a.last_run for a in state.agents.values()),
         "types": [{"key": k, "label": v[0]} for k, v in TYPES.items()], "files": _files(state), "agents": agents,
         "questions": [{"id": q.id, "agent": q.agent, "from": titles.get(q.agent, q.agent), "blocking": q.blocking,
-                       "options": q.options or [], "evidence": links.get(q.id), **case_view.in_points(q.text)}
+                       "options": q.options or [], "evidence": links.get(q.id), "detail": q.detail,
+                       **case_view.in_points(q.text)}
                       for q in sorted(state.questions, key=lambda q: not q.blocking)
                       if not q.answer and not _is_note(q)],
         "answered": [{"id": q.id, "from": titles.get(q.agent, q.agent), "text": q.text, "answer": q.answer}
@@ -192,3 +193,41 @@ def build(deal_id: str):
     if not state.files:
         raise HTTPException(422, "Add the client's files first.")
     return {"started": runner.start_run(deal_id)}
+
+
+@router.post("/deals/{deal_id}/names")
+async def names_table(deal_id: str, request: Request):
+    """The customer names table: every pair answered, and names marked as not customers, in one save and one
+    re-run. Body: {"answers": {question id: option}, "exclude": [{"name", "reason"}]}."""
+    from ppa.excel.attrition_cr import EXCLUDE_REASONS
+    from ppa.orchestrator.step import apply_answer
+    body = await request.json()
+    answers = {k: str(v).strip() for k, v in (body.get("answers") or {}).items() if str(v or "").strip()}
+    exclude = [e for e in (body.get("exclude") or []) if isinstance(e, dict) and str(e.get("name") or "").strip()]
+    changed: set[str] = set()
+    with store.edit(deal_id) as state:
+        open_ids = {q.id: q for q in state.questions if not q.answer}
+        for qid, ans in answers.items():
+            q = open_ids.get(qid)
+            if q is None or (q.options and ans not in q.options):
+                raise HTTPException(422, "That answer is not one of the options.")
+            changed.update(apply_answer(state, qid, ans))
+            store.log_event(state, RunEvent(kind="answer", agent=q.agent, message=q.text[:120],
+                                            data={"question_id": qid, "answer": ans}))
+        if exclude or body.get("include"):
+            cr = state.intangibles.setdefault("customer_relationships", {})
+            have = {str(e.get("name", "")).casefold(): e for e in cr.get("exclusions") or [] if isinstance(e, dict)}
+            for e in exclude:
+                name = str(e["name"]).strip()
+                have[name.casefold()] = {"name": name, "status": "confirmed", "set_by": "user:analyst",
+                                         "reason": e.get("reason") if e.get("reason") in EXCLUDE_REASONS
+                                         else "not_a_customer"}
+            for e in body.get("include") or []:
+                have.pop(str(e).strip().casefold(), None)
+            cr["exclusions"] = list(have.values())
+            changed.add("intangibles.customer_relationships.exclusions")
+            store.log_event(state, RunEvent(kind="answer", agent="customer_relationships",
+                                            message=f"{len(exclude)} name(s) marked as not customers"))
+    if changed:
+        runner.start_run(deal_id, runner.targets_after_answer("customer_relationships", sorted(changed)))
+    return {"ok": True}

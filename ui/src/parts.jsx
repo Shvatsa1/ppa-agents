@@ -56,6 +56,8 @@ export function Question({ q, compact }) {
     {q.blocking && <span className="pill blocking">Must answer</span>}
     <p className="ask-text">{q.text}</p>
     <Points items={q.points} />
+    {q.detail?.kind === 'names' && <table className="names-t mini"><thead><tr><th />{q.detail.years.map(y => <th key={y} className="n">{y}</th>)}</tr></thead>
+      <tbody>{q.detail.names.map(n => <tr key={n.name}><td>{n.name}</td>{n.values.map((v, k) => <td key={k} className="n">{v ? v.toFixed(1) : '–'}</td>)}</tr>)}</tbody></table>}
     {q.note && <p className="muted small">{q.note}</p>}
     {q.evidence && <button className="btn link small" onClick={() => openEvidence(q.evidence)}>See the evidence →</button>}
     <form onSubmit={save} className={compact ? 'stack' : ''}>

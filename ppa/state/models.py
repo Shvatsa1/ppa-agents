@@ -54,6 +54,7 @@ class Question(BaseModel):
     answer: str | None = None
     answered_by: str | None = None
     created_at: str = Field(default_factory=now_iso)
+    detail: dict | None = None           # structured figures a screen lays out as a table (e.g. two names by year)
 
 
 class DealMeta(BaseModel):

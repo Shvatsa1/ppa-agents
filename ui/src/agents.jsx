@@ -15,7 +15,8 @@ export default function Agents({ selected, select }) {
   const agent = data.agents.find(a => a.name === selected) || data.agents.find(a => a.status === 'running') || data.agents.find(a => a.questions) || data.agents[0];
   const over = data.agents.filter(a => ['done', 'blocked', 'error'].includes(a.status)).length;
   const working = data.agents.filter(a => a.status === 'running');
-  const questions = data.questions.filter(q => q.agent === agent.name), answered = data.answered.filter(q => q.from === agent.title);
+  const mine = data.questions.filter(q => q.agent === agent.name);
+  const pairs = mine.filter(q => q.detail?.kind === 'names'), questions = mine.filter(q => q.detail?.kind !== 'names'), answered = data.answered.filter(q => q.from === agent.title);
   const figure = f => openEvidence(`/deals/${enc(id)}/evidence/figure?path=${enc(f.path)}&label=${enc(f.label)}&agent=${enc(agent.title)}`);
   const checking = data.reading || data.files.some(f => f.held);
   return <main className="wrap">
@@ -42,6 +43,7 @@ export default function Agents({ selected, select }) {
             })}</div>}
             {agent.notes.length > 0 && <><h3 className="mini">Read in the document</h3><ul className="agent-notes">{agent.notes.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
           </div></section>
+        {pairs.length > 0 && <Names pairs={pairs} />}
         {questions.length > 0 && <section className="panel"><div className="hd"><h3>Questions</h3><span className="muted small">{questions.length} open</span></div><div className="bd flush">{questions.map(q => <Question key={q.id} q={q} />)}</div></section>}
         {agent.name === 'data_entry' && data.lines.mapped + data.lines.unused > 0 && <Lines />}
         {answered.length > 0 && <details className="panel answered"><summary>Answered ({answered.length})</summary><table><tbody>{answered.map(q => <tr key={q.id}><td>{q.text}</td><td><b>{q.answer}</b></td></tr>)}</tbody></table></details>}
@@ -81,4 +83,35 @@ function Lines() {
         <td className="small">{r.by}</td>
         <td><button className="btn link small src" title={r.file} onClick={() => openEvidence(`/deals/${enc(id)}/evidence/mapping?mid=${enc(r.id)}`)}>{r.file}<br />{r.where}</button></td>
         {tab === 'confirm' && <td><button className="btn small" disabled={!!busy} onClick={() => confirm([r.id])}>Confirm</button></td>}</tr>)}</tbody></table> : <p className="empty">Nothing here.</p>}</div></section>;
+}
+
+const num = v => v ? v.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '–';
+
+/** Similar customer names, side by side by year: each pair same or separate, any name not a customer, one save. */
+function Names({ pairs }) {
+  const { id, act } = useScreen();
+  const [pick, setPick] = useState({}), [out, setOut] = useState({}), [busy, setBusy] = useState(false);
+  const years = pairs[0].detail.years, unit = pairs[0].detail.unit;
+  const chosen = Object.keys(pick).length + Object.values(out).filter(Boolean).length;
+  const save = async () => {
+    setBusy(true);
+    const exclude = Object.entries(out).filter(([, v]) => v).map(([name]) => ({ name, reason: 'not_a_customer' }));
+    const ok = await act(() => call(`/api/deals/${enc(id)}/names`, json({ answers: pick, exclude })));
+    if (ok) { setPick({}); setOut({}); }
+    setBusy(false);
+  };
+  return <section className="panel names"><div className="hd"><h3>Similar customer names</h3><span className="muted small">{pairs.length} pairs · {unit}</span></div>
+    <div className="bd flush"><table className="names-t">
+      <thead><tr><th>Customer</th>{years.map(y => <th key={y} className="n">{y}</th>)}<th>Same customer?</th><th>Not a customer</th></tr></thead>
+      {pairs.map(q => <tbody key={q.id}>{q.detail.names.map((n, i) => <tr key={n.name} className={i ? 'second' : ''}>
+        <td>{n.name}</td>{n.values.map((v, k) => <td key={k} className="n">{num(v)}</td>)}
+        {i === 0 && <td rowSpan={2} className="pick">
+          <label><input type="radio" name={q.id} checked={pick[q.id] === q.options[0]} onChange={() => setPick({ ...pick, [q.id]: q.options[0] })} />Same, as “{q.detail.into}”</label>
+          <label><input type="radio" name={q.id} checked={pick[q.id] === q.options[1]} onChange={() => setPick({ ...pick, [q.id]: q.options[1] })} />Separate</label>
+        </td>}
+        <td className="pick"><input type="checkbox" aria-label="Not a customer" checked={!!out[n.name]} onChange={e => setOut({ ...out, [n.name]: e.target.checked })} /></td>
+      </tr>)}</tbody>)}
+    </table>
+    <div className="names-save"><button className="btn primary small" disabled={!chosen || busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div></div>
+  </section>;
 }
