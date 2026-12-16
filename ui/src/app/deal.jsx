@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import Embedded from '../embed.jsx';
 import { AgentList, AgentPage } from './agents.jsx';
 import SheetPanel from './sheetpanel.jsx';
-import CellCard from './cellcard.jsx';
 import Documents from './documents.jsx';
 import LineMapping from './mapping.jsx';
 import { Icon, Link, act, enc, getJson, navigate, openEvidence, post, useDeal } from './util.jsx';
@@ -84,37 +83,29 @@ function DealBar({ d }) {
     {d.running ? <button className="btn busy" type="button" disabled><Icon name="loader-circle" />Running</button>
       : d.has_run ? <button className="btn" type="button" disabled={!d.files.length} onClick={run}><Icon name="rotate-cw" />Re-run</button>
         : <button className="btn primary" type="button" disabled={!d.files.length} title={d.files.length ? undefined : "Upload the client's files first"} onClick={run}><Icon name="play" />Run agents</button>}
-    {d.output && (d.not_final ? <>
-      <a className="btn" href={`/deals/${enc(id)}/download?draft=1`} title={`${d.qs.label}. The draft says what is still open.`}><Icon name="download" />Download draft</a>
-      <button className="btn primary" type="button" disabled title={`Not ready: ${d.not_final}`}><Icon name="lock" />Final workbook</button>
-    </> : d.qs.open ? <a className="btn" href={`/deals/${enc(id)}/download?draft=1`} title={d.qs.label}><Icon name="download" />Download draft</a>
-      : <a className="btn primary" href={`/deals/${enc(id)}/download`}><Icon name="download" />Download workbook</a>)}
   </div>;
 }
 
-// Questions above; the picked cell's source below, half each. The grid fills the rest.
+// Questions on the left, the grid on the right; the line between them drags to resize.
 function WorkbookTab({ d, first, onMapping }) {
   const id = d.deal.id;
-  const [folded, setFolded] = useState(false), [card, setCard] = useState(null), [at, setAt] = useState(null), [sheet, setSheet] = useState('');
-  const load = useCallback(async (sheet, ref) => {
-    setAt({ sheet, ref });
-    try { setCard(await getJson(`/api/page/deals/${enc(id)}/cell?sheet=${enc(sheet)}&ref=${enc(ref)}`)); }
-    catch { setCard(null); }
-  }, [id]);
-  useEffect(() => {                                    // after a change anywhere, the open card reads again
-    const again = () => { if (at) load(at.sheet, at.ref); };
-    document.body.addEventListener('deal-changed', again);
-    return () => document.body.removeEventListener('deal-changed', again);
-  }, [at, load]);
-  return <div className={`split-ws${folded ? ' folded' : ''}`}>
+  const [folded, setFolded] = useState(false), [sheet, setSheet] = useState('');
+  const [width, setWidth] = useState(() => +localStorage.getItem('ws-pane') || 0);
+  const drag = e => {
+    e.preventDefault();
+    const box = e.currentTarget.parentElement.getBoundingClientRect();
+    const move = ev => { const w = Math.min(Math.max(ev.clientX - box.left, 240), box.width - 360); setWidth(w); localStorage.setItem('ws-pane', String(Math.round(w))); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+  return <div className={`split-ws${folded ? ' folded' : ''}`} style={!folded && width ? { gridTemplateColumns: `${width}px 6px 1fr` } : undefined}>
     {folded ? <button className="ap-unfold" type="button" onClick={() => setFolded(false)}>
       Questions{(d.sheet_items || []).length ? ` · ${(d.sheet_items || []).length}` : ''}</button>
-      : <aside className="ap ap-split" aria-label="Questions and inputs">
+      : <><aside className="ap ap-split" aria-label="Questions and inputs">
         <div className="ap-q"><SheetPanel d={d} sheet={sheet} onFold={() => setFolded(true)} onMapping={onMapping} /></div>
-        <div className="cell-slot">{card && <CellCard d={d} c={card} onClose={() => { setCard(null); setAt(null); }} />}</div>
-      </aside>}
+      </aside><div className="ws-drag" role="separator" aria-orientation="vertical" onPointerDown={drag} /></>}
     <section className="sheet wb" id="wb-root" aria-label="Workbook">
-      <Embedded id={id} first={first} onCell={load} onSheet={setSheet} />
+      <Embedded id={id} first={first} onSheet={setSheet} />
     </section>
   </div>;
 }

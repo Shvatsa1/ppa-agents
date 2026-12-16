@@ -261,7 +261,9 @@ body.fit .hdr-in { max-width: none; padding: 0 16px; }
 body.fit .deal-hd { margin-bottom: 4px; }
 body.fit .deal-row h1 { font-size: 18px; }
 body.fit .decktabs { margin-bottom: 12px; }
-.split-ws { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 35%) minmax(0, 1fr); gap: 12px; }
+.split-ws { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 35%) 6px minmax(0, 1fr); gap: 3px; }
+.ws-drag { cursor: col-resize; border-radius: 3px; }
+.ws-drag:hover, .ws-drag:active { background: var(--gray-200, #e5e7eb); }
 .split-ws.folded { grid-template-columns: 36px minmax(0, 1fr); }
 .split-ws.folded .ap { display: none; }
 .split-ws:not(.folded) .ap-unfold { display: none; }
@@ -634,7 +636,8 @@ body.drawer-open .veil { opacity: 1; pointer-events: auto; }
 }
 @media (max-width: 900px) {
   body.fit .shell { height: auto; }
-  .split-ws { grid-template-columns: 1fr; }
+  .split-ws { grid-template-columns: 1fr !important; }
+  .ws-drag { display: none; }
   .split-ws .ap { max-height: 60vh; }
   .split-ws .sheet { height: 80vh; }
 }
@@ -678,7 +681,7 @@ body.drawer-open .veil { opacity: 1; pointer-events: auto; }
 
 /* workbook panel: questions above, the picked cell's source below, half each */
 .ap.ap-split { overflow: hidden; gap: 0; }
-.ap-split > .ap-q { flex: 1 1 50%; min-height: 0; overflow-y: auto; }
+.ap-split > .ap-q { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .ap-split > .cell-slot:not(:empty) { flex: 1 1 50%; min-height: 0; overflow-y: auto; border-top: 1px solid var(--gray-200); }
 .ap-split > .cell-slot .cc { border-radius: 0; }
 
@@ -719,3 +722,10 @@ body.drawer-open .veil { opacity: 1; pointer-events: auto; }
 .sp-item > .btn { align-self: flex-start; }
 .q-value { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-600); }
 .q-value textarea { width: 100%; }
+
+summary.sp-sheet { cursor: pointer; list-style: none; }
+summary.sp-sheet::-webkit-details-marker { display: none; }
+summary.sp-sheet::before { content: "▸"; font-size: 10px; }
+details[open] > summary.sp-sheet::before { content: "▾"; }
+summary.sp-sheet .btn { margin-left: auto; }
+.sp-fold { display: flex; justify-content: flex-end; }

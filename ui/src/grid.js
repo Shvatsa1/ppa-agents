@@ -86,12 +86,13 @@ export function createGrid({ id, box, host, editor, bar, request, on }) {
   };
   const start = () => {
     const U = window.UniverGrid, L = U.LocaleType.EN_US;
-    api = U.createUniver({ locale: L, locales: { [L]: U.mergeLocales(U.en) }, presets: [U.UniverSheetsCorePreset({
-      container: host, header: false, toolbar: false, formulaBar: false, footer: false, contextMenu: false })] }).univerAPI;
+    api = U.createUniver({ locale: L, locales: { [L]: U.mergeLocales(U.en, U.enFilter) }, presets: [U.UniverSheetsCorePreset({
+      container: host, header: false, toolbar: false, formulaBar: false, footer: false, contextMenu: false }), U.UniverSheetsFilterPreset()] }).univerAPI;
     api.addEvent(api.Event.BeforeSheetEditStart, info => { info.cancel = true; });
     api.addEvent(api.Event.CommandExecuted, info => { if (/set-worksheet-(col-width|row-height)$/.test(info.id)) sized(info); });
     api.addEvent(api.Event.SelectionChanged, info => { if (!drawing && info.selections?.[0]) selected(info.selections[0]); });
     api.addEvent(api.Event.BeforeCommandExecute, info => {
+      if (/filter/i.test(info.id)) return;         // filtering only hides rows from view; the workbook is unchanged
       if (!drawing && /set-col-hidden|set-rows-hidden|set-row-hidden|set-specific/i.test(info.id)) { info.cancel = true; return; }
       if (!drawing && /clear-selection|delete|insert|remove|cut|paste|auto-fill|fill|move-range|move-rows|move-cols|bold|italic|underline|strike|set-style|merge|univer\.command\.(undo|redo)/i.test(info.id)) info.cancel = true;
     });
@@ -405,6 +406,16 @@ export function createGrid({ id, box, host, editor, bar, request, on }) {
   return {
     go, follow, back: goBack, rowAction, check, showMeta, find: (name, words) => ready.then(() => find(name, words)),
     reload: async () => { showMeta(await request('')); places.clear(); await reopen(); },
+    filter: () => {                                  // the library's own filter, on the selected range (or the used range)
+      try {
+        const sheet = api.getActiveWorkbook().getActiveSheet();
+        const old = sheet.getFilter();
+        if (old) { old.remove(); return; }
+        const picked = sheet.getSelection()?.getActiveRange();
+        const target = picked && (picked.getHeight() > 1 || picked.getWidth() > 1) ? picked : sheet.getDataRange();
+        target.createFilter();
+      } catch { /* no range to filter */ }
+    },
     search, rows: () => openMenu(60, 4), undo: () => post('/undo'), redo: () => post('/redo'),
     typeInBar: value => { save(value); }, resetBar: again,
     destroy: () => { gone.abort(); clearInterval(poll); clearTimeout(timer); try { const book = api?.getActiveWorkbook(); if (book) api.disposeUnit(book.getId()); api?.dispose?.(); } catch { /* already closed */ } },

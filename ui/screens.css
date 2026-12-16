@@ -106,3 +106,10 @@ dialog::backdrop { background: rgba(23, 23, 28, .35); }
 .ap-agents > li.on > .ap-row { color: var(--gt-700); }
 .ap-agents .ap-agent { padding: 0 4px 12px 26px; }
 .ap-when { font-size: 11px; color: var(--ink-500); margin: 0 0 4px; }
+
+.ref-mark { position: absolute; pointer-events: none; border: 2px solid; border-radius: 1px; z-index: 5; box-sizing: border-box; }
+.doc-side { width: 42%; min-width: 320px; display: flex; flex-direction: column; border-left: 1px solid var(--gray-200); background: var(--gray-50); }
+.doc-side-hd { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--gray-200); }
+.doc-side-hd > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-side-body { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.doc-side-body img { width: 100%; display: block; background: #fff; box-shadow: 0 0 0 1px var(--gray-200); }

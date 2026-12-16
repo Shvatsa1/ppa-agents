@@ -14,6 +14,7 @@ export default function Workbook({ wanted, embedded, first }) {
   const [meta, setMeta] = useState(null), [active, setActive] = useState(''), [cell, setCell] = useState(EMPTY), [typed, setTyped] = useState(null);
   const [stats, setStats] = useState(''), [message, setMessage] = useState(''), [menu, setMenu] = useState(null), [opening, setOpening] = useState(true);
   const finder = useRef(null), [seek, setSeek] = useState('');
+  const [page, setPage] = useState(null);           // a client document's page, open beside the grid
   const [choosing, setChoosing] = useState(null), [panel, setPanel] = useState(null), [pane, setPane] = useState(true), [stepping, setStepping] = useState('');
 
   useEffect(() => {
@@ -71,6 +72,7 @@ export default function Workbook({ wanted, embedded, first }) {
           <button className="btn small ghost" title="Ctrl+Z" disabled={!meta?.can_undo} onClick={() => g().undo()}>Undo</button>
           <button className="btn small ghost" title="Ctrl+Y" disabled={!meta?.can_redo} onClick={() => g().redo()}>Redo</button>
           <i className="rule" /><button className="btn small ghost" onClick={() => g().rows()}>Rows and columns</button>
+          <button className="btn small ghost" onClick={() => g().filter()}>Filter</button>
           <span className="sp" /><input ref={finder} type="search" className="find" aria-label="Find" placeholder="Find" value={seek} onChange={e => setSeek(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); g().search(seek); } if (e.key === 'Escape') { finder.current.blur(); } }} /></div>
         <div className="fx"><span className="fx-ref">{cell.ref || '–'}</span><span className="fx-f">fx</span>
@@ -79,7 +81,10 @@ export default function Workbook({ wanted, embedded, first }) {
               if (e.key === 'Enter' && cell.input) { e.preventDefault(); if (typed !== null) g().typeInBar(typed); setTyped(null); bar.current.blur(); }
               if (e.key === 'Escape') { setTyped(null); bar.current.blur(); g().resetBar(); }
             }} />{cell.locked && <span className="fx-legend"><span className="badge">Locked</span></span>}</div>
-        <div className="src-strip">{cell.source ? cell.source.href ? <a href={cell.source.href} target="_blank" rel="noreferrer">{cell.source.text}</a> : <span>{cell.source.text}</span> : <span className="muted" />}
+        <div className="src-strip">{!cell.source ? <span className="muted" />
+          : cell.source.sheet ? <button className="btn link small" onClick={() => g().go(cell.source.sheet, cell.source.cell)}>{cell.source.text}</button>
+            : cell.source.page ? <button className="btn link small" onClick={() => setPage({ file: cell.source.file, page: cell.source.page })}>{cell.source.text}</button>
+              : <span>{cell.source.text}</span>}
           {cell.first && <span className="muted">First build: {cell.first}</span>}<span className="sp" />
           {cell.formula && <button className="btn link small" title="Ctrl+[" onClick={() => g().follow()}>Go to the input</button>}<button className="btn link small" title="F5" onClick={() => g().back()}>Back</button></div>
         {message && <div className="say" role="status">{message}</div>}
@@ -89,6 +94,14 @@ export default function Workbook({ wanted, embedded, first }) {
         <div className="key"><span className="input">Input</span><span className="calc">Calculated</span><span className="changed">Changed</span><span className="att">Needs attention</span><span className="sp" /><b>{stats}</b></div>
         <div className="tabs" role="tablist" ref={tabs}>{meta?.tabs.map(t => <button key={t.name} role="tab" className={[t.dark && 'dark', t.client && 'client'].filter(Boolean).join(' ') || undefined} aria-selected={t.name === active} onClick={() => g().go(t.name)}>{t.name}{t.flags > 0 && <span className="count">{t.flags}</span>}</button>)}</div>
       </section>
+      {page && <aside className="doc-side" aria-label={page.file}>
+        <div className="doc-side-hd"><span>{page.file}</span><span className="sp" />
+          <button className="btn small ghost" disabled={page.page <= 1} onClick={() => setPage({ ...page, page: page.page - 1 })}>‹</button>
+          <b>{page.page}</b>
+          <button className="btn small ghost" onClick={() => setPage({ ...page, page: page.page + 1 })}>›</button>
+          <button className="btn small ghost" aria-label="Close" onClick={() => setPage(null)}>×</button></div>
+        <div className="doc-side-body"><img alt="" src={`/deals/${enc(id)}/docs/${enc(page.file)}/page/${page.page}.png`} /></div>
+      </aside>}
     </div>
     {choosing && <Lines {...choosing} />}
     {panel === 'changes' && <Changes {...{ request, url }} filling={meta?.filling} go={(s, c) => { setPanel(null); g().go(s, c); }} close={() => { setPanel(null); g().check(); }} reload={() => { setPanel(null); g().reload(); }} />}

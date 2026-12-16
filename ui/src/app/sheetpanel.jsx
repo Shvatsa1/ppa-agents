@@ -47,13 +47,14 @@ export default function SheetPanel({ d, sheet, onFold, onMapping }) {
   const [tab, setTab] = useState('question');
   const [inputs, confirm] = useInputs(id);
   const [later, toggle] = useLater(id);
+  const [shut, setShut] = useState(0);              // bumped by "Collapse all": every group starts closed again
   useEffect(() => {                                  // a cell's card asks for one card: open its tab, then the card
     const on = e => {
       const card = e.detail;
       setTab(card.startsWith('m:') ? 'judgement' : 'question');
       setTimeout(() => {
         const el = document.querySelector(`[data-card="${CSS.escape(card)}"]`);
-        if (el) { el.open = true; el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+        if (el) { el.closest('details.sp-group')?.setAttribute('open', ''); el.open = true; el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
       }, 50);
     };
     document.body.addEventListener('show-card', on);
@@ -77,12 +78,16 @@ export default function SheetPanel({ d, sheet, onFold, onMapping }) {
       {onFold && <button className="iconbtn" type="button" aria-label="Hide the panel" title="Hide the panel" onClick={onFold}><Icon name="arrow-left" /></button>}
     </div>
     <div className="sp-body">
-      {sheet && <h4 className="sp-sheet">{sheet}</h4>}
-      {here.length ? here.map(draw) : <p className="muted sp-none">Nothing on this sheet</p>}
-      {others.map(([name, xs]) => <div key={name} className="sp-group">
-        <button className="sp-sheet linkish" type="button" onClick={() => goto(id, `${name}!A1`)}>{name}<span className="n">{xs.filter(x => tab !== 'input' || !x.confirmed).length}</span></button>
+      {others.length > 0 && <div className="sp-fold"><button className="btn link small" type="button" onClick={() => setShut(shut + 1)}>Collapse all</button></div>}
+      <details key={`here-${shut}`} className="sp-group" open={shut === 0 || undefined}>
+        <summary className="sp-sheet">{sheet}<span className="n">{here.length}</span></summary>
+        {here.length ? here.map(draw) : <p className="muted sp-none">Nothing on this sheet</p>}
+      </details>
+      {others.map(([name, xs]) => <details key={`${name}-${shut}`} className="sp-group">
+        <summary className="sp-sheet">{name}<span className="n">{xs.filter(x => tab !== 'input' || !x.confirmed).length}</span>
+          <button className="btn link small" type="button" onClick={e => { e.preventDefault(); goto(id, `${name}!A1`); }}>Open</button></summary>
         {xs.map(draw)}
-      </div>)}
+      </details>)}
     </div>
   </section>;
 }

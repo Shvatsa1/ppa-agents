@@ -300,6 +300,10 @@ def detail(case: Case, name: str, row: int, col: int) -> dict:
                              "file": re.split(r" p\.\d+|;| › ", text)[0].strip()}
         if col == 5 and out["input"]:
             out["options"] = case.fsa_lines()
+    elif is_formula(raw) and (fed := _master_rows_fed(case, str(raw))):
+        out["source"] = {"text": "Master Data " + _row_list(fed), "sheet": MASTER, "cell": f"A{fed[0]}"}
+    elif is_client(name) and (where := _client_place(case, name, row)):
+        out["source"] = where
     else:
         at = f"{get_column_letter(col)}{case.base_row(name, row)}"
         for rec in case.inputs.get("sources", {}).get(f"{name}!{at}", [])[:1]:
@@ -309,6 +313,50 @@ def detail(case: Case, name: str, row: int, col: int) -> dict:
     if first is not None and first[1] != raw:
         out["first"] = _first_text(case, cell, first[1]) or "blank"
     return out
+
+
+_SUMIFS_KEY = re.compile(r"SUMIFS\('?" + re.escape(MASTER) + r"'?!\$?([A-Z]+)\$?\d+:\$?[A-Z]+\$?\d+,'?" + re.escape(MASTER)
+                         + r"'?!\$?E\$?\d+:\$?E\$?\d+,\"([^\"]*)\"", re.I)
+
+
+def _master_rows_fed(case: Case, formula: str) -> list[int]:
+    """The Master Data rows an FSA cell adds up: same FSA line, not a face total kept for checking."""
+    if MASTER not in case.wb.sheetnames:
+        return []
+    keys = {k.lower() for _, k in _SUMIFS_KEY.findall(formula)}
+    if not keys:
+        return []
+    ws = case.wb[MASTER]
+    head = {str(ws.cell(MASTER_FIRST - 1, c).value): c for c in range(1, ws.max_column + 1)}
+    level = head.get("Level")
+    return [r for r in range(MASTER_FIRST, ws.max_row + 1)
+            if str(ws.cell(r, 5).value or "").strip().lower() in keys
+            and not (level and str(ws.cell(r, level).value or "") == "Face total")]
+
+
+def _row_list(rows_: list[int]) -> str:
+    if len(rows_) == 1:
+        return f"row {rows_[0]}"
+    shown = ", ".join(str(r) for r in rows_[:8])
+    return f"rows {shown}" + (f" and {len(rows_) - 8} more" if len(rows_) > 8 else "")
+
+
+def _client_place(case: Case, name: str, row: int) -> dict | None:
+    """A client tab's cell: the file it came from and, for a PDF, the page."""
+    index = next((s for s in case.wb.sheetnames if s.startswith("Client Files")), None)
+    if index is None:
+        return None
+    ws = case.wb[index]
+    found = next(((ws.cell(r, 2).value, ws.cell(r, 3).value) for r in range(6, ws.max_row + 1)
+                  if str(ws.cell(r, 1).value or "") == name), None)
+    if not found or not found[0]:
+        return None
+    file, places = str(found[0]), str(found[1] or "")
+    tab = case.wb[name]
+    page = tab.cell(row, 1).value if str(tab.cell(4, 1).value or "") == "Page" else None
+    if isinstance(page, (int, float)) and not isinstance(page, bool):
+        return {"text": f"{file} · page {int(page)}", "file": file, "page": int(page)}
+    return {"text": f"{file} · {places}" if places and not places.startswith("page") else file, "file": file, "page": None}
 
 
 def headline(case: Case) -> list[dict]:
