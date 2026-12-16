@@ -235,6 +235,10 @@ class Case:
             return True
         return (sheet, row, col) in self.read_by and bool(self.label_of(sheet, row, col))
 
+    def may_override(self, sheet: str, row: int, col: int) -> bool:
+        """Any cell of the model can be typed over, with a reason: not the client's own tabs or Master Data."""
+        return sheet in self.wb.sheetnames and not is_client(sheet) and sheet != MASTER and not self.is_input(sheet, row, col)
+
     def rows_allowed(self, sheet: str) -> bool:
         return sheet in self.wb.sheetnames and sheet != MASTER and sheet not in RATE_TABLES and not is_client(sheet)
 
@@ -359,10 +363,18 @@ class Case:
             if sheet not in self.wb.sheetnames or not re.fullmatch(r"[A-Z]{1,3}\d{1,7}", coord):
                 raise EditRefused("This cell is not in the workbook.")
             row, col = coordinate_to_tuple(coord)
-            if not self.is_input(sheet, row, col):
-                raise EditRefused("This cell is locked.")
-            cell = self.wb[sheet].cell(row, col)
             in_added = row in self.added.get(sheet, ())
+            if not self.is_input(sheet, row, col) and not in_added:
+                if not self.may_override(sheet, row, col):
+                    raise EditRefused("This cell is locked.")
+                op["reason"] = re.sub(r"\s+", " ", str(op.get("reason") or "")).strip()[:500]
+                if not op["reason"]:
+                    raise EditRefused("Give a reason for changing this cell.")
+                op["override"] = True
+                in_added = True                            # a formula may be typed here
+            else:
+                op.pop("reason", None)
+            cell = self.wb[sheet].cell(row, col)
             if sheet == MASTER and col == 5:
                 value = str(op["value"] or "").strip() or None
                 exact = {n.casefold(): n for n in self.fsa_lines()}
@@ -370,7 +382,8 @@ class Case:
                     raise EditRefused("Choose a line from the list.")
                 value = exact[value.casefold()] if value else None
             else:
-                value = parse(op["value"], cell, formulas=in_added)
+                typed = op["value"]
+                value = parse(typed, cell, formulas=in_added or (isinstance(typed, str) and typed.strip().startswith("=")))
                 op["percent"] = isinstance(op["value"], str) and op["value"].strip().endswith("%")
                 if is_formula(value):
                     self._check_formula(sheet, value)

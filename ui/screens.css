@@ -218,3 +218,7 @@ dialog::backdrop { background: rgba(43, 20, 77, .35); }
   .agent-nav, .next { position: static; }
   .steps .lab small { display: none; }
 }
+.gridbar { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-bottom: 1px solid var(--warm-200); background: var(--warm-050); flex: none; }
+.gridbar .rule { width: 1px; height: 18px; background: var(--warm-300); margin: 0 4px; }
+.gridbar .find { width: 200px; height: 26px; font-size: 12.5px; padding: 0 8px; }
+.ref-mark { position: absolute; z-index: 20; border: 2px solid; pointer-events: none; box-sizing: border-box; }

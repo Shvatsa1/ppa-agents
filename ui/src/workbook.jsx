@@ -13,12 +13,13 @@ export default function Workbook({ wanted }) {
   live.current = screen;
   const [meta, setMeta] = useState(null), [active, setActive] = useState(''), [cell, setCell] = useState(EMPTY), [typed, setTyped] = useState(null);
   const [stats, setStats] = useState(''), [message, setMessage] = useState(''), [menu, setMenu] = useState(null), [opening, setOpening] = useState(true);
+  const finder = useRef(null), [seek, setSeek] = useState('');
   const [choosing, setChoosing] = useState(null), [panel, setPanel] = useState(null), [pane, setPane] = useState(true), [stepping, setStepping] = useState('');
 
   useEffect(() => {
     grid.current = createGrid({ id, box: box.current, host: host.current, editor: editor.current, bar: bar.current, request, on: {
       say: setMessage, meta: setMeta, active: setActive, cell: v => { setCell(v); if (typeof v !== 'function') setTyped(null); }, stats: setStats, menu: setMenu, ready: () => setOpening(false),
-      person: () => live.current.needName(), ask: (...a) => live.current.ask(...a),
+      person: () => live.current.needName(), find: () => { finder.current?.focus(); finder.current?.select(); }, ask: (...a) => live.current.ask(...a),
       choose: options => new Promise(done => setChoosing({ options, done: v => { setChoosing(null); done(v); } })),
     } });
     return () => grid.current.destroy();
@@ -36,10 +37,6 @@ export default function Workbook({ wanted }) {
   return <main className="book-view">
     <div className="toolbar">
       <button className="btn small ghost" aria-pressed={pane} onClick={() => setPane(!pane)}>Needs attention <span className="count">{data.attention.fixes.length + data.questions.length}</span></button>
-      <i className="rule" />
-      <button className="btn small ghost" disabled={!meta?.can_undo} onClick={() => g().undo()}>Undo</button>
-      <button className="btn small ghost" disabled={!meta?.can_redo} onClick={() => g().redo()}>Redo</button>
-      {cell.rows && <button className="btn small ghost" onClick={() => g().rows()}>Rows</button>}
       <span className="sp" />
       {meta && <>
         {meta.version > 0 && <span className={`pill ${LOOK[meta.status] || ''}`}>v{meta.version}{meta.edited ? ' · edited' : ''} · {meta.status}</span>}
@@ -56,6 +53,12 @@ export default function Workbook({ wanted }) {
     <div className="book-body">
       {pane && <Attention />}
       <section className="book">
+        <div className="gridbar">
+          <button className="btn small ghost" title="Ctrl+Z" disabled={!meta?.can_undo} onClick={() => g().undo()}>Undo</button>
+          <button className="btn small ghost" title="Ctrl+Y" disabled={!meta?.can_redo} onClick={() => g().redo()}>Redo</button>
+          <i className="rule" /><button className="btn small ghost" onClick={() => g().rows()}>Rows and columns</button>
+          <span className="sp" /><input ref={finder} type="search" className="find" aria-label="Find" placeholder="Find" value={seek} onChange={e => setSeek(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); g().search(seek); } if (e.key === 'Escape') { finder.current.blur(); } }} /></div>
         <div className="fx"><span className="ref">{cell.ref}</span><i>fx</i>
           <input ref={bar} aria-label="Cell contents" readOnly={!cell.input} value={typed ?? cell.text} onChange={e => setTyped(e.target.value)}
             onKeyDown={e => {
@@ -74,7 +77,7 @@ export default function Workbook({ wanted }) {
       </section>
     </div>
     {choosing && <Lines {...choosing} />}
-    {panel === 'changes' && <Changes {...{ request, url }} filling={meta?.filling} go={(s, c) => { setPanel(null); g().go(s, c); }} close={() => { setPanel(null); g().check(); }} />}
+    {panel === 'changes' && <Changes {...{ request, url }} filling={meta?.filling} go={(s, c) => { setPanel(null); g().go(s, c); }} close={() => { setPanel(null); g().check(); }} reload={() => { setPanel(null); g().reload(); }} />}
     {panel === 'versions' && <Versions request={request} close={() => setPanel(null)} restored={() => { setPanel(null); g().reload(); }} />}
     {panel === 'update' && <Update request={request} close={() => setPanel(null)} updated={() => { setPanel(null); g().reload(); screen.refresh(); }} />}
   </main>;
@@ -116,9 +119,13 @@ const useLoad = (request, path) => {
 };
 const Wait = ({ error }) => error ? <p className="err">{error}</p> : <div className="loading"><span className="spin on" /></div>;
 
-function Changes({ request, url, filling, go, close }) {
+function Changes({ request, url, filling, go, close, reload }) {
   const { data, error } = useLoad(request, '/changes'), [reasons, setReasons] = useState({}), [problem, setProblem] = useState('');
   const value = r => reasons[r.id] ?? r.reason ?? '';
+  const restore = async r => {
+    try { await request('/edit', json({ sheet: r.sheet, cell: r.cell, value: r.restore, reason: 'Formula restored' })); reload(); }
+    catch (e) { setProblem(e.message); }
+  };
   const store = r => request('/reason', json({ id: r.id, reason: value(r) }));
   const download = async () => {
     try {
@@ -128,9 +135,10 @@ function Changes({ request, url, filling, go, close }) {
   };
   return <Dialog wide title="Changes" onClose={close} actions={data && <>{problem && <span className="err">{problem}</span>}<span className="sp" /><button className="btn" onClick={close}>Close</button>
     <button className="btn" onClick={() => { location.href = `${url}/download?draft=1`; }}>Download as draft</button><button className="btn primary" disabled={filling} onClick={download}>Confirm and download</button></>}>
-    {!data ? <Wait error={error} /> : data.changes.length ? <table><thead><tr><th>Input</th><th>First build</th><th>Now</th><th>Goodwill moves by</th><th>By</th><th>Reason</th></tr></thead>
+    {!data ? <Wait error={error} /> : data.changes.length ? <table><thead><tr><th>Input</th><th>First build</th><th>Now</th><th>Goodwill moves by</th><th>By</th><th>Reason</th><th /></tr></thead>
       <tbody>{data.changes.map(r => <tr key={r.id}><td><button className="btn link" onClick={() => go(r.sheet, r.cell)}>{r.label}</button></td><td>{r.first}</td><td><b>{r.value}</b></td><td>{r.effect}</td><td>{r.by}</td>
-        <td>{(r.needs_reason || r.reason) && <input type="text" aria-label={`Reason for ${r.label}`} value={value(r)} onChange={e => setReasons({ ...reasons, [r.id]: e.target.value })} onBlur={() => r.id in reasons && store(r).catch(e => setProblem(e.message))} />}</td></tr>)}</tbody></table> : <p>No changes since the first build.</p>}
+        <td>{(r.needs_reason || r.reason) && <input type="text" aria-label={`Reason for ${r.label}`} value={value(r)} onChange={e => setReasons({ ...reasons, [r.id]: e.target.value })} onBlur={() => r.id in reasons && store(r).catch(e => setProblem(e.message))} />}</td>
+        <td>{r.restore != null && <button className="btn small" onClick={() => restore(r)}>Restore formula</button>}</td></tr>)}</tbody></table> : <p>No changes since the first build.</p>}
   </Dialog>;
 }
 

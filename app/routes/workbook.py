@@ -12,7 +12,7 @@ from openpyxl.utils.cell import coordinate_to_tuple
 
 from ppa.excel import look
 from ppa.state import store as deals
-from ppa.workbook import changes, store, update, view
+from ppa.workbook import changes, layout, store, update, view
 from ppa.workbook.session import MASTER, MASTER_FIRST, Case, EditRefused, from_json, get, is_formula, keep
 
 router = APIRouter(prefix="/deals/{deal_id}/workbook")
@@ -115,7 +115,7 @@ def sheet(deal_id: str, name: str, full: int = 0):
         case = _open(deal_id)
         if name not in case.wb.sheetnames:
             raise EditRefused("This sheet is not in the workbook.")
-        return view.sheet(case, name, bool(full))
+        return layout.on_view(deal_id, view.sheet(case, name, bool(full)))
     return _guarded(deal_id, work)
 
 
@@ -152,7 +152,23 @@ def _do(deal_id: str, request: Request, work):
 async def edit(deal_id: str, request: Request):
     body = await request.json()
     return _do(deal_id, request, lambda case, user: case.act(
-        {"type": "set", "sheet": str(body.get("sheet")), "cell": str(body.get("cell")), "value": body.get("value")}, user))
+        {"type": "set", "sheet": str(body.get("sheet")), "cell": str(body.get("cell")), "value": body.get("value"),
+         "reason": body.get("reason")}, user))
+
+
+@router.post("/layout")
+async def set_layout(deal_id: str, request: Request):
+    body = await request.json()
+
+    def work():
+        case = _open(deal_id)
+        name = str(body.get("sheet"))
+        if name not in case.wb.sheetnames:
+            raise EditRefused("This sheet is not in the workbook.")
+        shown = view.sheet(case, name)
+        layout.change(deal_id, name, body, (shown["hidden"], [c for c, w in shown["widths"].items() if w == 0]))
+        return {"ok": True}
+    return _guarded(deal_id, work)
 
 
 @router.post("/rows")

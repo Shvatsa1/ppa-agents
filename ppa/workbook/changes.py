@@ -11,8 +11,8 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from ppa.excel import calc, look
-from ppa.workbook import store, view
-from ppa.workbook.session import FSA, MASTER, MASTER_FIRST, Case, EditRefused, forget, is_formula
+from ppa.workbook import layout, store, view
+from ppa.workbook.session import FSA, MASTER, MASTER_FIRST, Case, EditRefused, forget, is_formula, to_json
 
 # inputs a reviewer will ask about: changing one needs a reason
 JUDGEMENT = re.compile(r"premium|add-?on|attrition|growth|royalty|useful life|tax rate|renewal|cost of debt|"
@@ -50,8 +50,9 @@ def listing(case: Case, effects: bool = True) -> list[dict]:
         out.append({"id": op["id"], "label": label, "sheet": sheet, "cell": cell.coordinate,
                     "first": view._first_text(case, cell, first) or "blank",
                     "value": view.shown(case.value(sheet, cell.row, cell.column), cell.number_format) or "blank",
-                    "by": op["user"], "reason": reasons.get(op["id"], ""),
-                    "needs_reason": sheet not in (MASTER, *FSA) and bool(JUDGEMENT.search(label)),
+                    "by": op["user"], "reason": reasons.get(op["id"]) or op.get("reason", ""),
+                    "needs_reason": bool(op.get("override")) or (sheet not in (MASTER, *FSA) and bool(JUDGEMENT.search(label))),
+                    "restore": to_json(first) if is_formula(first) else None,
                     "effect": _effect(case, cell, first, goodwill) if effects and len(out) < 25 else ""})
     for op in store.effective(case.records)[0]:
         if op["type"] in ("fsa_line", "insert_rows"):
@@ -100,6 +101,7 @@ def save_workbook(case: Case, path: Path, version: int | None, with_changes: boo
             look.fit(ws, text)
             for r, h in look.heights(ws, text, lambda c, at=ws: at.column_dimensions[get_column_letter(c)].width).items():
                 ws.row_dimensions[r].height = h
+    layout.on_book(case.deal_id, wb)
     sheet = _changes_sheet(wb, rows) if rows else None
     props = wb.custom_doc_props
     for name in ("Case", "Version"):

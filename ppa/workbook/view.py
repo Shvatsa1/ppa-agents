@@ -286,6 +286,7 @@ def detail(case: Case, name: str, row: int, col: int) -> dict:
     fmt = cell.number_format if cell is not None else "General"
     out = {"cell": coord, "formula": raw if is_formula(raw) else None, "text": shown(case.value(name, row, col), fmt),
            "input": case.is_input(name, row, col)}
+    out["override"] = case.may_override(name, row, col) and row not in case.added.get(name, ())
     if is_formula(raw):
         out["goto"] = first_precedent(case, name, raw)
     if name == MASTER and row >= MASTER_FIRST:
