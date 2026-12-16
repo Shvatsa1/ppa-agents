@@ -24,6 +24,7 @@ Report a problem when:
 - a sheet that repeats another sheet's figures was read, or a sheet of customer revenue was not read;
 - the same customer is read under different names in different periods, so it would look lost.
 
-For each problem give the sheet, the row when there is one, and in one sentence what is wrong and what the
-file shows. Do not report style, wording, or things that are right. When nothing is wrong, return an empty
-list.
+For each problem give its kind, the sheet, and the row when there is one:
+`total_read_as_customer`, `customer_left_out`, `customer_missing`, `value_differs`, `wrong_period`,
+`part_year_as_full`, `wrong_unit`, `wrong_name_column`, `repeated_sheet_read`, `sheet_not_read`,
+`same_customer_two_names`. Do not report things that are right. When nothing is wrong, return an empty list.

@@ -29,7 +29,7 @@ const library = () => loading ||= new Promise((done, fail) => {
 
 export function createGrid({ id, box, host, editor, bar, request, on }) {
   const sheets = new Map(), places = new Map(), back = [], gone = new AbortController(), listen = { signal: gone.signal }, early = { ...listen, capture: true };
-  let api, active = '', row = 1, col = 1, range = null, detail = null, editing = null, drawing = false, seen = 0, queue = Promise.resolve(), timer, poll, meta = {}, sizing = null;
+  let api, whole = null, active = '', row = 1, col = 1, range = null, detail = null, editing = null, drawing = false, seen = 0, queue = Promise.resolve(), timer, poll, meta = {}, sizing = null;
   const marks = [];
 
   const record = (r = row, c = col) => sheets.get(active)?.cells[r]?.[c] || {};
@@ -157,7 +157,7 @@ export function createGrid({ id, box, host, editor, bar, request, on }) {
     range = picked; const r = picked.startRow + 1, c = picked.startColumn + 1;
     stats();
     if (r === row && c === col && detail?.sheet === active) return;
-    row = r; col = c; detail = null; last.set(id, [active, here()]);
+    row = r; col = c; whole = null; detail = null; last.set(id, [active, here()]);
     const cell = record();
     on.cell({ ref: here(), text: String(cell.f || (cell.nc ? '' : cell.v ?? '')), input: cell.k === 'input', locked: cell.k !== 'input' && cell.v !== undefined,
       formula: !!cell.f, rows: !!sheets.get(active)?.rows_allowed, source: null, first: '' });
@@ -330,6 +330,19 @@ export function createGrid({ id, box, host, editor, bar, request, on }) {
     if (ctrl && (event.key === 'PageDown' || event.key === 'PageUp')) return run(() => {
       const next = meta.tabs[meta.tabs.findIndex(t => t.name === active) + (event.key === 'PageDown' ? 1 : -1)]; if (next) go(next.name, null, false);
     });
+    // whole rows and columns, as in Excel: Shift+Space row, Ctrl+Space column, Ctrl+Shift+= insert, Ctrl+- delete,
+    // Ctrl+9 / Ctrl+0 hide, Ctrl+Shift+9 / Ctrl+Shift+0 show again
+    if (event.key === ' ' && (event.shiftKey || ctrl) && !(event.shiftKey && ctrl)) return run(() => {
+      const ws = sheet(), r0 = row, c0 = col;
+      if (ctrl) ws.getRange(0, c0 - 1, ws.getMaxRows(), 1).activate(); else ws.getRange(r0 - 1, 0, 1, ws.getMaxColumns()).activate();
+      row = r0; col = c0; whole = ctrl ? 'col' : 'row';
+    });
+    if (ctrl && event.shiftKey && (event.key === '+' || event.key === '=' || event.code === 'Equal')) return run(() => {
+      if (whole === 'col') say('Columns cannot be added to this sheet.');
+      else if (sheets.get(active)?.rows_allowed) rowAction('above');
+    });
+    if (ctrl && !event.shiftKey && (event.key === '-' || event.code === 'Minus')) return run(() => { if ((sheets.get(active)?.added || []).includes(row)) rowAction('delete'); });
+    if (ctrl && (event.code === 'Digit9' || event.code === 'Digit0')) return run(() => rowAction(event.shiftKey ? 'show' : event.code === 'Digit9' ? 'hide-row' : 'hide-col'));
     if (ctrl || event.altKey) return;
     if (event.key === 'F2') return run(() => openEditor());
     if (event.key === 'Delete' || event.key === 'Backspace') return run(clear);

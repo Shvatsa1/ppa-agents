@@ -33,7 +33,7 @@ from ppa.intake.periods import parse_period
 
 PLAN_PROMPT = Path(__file__).with_name("customer_plan_prompt.md")
 REVIEW_PROMPT = Path(__file__).with_name("customer_review_prompt.md")
-VERSION = 2                                  # raise when the plan or the reading of it changes
+VERSION = 3                                  # raise when the plan or the reading of it changes
 HEAD_ROWS, TAIL_ROWS, MAX_COLS, CELL_CHARS = 60, 12, 30, 40
 REVIEW_ROWS = 250
 MONTH_RANGE = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(?:-|–|to)\s*"
@@ -97,14 +97,42 @@ class FilePlan(BaseModel):
 
 
 class Problem(BaseModel):
+    """A fault found in a reading. Code checks write `what`; the reviewing model only names a kind, a sheet and a
+    row, and code writes the sentence, so no model wording reaches the screen."""
     sheet: str | None = None
     row: int | None = None
-    what: str = Field(max_length=300)
+    what: str = Field(default="", max_length=300)
+
+
+KINDS = {
+    "total_read_as_customer": "a total or subtotal is read as a customer",
+    "customer_left_out": "a customer is left out",
+    "customer_missing": "a customer in the file is not read",
+    "value_differs": "the value read differs from the file",
+    "wrong_period": "the period is not the one the file gives",
+    "part_year_as_full": "part of a year is read as a full year",
+    "wrong_unit": "the unit is not the one written on the sheet",
+    "wrong_name_column": "names are read from the wrong column",
+    "repeated_sheet_read": "a sheet repeating another sheet's figures is read",
+    "sheet_not_read": "a sheet of customer revenue is not read",
+    "same_customer_two_names": "one customer is read under two names",
+}
+
+
+class Finding(BaseModel):
+    kind: Literal[tuple(KINDS)] = Field(description="What is wrong")
+    sheet: str | None = None
+    row: int | None = Field(default=None, description="1-based row, when the fault is in one row")
 
 
 class Review(BaseModel):
-    problems: list[Problem] = Field(default_factory=list,
+    problems: list[Finding] = Field(default_factory=list,
                                     description="Each thing the reading got wrong; empty when nothing is wrong")
+
+
+def said(f: Finding) -> str:
+    where = " ".join(x for x in (f.sheet or "", f"row {f.row}" if f.row else "") if x)
+    return (where + ": " if where else "") + KINDS[f.kind]
 
 
 # ----------------------------------------------------------------------------- what the model sees
@@ -219,7 +247,8 @@ def apply_plan(plan: FilePlan, path: Path, original: str, fye_month: int = 3) ->
     grids = load_grids(path)
     if plan.content != "customer_revenue":
         read.notes.append(f"{original}: not read as customer revenue"
-                          + (f" (it repeats {plan.same_as})" if plan.same_as else "") + ".")
+                          + (": it repeats revenue given in another file" if plan.content == "same_revenue_other_split"
+                             else "") + ".")
         return out
     used = [s for s in plan.sheets if s.use]
     for s in plan.sheets:
@@ -301,8 +330,7 @@ def apply_plan(plan: FilePlan, path: Path, original: str, fye_month: int = 3) ->
     for st in out.stubs:
         read.notes.append(f"{original} › {st['sheet']}: {st['label']} covers {st['months']} months; kept aside, "
                           f"attrition is measured on full years.")
-    if plan.remarks:
-        read.notes.append(f"{original}: {plan.remarks}")
+    # plan.remarks stays in the logged exchange only: model wording is not put on the screen
     return out
 
 

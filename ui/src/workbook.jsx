@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { call, enc, json } from './api.js';
 import { createGrid } from './grid.js';
-import { Dialog, Points, Question, useScreen } from './parts.jsx';
+import { Dialog, Points, Question, Status, useScreen } from './parts.jsx';
 
 const EMPTY = { ref: '', text: '', input: false, locked: false, formula: false, rows: false, source: null, first: '' };
 const LOOK = { Draft: '', 'In review': 'running', Approved: 'done', 'Changes requested': 'error' };
@@ -91,11 +91,24 @@ function Attention() {
     if (action === 'keep' && !reason) return;
     act(() => call(`/deals/${enc(id)}/attention/decision`, json({ action, key, reason })));
   };
-  return <aside className="pane" aria-label="Needs attention">
+  const [width, setWidth] = useState(() => +localStorage.getItem('pane-width') || 336);
+  const drag = e => {
+    e.preventDefault(); const x0 = e.clientX, w0 = width;
+    const moveTo = m => setWidth(Math.min(720, Math.max(260, w0 + m.clientX - x0)));
+    const stop = () => { window.removeEventListener('pointermove', moveTo); window.removeEventListener('pointerup', stop);
+      setWidth(w => { localStorage.setItem('pane-width', w); return w; }); };
+    window.addEventListener('pointermove', moveTo); window.addEventListener('pointerup', stop);
+  };
+  return <aside className="pane" aria-label="Needs attention" style={{ width }}>
+    <i className="pane-drag" onPointerDown={drag} />
     <div className="pane-body">
       {count > 0 && <section><h2>To fix <span className="count">{count}</span></h2>{a.fixes.map(f => <article className="fix" key={f.key}><b>{f.name}</b>{f.files.map(x => <div className="muted small" key={x}>{x}</div>)}<Points items={f.points} />
         <div className="row">{f.find && <button className="btn link small" onClick={() => showCell(f.sheet, f.find)}>Show cell</button>}<span className="sp" /><button className="btn small" onClick={() => decide(f.key, 'client')}>Ask client</button><button className="btn small" onClick={() => decide(f.key, 'keep')}>Keep as is</button></div></article>)}</section>}
-      {data.questions.length > 0 && <section><h2>Questions <span className="count">{data.questions.length}</span></h2>{[...groups].map(([from, list], i) => <details key={from} open={i === 0}><summary>{from}<span className="count plain">{list.length}</span></summary>{list.map(q => <Question key={q.id} q={q} compact />)}</details>)}</section>}
+      <section><h2>Agents <span className="muted small">{data.agents.filter(x => ['done', 'blocked', 'error'].includes(x.status)).length} of {data.agents.length}</span></h2>
+        {data.agents.map(ag => { const list = groups.get(ag.title) || []; return <details key={ag.name} open={list.length > 0 && ag.title === [...groups.keys()][0]}>
+          <summary>{ag.title}<span className="sp" />{list.length > 0 && <span className="count">{list.length}</span>}<Status value={ag.status} /></summary>
+          {ag.notes.length > 0 && <ul className="agent-notes small">{ag.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+          {list.map(q => <Question key={q.id} q={q} compact />)}</details>; })}</section>
       {!count && !data.questions.length && !data.running && <p className="callout ok">Nothing to fix</p>}
       {a.with_client.length > 0 && <section><h2>With client</h2>{a.with_client.map(x => <article className="fix" key={x.name}>{x.name}</article>)}</section>}
       {a.kept.length > 0 && <section><h2>Kept as is</h2>{a.kept.map(x => <article className="fix" key={x.name}><b>{x.name}</b><div className="muted small">{x.reason}</div></article>)}</section>}

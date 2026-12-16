@@ -399,8 +399,7 @@ class CustomerRelationshipsAgent(Agent):
             notes.append(f"{f.original_name}: the second look at the reading did not complete ({exc}).")
             return read
         if found.problems:
-            said = [f"{p.sheet + ' ' if p.sheet else ''}{'row ' + str(p.row) + ': ' if p.row else ''}{p.what}"
-                    for p in found.problems]
+            said = [cp.said(p) for p in found.problems]
             qid = _qid("review", f.name, cp.digest(path))
             if answers.get(qid) == REVIEW_LEAVE:
                 notes.append(f"{f.original_name}: left out on your answer.")
