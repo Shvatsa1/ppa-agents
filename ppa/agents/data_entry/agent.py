@@ -863,7 +863,7 @@ class DataEntryAgent(Agent):
                     annual = (dated.month, dated.day) == (month, day)
                 except ValueError:
                     annual = False
-                if annual:
+                if annual and f"I:{iso}" not in getattr(table, "interim_partial", []):
                     continue
                 interim_key = f"I:{iso}"
                 for row in table.rows:
@@ -898,10 +898,9 @@ class DataEntryAgent(Agent):
                     notes.append(message)
         out = []
         for t in tables:
-            if t.one_period and t.as_at and int(t.as_at[5:7]) != month:
-                if t.classification != "bs":
-                    notes.append(f"{t.where} is dated {t.as_at}, which is not the company's year-end: not used as a year.")
-                    continue
+            partial_one = t.one_period and t.as_at and f"I:{t.as_at[:10]}" in getattr(t, "interim_partial", [])
+            if t.one_period and t.as_at and (int(t.as_at[5:7]) != month or partial_one):
+                # a statement for part of a year is kept as that part year (the year-to-date column), never a year
                 key = f"I:{t.as_at[:10]}"
                 for row in t.rows:
                     row.values = {key: v for v in row.values.values()}

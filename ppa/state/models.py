@@ -173,6 +173,7 @@ class Financials(BaseModel):
     note_gaps: list[dict[str, Any]] = []
     tallies: list[dict[str, Any]] = []
     closing_balance_sheet: dict[str, Any] | None = None
+    ytd_pnl: dict[str, Any] | None = None             # the part-year P&L placed in GT's YTD column: its date
 
 
 class FigureEdit(BaseModel):

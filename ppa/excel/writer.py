@@ -434,7 +434,9 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
     fin = state.financials
     actual, proj = list(fin.periods_actual), list(fin.periods_estimate)
     closing_key = _add_closing_balance_sheet(state)
-    periods = actual + ([closing_key] if closing_key else []) + proj
+    ytd_key = _add_ytd_pnl(state)
+    extra = [k for k in (ytd_key, closing_key) if k]
+    periods = actual + sorted(set(extra)) + proj
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tpl = _resolve_template(state, upload_dir)
     if tpl is not None:
@@ -479,6 +481,12 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
                         if isinstance(ws.cell(hrow, c).value, str)
                         and re.search(r"\b(ytd\s+bs|ytd.*period)\b", ws.cell(hrow, c).value, re.I)), None)
             if ytd: pcol[closing_key] = ytd
+        if stmt == "pnl" and ytd_key:
+            ytd = next((c for c in range(2, min(ws.max_column, 80) + 1)
+                        if isinstance(ws.cell(hrow, c).value, str)
+                        and re.search(r"\bytd\b", ws.cell(hrow, c).value, re.I)
+                        and not re.search(r"\bbs\b", ws.cell(hrow, c).value, re.I)), None)
+            if ytd: pcol[ytd_key] = ytd
         if tpl is not None and spec.get("complete_subtotals", stmt == "pnl"):
             for block in ("actual", "projected"):
                 _complete_subtotals(ws, blocks.get(block) or [], hrow + 1, report)
@@ -628,6 +636,50 @@ def _add_closing_balance_sheet(state):
                                  "file": rec.get("file"), "page": rec.get("page")}
     return key
 
+
+
+def _add_ytd_pnl(state) -> str | None:
+    """The part-year P&L (six months, nine months) for GT's YTD column: the latest part-year period on or before the
+    valuation date (else the latest), from the statements that give it. Added to Master Data under its own dated
+    key; it never sits in a fiscal-year column."""
+    from datetime import date
+    fin = state.financials
+    target_text = _effective_date(state)
+    try:
+        target = date.fromisoformat(target_text) if target_text else None
+    except ValueError:
+        target = None
+    options = []
+    for rec in fin.statement_tables or []:
+        if rec.get("kind") != "pnl":
+            continue
+        for p in rec.get("periods", []):
+            if re.fullmatch(r"I:\d{4}-\d{2}-\d{2}", p):
+                options.append((date.fromisoformat(p[2:]), rec, p))
+    if not options:
+        return None
+    before = [x for x in options if target is None or x[0] <= target]
+    when, _, key = max(before or options, key=lambda x: x[0])
+    fsa_keys_map = fsa_keys()
+    for _, rec, p in [x for x in options if x[2] == key]:
+        for row in rec.get("rows", []):
+            amount = (row.get("values") or {}).get(p)
+            if amount is None:
+                continue
+            fid = row.get("master_fsa_id") or row.get("fsa_id")
+            mapped = fid in fsa_keys_map
+            value = round(float(amount) * float(row.get("client_multiplier") or 1.0), 6)
+            fin.master_rows.append({
+                "key": f"pnl:{mapper.normalise_label(row.get('label', ''))}:{rec.get('file')}:{key}",
+                "statement": "pnl", "fsa_id": fid if mapped else None, "label": row.get("label") or "",
+                "heading": row.get("heading") or "", "level": "Face",
+                "sources": rec.get("file", "") + (f" p.{rec.get('page')}" if rec.get("page") else ""),
+                "review": "", "role": "input" if mapped and not row.get("is_total") else "total",
+                "values": {key: value},
+                "value_sources": {key: [{"file": rec.get("file"), "sheet": rec.get("sheet"), "page": rec.get("page"),
+                                         "cell": (row.get("cells") or {}).get(p), "period": p, "value": value}]}})
+    fin.ytd_pnl = {"date": when.isoformat()}
+    return key
 
 
 def _client_total(masters: list[dict], kind: str, period: str):

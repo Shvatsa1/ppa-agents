@@ -30,6 +30,25 @@ NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[12]h|(?:[1-9]|1[01])m(?=\s*(?:fy|\d|ended|$))|ytd|qtd|mtd|ltm|"
                           r"ttm|quarter|half[- ]year|(?:[1-9]|1[01]|one|two|three|four|five|six|seven|eight|nine|"
                           r"ten|eleven)[\s-]*months?)(?:\b|(?=fy))", re.I)
+_MRANGE = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(?:'?\d{2,4}\s*)?(?:-|–|to)\s*"
+                     r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s,'-]*(\d{4}|\d{2})\b", re.I)
+
+
+def month_range_end(text: str) -> str | None:
+    """'Apr-Sep 2025', 'April to September 2025': ISO date of the last day of the range, for a column covering
+    fewer than twelve months. None when the range is a whole year (Apr-Mar) or there is no range."""
+    import calendar
+    m = _MRANGE.search(text or "")
+    if not m:
+        return None
+    mon = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    a, b, y = mon.index(m.group(1).lower()) + 1, mon.index(m.group(2).lower()) + 1, int(m.group(3))
+    y = y if y > 99 else 2000 + y
+    if (b - a) % 12 == 11:
+        return None
+    return date(y, b, calendar.monthrange(y, b)[1]).isoformat()
+
+
 ANNUAL_PERIOD = re.compile(r"\b(?:year ended|twelve months ended|12 months ended)\b", re.I)
 # a balance sheet heading that says which side of the 12-month line the rows below it sit on
 SECTION_HEAD = re.compile(r"\b(?:non[\s-]?current|long[\s-]?term|current)\b(?!\s+(?:tax|maturit|portion|investments?\b))",
@@ -334,6 +353,8 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original,
         header_text = f"{_text(grid[h][c])} {heads.get(c, '')}"
         explicitly_annual = bool(full_date and ANNUAL_PERIOD.search(header_text))
         explicitly_partial = bool(PARTIAL_YEAR.search(header_text) and not explicitly_annual)
+        if not full_date and (range_end := month_range_end(header_text)):
+            full_date, explicitly_partial = range_end, True        # "Apr-Sep 2025": six months, not a year
         if explicitly_annual:
             year = int(full_date[:4])
             by_label[f"FY{year % 100:02d}A"] = [c]
@@ -1028,15 +1049,15 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             lines = _page_text(page).splitlines()
             doc_scope = _page_scope(lines) or doc_scope
             before, tail_before = tail_before, lines[-12:]
-            header_idx, periods = None, []
+            header_idx, periods, period_texts = None, [], []
             for i, line in enumerate(lines[:40]):
                 if len(_PDF_PERIOD.sub("", line).strip()) > 60:
                     continue                   # a sentence that quotes dates is not a column header
-                found = [parse_period(m.group(0)) for m in _PDF_PERIOD.finditer(line)]
-                found = [p for p in found if p]
-                found = [p for k, p in enumerate(found) if p not in found[:k]]
-                if len(found) >= 2 and len(found) > len(periods):
-                    header_idx, periods = i, found
+                pairs = [(parse_period(m.group(0)), m.group(0)) for m in _PDF_PERIOD.finditer(line)]
+                pairs = [(p, x) for p, x in pairs if p]
+                pairs = [(p, x) for k, (p, x) in enumerate(pairs) if p not in [q for q, _ in pairs[:k]]]
+                if len(pairs) >= 2 and len(pairs) > len(periods):
+                    header_idx, periods, period_texts = i, [p for p, _ in pairs], [x for _, x in pairs]
             one_line = None
             if header_idx is None and any(_PDF_TITLE.match(l := _PDF_CONT.sub("", x)) and _statement_kind(l) in ("pnl", "bs")
                                           for x in lines[:12]):
@@ -1044,8 +1065,10 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 for i, line in enumerate(lines[:15]):
                     m = _PDF_PERIOD.search(line)
                     p = parse_period(m.group(0)) if m and not m.group(0).strip().isdigit() else None
-                    if p and not PARTIAL_YEAR.search(line):
-                        header_idx, periods, one_line = i, [p], m.group(0)
+                    if p:
+                        # a part-year statement ("for the six months ended 30 September 2025") is read too: its
+                        # column is dated and kept as a part year, never as a full year
+                        header_idx, periods, one_line, period_texts = i, [p], m.group(0), [m.group(0)]
             # a page that opens the notes often has no table of its own (an overview, accounting policies):
             # it still starts the notes, so this is decided before skipping pages without a year header
             # a statement's title may sit under the company's name, CIN and address; on a page with a table it
@@ -1073,6 +1096,12 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             is_notes = in_notes
             default_kind = "A" if is_notes else _default_kind(" ".join(lines[:5]), None)
             labels = [p.label(default_kind) for p in periods]
+            # a dated column is kept with its date: a date that is not the year-end ("30 September 2025") becomes a
+            # part-year column downstream, never a fiscal year. The heading over the dates says whether the
+            # columns are part years ("six months ended", "half year", "quarter").
+            head_text = " ".join(lines[max(0, header_idx - 3):header_idx + 1])
+            part_year = bool(PARTIAL_YEAR.search(head_text)) and not ANNUAL_PERIOD.search(head_text)
+            dated = {lab: d for lab, x in zip(labels, period_texts) if (d := _full_date(x))}
             unit = detect_unit(lines[:header_idx + 2])
             unit_line = next((l for l in lines[:header_idx + 2] if detect_unit([l])), None)
             if unit is None:
@@ -1231,6 +1260,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                                 scope=scope_of(title) or doc_scope, in_statements=is_notes or statement_page,
                                 one_period=one_line is not None,
                                 as_at=_full_date(one_line) if one_line else None,
+                                period_dates=dict(dated) if not is_notes else {},
+                                interim_partial=[f"I:{d}" for d in dated.values()] if part_year and not is_notes else [],
                                 context="\n".join(before + ["[this page]"] + lines[:header_idx + 1])[-2500:])
                 out.append(_classify(t, "notes" if is_notes else _statement_kind(_PDF_CONT.sub("", title))))
                 if not is_notes and statement_page and t.classification in ("pnl", "bs", "cashflow"):
