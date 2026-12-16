@@ -55,6 +55,18 @@ def _fye_month(state: DealState) -> int:
     return int(m.group(1)) if m and 1 <= int(m.group(1)) <= 12 else 3
 
 
+def _drops(entity, years: list[int], threshold: float) -> bool:
+    """The name has revenue in some year and none in a later one: on its own it would count as lost."""
+    seen = False
+    for y in sorted(years):
+        v = entity.values.get(y) or 0.0
+        if v > threshold:
+            seen = True
+        elif seen:
+            return True
+    return False
+
+
 def _qid(*parts: str) -> str:
     return NAME + ":" + ":".join(re.sub(r"\s+", "_", str(p)) for p in parts)
 
@@ -589,7 +601,11 @@ class CustomerRelationshipsAgent(Agent):
                 merge_map.append(rec | ({"status": "conflict", "conflict": why} if why else
                                         {"status": "confirmed_previous"}))
                 continue
-            if p.band == "suggest":
+            if p.band in ("suggest", "review") and not (_drops(by_key[p.a], years, threshold)
+                                                        or _drops(by_key[p.b], years, threshold)):
+                # neither name falls to zero after having revenue: merging or not leaves attrition unchanged
+                merge_map.append(rec | {"status": "no_effect"})
+            elif p.band == "suggest":
                 merge_map.append(rec | {"status": "suggested"})
             elif p.band == "review":
                 review.append((p, rec))
