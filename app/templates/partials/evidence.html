@@ -8,7 +8,6 @@
   <div class="ev-badges">
     {% if ev.is_subtotal %}<span class="badge brand">Template formula</span>
     {% else %}
-      {% if ev.confidence %}<span class="badge {{ CONF_TONE.get(ev.confidence, 'neutral') }}">{{ ev.confidence | capitalize }} confidence</span>{% endif %}
       {% if ev.status == "overridden" %}<span class="badge brand">Set by you</span>{% endif %}
       <span class="badge">{{ ev.sources | length }} source{{ 's' if ev.sources | length != 1 }}</span>
     {% endif %}
@@ -19,13 +18,12 @@
 <div class="ev-sec">
   {% for q in ev.questions %}
   <div class="callout {{ 'rose' if q.blocking else 'amber' }}">{{ icon("triangle-alert") }}<div class="callout-body">
-    <strong>{{ "Blocking question" if q.blocking else "Open question" }}: {{ q.title or (q.text | truncate(80, True, "…")) }}</strong>
-    The agent needs your answer before this figure is final.</div>
+    <strong>{{ "Blocking question" if q.blocking else "Open question" }}: {{ q.title or (q.text | truncate(80, True, "…")) }}</strong></div>
     <a class="btn small" href="/deals/{{ deal.id }}?step=workspace">Answer</a></div>
   {% endfor %}
   {% if ev.confidence == "low" and ev.status != "overridden" %}
   <div class="callout amber">{{ icon("triangle-alert") }}<div class="callout-body">
-    <strong>Needs review</strong>The agent was unsure which FSA line this client line belongs to. Confirm it or pick another.</div>
+    <strong>Needs review</strong></div>
     <a class="btn small" href="/deals/{{ deal.id }}?step=mapping&tab=review">Review the line</a></div>
   {% endif %}
 </div>
@@ -33,8 +31,7 @@
 
 {% if ev.is_subtotal %}
 <div class="ev-sec">
-  <h3>Computed by the template</h3>
-  <p class="muted">A total row: the workbook calculates it with the template's own formula from the lines below. Click a line to see its sources.</p>
+  <h3>Formula</h3>
   <table class="tbl math">
     <thead><tr><th></th><th>Line</th><th class="r">{{ ev.period }}, {{ ev.unit_label }}</th></tr></thead>
     <tbody>
@@ -54,7 +51,6 @@
   <div class="ev-sec">
     <h3>How the workbook gets this number</h3>
     {% if ev.master %}
-    <p class="muted">The FSA cell adds up the rows of the <strong>Master Data</strong> sheet tagged with this line (SUMIFS). Click a source to jump to it below.</p>
     <table class="tbl math">
       <thead><tr><th>Master Data row (client line)</th><th>Source</th><th class="r">{{ ev.period }}, {{ ev.unit_label }}</th></tr></thead>
       <tbody>
@@ -73,8 +69,6 @@
     {% else %}
     <p class="muted">No Master Data rows for this cell.</p>
     {% endif %}
-    {% if ev.reasoning %}<p><strong>Agent's note:</strong> {{ ev.reasoning }}</p>{% endif %}
-    <p class="muted">Values are in {{ ev.unit_label }} with the template's signs (expenses positive); the source may print another unit.</p>
   </div>
 
   <div class="ev-sec">

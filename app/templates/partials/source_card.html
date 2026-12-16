@@ -12,8 +12,6 @@
     {% if sv.loc.quote %}<dt>Read as</dt><dd><code>{{ sv.loc.quote }}</code></dd>{% endif %}
     {% if sv.mapping %}
     <dt>Client line</dt><dd>{{ sv.mapping.label }}{% if sv.mapping.cell %} <span class="muted">({{ sv.mapping.cell }})</span>{% endif %}</dd>
-    <dt>Mapped by</dt><dd>{{ METHOD_LABEL.get(sv.mapping.method, sv.mapping.method) }} <span class="badge {{ CONF_TONE.get(sv.mapping.confidence, 'neutral') }}">{{ sv.mapping.confidence | capitalize }}</span>
-      {% if sv.mapping.reasoning %}<div class="why">{{ sv.mapping.reasoning }}</div>{% endif %}</dd>
     {% endif %}
   </dl>
   {% if sv.preview_kind == "sheet" %}

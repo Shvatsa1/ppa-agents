@@ -112,7 +112,7 @@ def deterministic_match(label: str, statement_hint: str | None, memory: dict[str
     idx = synonym_index()
     hit = idx.get(norm)
     if hit and hit in allowed:
-        return Match(hit, "synonym", "high", f"Known synonym of '{fsa.by_id()[hit].label}'.")
+        return Match(hit, "synonym", "high", "")
     section_key = schedule_section(section, statement_hint)
     for item in schedule_items(statement_hint, section_key):
         names = [item.get("label", ""), *(item.get("aliases") or [])]

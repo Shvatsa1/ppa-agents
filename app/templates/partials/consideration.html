@@ -54,7 +54,6 @@
     <h3>Non-compete</h3>
     <ul class="small">{% for n in con.non_compete.covenants %}<li>{{ n.who }} — {{ n.duration }}{% if n.scope %}: {{ n.scope }}{% endif %}
       {% if n.source %}<span class="muted">(cl. {{ n.source.clause }}, p.{{ n.source.page }})</span>{% endif %}</li>{% endfor %}</ul>
-    <p class="small muted">Relevant to the Identification agent (possible non-compete intangible).</p>
     {% endif %}
     {% if con.terms.unverified_quotes %}<div class="callout bad small">{{ con.terms.unverified_quotes | length }} quote(s) not found verbatim — check them.</div>{% endif %}
   {% else %}

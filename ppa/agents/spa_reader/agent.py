@@ -147,14 +147,14 @@ class SpaReaderAgent(Agent):
                 user_content=f"Document: {f.original_name}\n\n{excerpt}"))
         except PolicyDenied as exc:
             questions.append(Question(id=_qid("policy"), agent=self.name, field_path="consideration", blocking=True,
-                                      text=f"The model call was blocked by policy: {exc}. Enter the "
+                                      text="The model call was blocked by policy. Enter the "
                                            "consideration terms manually."))
-            return AgentResult(updates={}, questions=questions, notes=notes)
+            return AgentResult(updates={}, questions=questions, notes=notes + [f"policy: {exc}"])
         except LLMError as exc:
             questions.append(Question(id=_qid("model"), agent=self.name, field_path="consideration", blocking=True,
-                                      text=f"The model was unavailable ({exc}). Re-run, or enter the "
+                                      text="The model was unavailable. Re-run, or enter the "
                                            "consideration terms manually."))
-            return AgentResult(updates={}, questions=questions, notes=notes)
+            return AgentResult(updates={}, questions=questions, notes=notes + [f"model: {exc}"])
         x: SpaExtraction = res.data
 
         # 4–5. verify + compute

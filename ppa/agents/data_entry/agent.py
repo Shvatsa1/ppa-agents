@@ -521,7 +521,7 @@ class DataEntryAgent(Agent):
             # a new id every run, so an answer given while the model was still down never unblocks a later run
             id=_qid("model_unavailable", uuid.uuid4().hex[:8]), agent=self.name, field_path="financials", blocking=True,
             title="The model could not be reached",
-            text=(f"The model could not be reached for {n_fail} of {n_calls} mapping call(s) ({reason}). "
+            text=(f"The model could not be reached for {n_fail} of {n_calls} mapping call(s). "
                   "Rows it would have mapped are unmapped, so the statements would not add up. Data entry has "
                   "stopped without writing figures. Re-run once the model is available."),
             options=["Re-run now"]))

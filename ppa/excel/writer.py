@@ -58,7 +58,7 @@ class WriteReport:
     index: dict = field(default_factory=dict)
 
     def summary(self) -> str:
-        s = f"Linked {self.written} input cells to Master Data in {self.template}"
+        s = f"Linked {self.written} input cells to Master Data"
         if self.links.get("linked"):
             s += f"; linked {self.links['linked']} Master Data figures to {self.links['tabs']} client tab(s)"
         if self.links.get("typed"):

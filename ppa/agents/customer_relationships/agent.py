@@ -279,8 +279,7 @@ class CustomerRelationshipsAgent(Agent):
                              "flag": r.flag, "ident": r.ident, "cells": r.cells, "n_rows": r.n_rows,
                              "values": {y: conv(v) for y, v in r.values.items()}})
 
-        if blocked_by_model:
-            questions.append(self._model_failed_question("layout"))
+        # a layout the model could not read leaves its own question about where the data sits; no extra gate
         if not rows:
             return AgentResult(questions=questions, notes=notes or ["No customer rows read."])
 
@@ -312,8 +311,7 @@ class CustomerRelationshipsAgent(Agent):
         merge_map, groups_note, merge_questions, judged_failed = self._merges(
             state, ctx, rows, years, threshold, answers, overrides, notes, ulabel)
         questions += merge_questions
-        if judged_failed:
-            questions.append(self._model_failed_question("pairs"))
+        # name pairs the model could not judge are each asked; no extra gate question
         if groups_note:
             notes.append(groups_note)
 
@@ -469,15 +467,6 @@ class CustomerRelationshipsAgent(Agent):
             notes.append(f"{original}: layout read from the model's proposal (sheet {g.sheet}, header row "
                          f"{g.header_row}); checked by parsing the year headers.")
         return read, False
-
-    def _model_failed_question(self, what: str) -> Question:
-        text = ("The automatic check of possible duplicate customer names did not complete. Each pair is listed "
-                "as its own question; answer those, then answer this one to continue." if what == "pairs" else
-                "The automatic reading of a customer file's layout did not complete. Answer the question about "
-                "where the data sits, then answer this one to continue.")
-        return Question(id=_qid("model_failed", what), agent=self.name,
-                        field_path="intangibles.customer_relationships", blocking=True, text=text,
-                        options=["Reviewed"])
 
     # ------------------------------------------------------------------ merges
     @staticmethod

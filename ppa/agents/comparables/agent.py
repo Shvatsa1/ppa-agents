@@ -173,13 +173,7 @@ class ComparablesAgent(Agent):
             _ask(questions, self._follow(
                 state, "peers", "comparables.selected", False,
                 _peer_text(included), None, is_approve))
-        if included and not _texts(state, "beta_settings"):
-            questions.append(_question(
-                "beta_settings", "comparables.settings", False,
-                "Beta settings in use: "
-                f"{settings['default_window_years']} years, {index_used}, {settings['beta_type']}, "
-                f"{settings['selection_stat']}. "
-                "To change them, answer like: window=5 index=Nifty 50 beta=blume stat=mean"))
+        # the beta settings in use are shown on the CIQ sheet; no question (an earlier answer still applies)
         if ub is not None and not (0.3 <= ub <= 2.0) and not _texts(state, "beta_range"):
             detail = ", ".join(
                 f"{c['symbol']} {c.get('unlevered'):.3f}" for c in included if c.get("unlevered") is not None)

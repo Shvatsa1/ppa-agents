@@ -58,7 +58,7 @@ export function QuestionCard({ d, q, open, later, toggle }) {
           checked={pick === o.value} onChange={() => setPick(o.value)} /><span>{o.label}</span></label>)}
         <label className="opt other"><input type="radio" name="answer" value="__other" checked={pick === '__other'}
           onChange={() => setPick('__other')} /><span>Something else</span></label>
-        <textarea className="other-text" rows="2" placeholder="Saved as a note for the reviewer" value={other}
+        <textarea className="other-text" rows="2" value={other}
           onChange={e => { setOther(e.target.value); setPick('__other'); }} />
       </fieldset>
         : <label className="q-value"><span>Your answer</span>
@@ -155,7 +155,7 @@ export function IssueCard({ d, i, later, toggle, onMapping }) {
     {i.kind === 'client_total' && <div className="fixbox plain"><strong>What to do</strong><p>The FSA is built from the lines, not from this total. Confirm with the client which one is right, or accept it.</p></div>}
     <details className="accept" open={!!(i.default_reason || i.lapsed)}><summary><Icon name="chevron-right" cls="chev" />Accept the gap with a reason</summary>
       <form onSubmit={e => { e.preventDefault(); act(() => post(`/deals/${enc(d.deal.id)}/issues/accept`, { key: i.key, reason })); }}>
-        <textarea rows="2" maxLength="300" required aria-label="Reason" placeholder="Kept in the workbook for the reviewer" value={reason} onChange={e => setReason(e.target.value)} />
+        <textarea rows="2" maxLength="300" required aria-label="Reason" value={reason} onChange={e => setReason(e.target.value)} />
         <button className="btn small" type="submit">Accept</button></form></details>
     <div className="q-actions">{ref0 && <button className="btn small" type="button" onClick={() => goto(d.deal.id, ref0)}>Show in the sheet</button>}
       <Later id={`c:${i.key}`} later={later} toggle={toggle} /></div>

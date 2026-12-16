@@ -37,12 +37,11 @@ export default function Documents({ d }) {
         <Icon name="upload" />
         <strong>Drop files here, or click to browse</strong>
         <span>Statements, notes and plans: Excel, CSV or PDF · SPA and deal documents: PDF or Word (.docx)</span>
-        <small>Up to {d.max_files} files per deal, {d.max_mb} MB each. The FSA template is built in.</small>
         <span className="drop-busy"><Icon name="loader-circle" />Uploading and profiling</span>
       </label>
     </div>
     {d.files.length ? <div className="files">{d.files.map(f => <File key={f.name} f={f} d={d} base={base} />)}</div>
-      : <div className="panel-bd"><p className="empty">No documents yet. Upload the client's historical financials and any business plan.</p></div>}
+      : <div className="panel-bd"></div>}
   </section>;
 }
 

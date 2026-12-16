@@ -8,7 +8,7 @@ export default function LineMapping({ d, start }) {
   const g = d.mapping;
   const [f, setF] = useState(start === 'unused' ? 'unused' : 'all'), [q, setQ] = useState('');
   if (!g.n) return <section className="panel"><div className="empty-state"><Icon name="arrow-left-right" /><strong>No mappings yet</strong>
-    <span>They appear here after the Data Entry agent runs.</span></div></section>;
+</div></section>;
   const nrev = d.review.length;
   const shows = (r, sec) => (f === 'all' || (f === 'review' && r.unsure) || (f === 'unused' && sec === 'unused') || (f === 'decided' && r.decided))
     && (!q || r.text.includes(q.toLowerCase()));
@@ -47,7 +47,6 @@ export default function LineMapping({ d, start }) {
           {!any && <tbody className="none"><tr><td className="rn"></td><td className="ln" colSpan={g.periods.length + 2}>No line matches.</td></tr></tbody>}
         </table>
       </div>
-      <p className="gridnote">{d.running ? 'Updating: the agent is running.' : 'Same lines and figures as Master Data.'}</p>
     </section>
     <Splits d={d} />
   </>;
@@ -62,9 +61,9 @@ function Row({ d, r, periods }) {
     <td className="ln"><div className="lnrow"><span className="nm" title={r.label + (r.heading ? ` (${r.heading})` : '')}>{r.label}</span>
       {r.sources.map(x => <button key={x.mid} className="srcicon" type="button" title={x.tip} aria-label={`Show ${r.label} in ${x.file}`}
         onClick={e => openEvidence(`/deals/${enc(id)}/evidence/mapping?mid=${enc(x.mid)}`, e.currentTarget)}><Icon name={x.pdf ? 'file-text' : 'file-spreadsheet'} /></button>)}</div>
-      {r.unsure && <p className="why">{r.why || 'The agent was unsure which FSA line this belongs to.'}</p>}</td>
+</td>
     {r.values.map((x, k) => <td key={k} className="am">{x != null ? num(x) : ''}</td>)}
-    <td className="to">{r.m ? <form className="maprow" title={`${r.how}${r.conf ? `, ${r.conf} confidence` : ''}${r.why ? `. ${r.why}` : ''}`}
+    <td className="to">{r.m ? <form className="maprow"
       onSubmit={e => { e.preventDefault(); send(v); }}>
       <FsaSelect d={d} value={v} label={`FSA line for ${r.label}`} disabled={d.running} onChange={val => { setV(val); send(val); }} />
       {r.unsure && <button className="btn small primary" type="submit" disabled={d.running}><Icon name="check" />Confirm</button>}
@@ -76,8 +75,7 @@ function Splits({ d }) {
   if (!d.splits.length) return null;
   const actual = d.mapping.periods.filter(p => p.endsWith('A'));
   return <section className="panel note-splits">
-    <div className="panel-hd"><div><h3>Note breakdowns</h3>
-      <p className="muted">A face line is replaced by its note lines only in years where they add up to it. Greyed years kept the face amount.</p></div></div>
+    <div className="panel-hd"><div><h3>Note breakdowns</h3></div></div>
     <div className="panel-bd stack">{d.splits.map((sp, n) => <div key={n} className="split">
       <div className="split-hd"><strong>{sp.face_label}</strong> <span className="muted">{sp.face_where}</span>
         <Icon name="arrow-right" cls="muted" /> <strong>{sp.note_ref}</strong> <span className="muted">{sp.note_title}</span><span className="sp"></span>

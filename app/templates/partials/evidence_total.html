@@ -17,5 +17,5 @@
 <div class="ev-sec">
   <h3>Where the client reports it</h3>
   {% if te.source %}{% with sv = te.source %}{% include "partials/source_card.html" %}{% endwith %}
-  {% else %}<p class="muted">The place was not recorded for this total.</p>{% endif %}
+  {% endif %}
 </div>

@@ -61,7 +61,7 @@ export default function Workbook({ wanted, embedded, first }) {
         <button className="btn small" onClick={() => setPanel('changes')}>Download</button>
         {meta.status !== 'In review' && <button className="btn small primary" disabled={meta.filling || !!stepping} onClick={() => step('send')}>{stepping === 'send' && <span className="spin on" />}Send for review</button>}</>}
     </div>
-    {meta?.filling && <div className="band"><span className="spin on" /><span>Agents are still filling the workbook · {over} of {data.agents.length} done. You can edit it when they finish.</span><span className="sp" />{!embedded && <button className="btn small" onClick={() => screen.setView('agents')}>See agents</button>}</div>}
+    {meta?.filling && <div className="band"><span className="spin on" /><span>Agents are still filling the workbook · {over} of {data.agents.length} done. You can edit it when they finish.</span><span className="sp" /></div>}
     {meta?.running && !meta.filling && <div className="band"><span className="spin on" /><span>New client files are being read.</span></div>}
     {meta?.editor && <div className="band warn">Being edited by {meta.editor}. You can view the workbook.</div>}
     {meta?.status === 'In review' && <div className="band"><b>In review</b><span className="sp" /><button className="btn small" disabled={!!stepping} onClick={() => step('return')}>Request changes</button><button className="btn small primary" disabled={!!stepping} onClick={() => step('approve')}>{stepping === 'approve' && <span className="spin on" />}Approve</button></div>}
@@ -76,7 +76,7 @@ export default function Workbook({ wanted, embedded, first }) {
           <span className="sp" /><input ref={finder} type="search" className="find" aria-label="Find" placeholder="Find" value={seek} onChange={e => setSeek(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); g().search(seek); } if (e.key === 'Escape') { finder.current.blur(); } }} /></div>
         <div className="fx"><span className="fx-ref">{cell.ref || '–'}</span><span className="fx-f">fx</span>
-          <input ref={bar} className="fx-val" aria-label="Cell contents" placeholder="Click a cell to see its formula and its source" readOnly={!cell.input} value={typed ?? cell.text} onChange={e => setTyped(e.target.value)}
+          <input ref={bar} className="fx-val" aria-label="Cell contents" readOnly={!cell.input} value={typed ?? cell.text} onChange={e => setTyped(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && cell.input) { e.preventDefault(); if (typed !== null) g().typeInBar(typed); setTyped(null); bar.current.blur(); }
               if (e.key === 'Escape') { setTyped(null); bar.current.blur(); g().resetBar(); }

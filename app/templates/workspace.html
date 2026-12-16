@@ -67,7 +67,6 @@
         <td class="r">{{ icon("chevron-right") }}</td></tr>{% endfor %}</tbody>
   </table></section>
 {% elif step == "mapping" %}
-  <div class="crumb"><a href="/deals/{{ deal.id }}?step=agents">Agents</a><span>/</span><a href="/deals/{{ deal.id }}?step=agents&agent=data_entry">Data Entry agent</a><span>/</span></div>
   <div class="block-hd"><div><h2>Line mapping</h2>
     <p>Which FSA line each client line feeds. You can also change a line from its cell in the workspace.</p></div></div>
   {% include "partials/mappings.html" %}

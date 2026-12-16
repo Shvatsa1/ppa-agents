@@ -47,7 +47,7 @@ export default function Embedded({ id, first, onCell, onSheet }) {
     {notice && <div className="say" role="status">{notice}</div>}
     {data.built ? <Workbook embedded wanted={cell} first={first} />
       : <div className="empty-state">{data.running ? <><span className="spin on" /><span>Agents are still filling the workbook · {over} of {data.agents.length} done. You can edit it when they finish.</span></>
-        : <span className="muted">Not built</span>}</div>}
+        : null}</div>}
     {asking && <Ask {...asking} />}
   </Screen.Provider>;
 }

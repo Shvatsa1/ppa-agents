@@ -23,7 +23,7 @@ STANDARD = {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}
 ROLE_OPTIONS = [("client_data", "Client data"), ("customer_list", "Customer list (revenue by customer)"),
                 ("order_book", "Order book"), ("headcount", "Headcount"), ("spa", "SPA"), ("deal_doc", "Deal document"),
                 ("tax_report", "Tax report"), ("business_profile", "Business profile"), ("market_data", "Market data"),
-                ("template", "FSA template"), ("model", "GT model"), ("other", "Other (not read)")]
+                ("other", "Other (not read)")]
 
 
 def _load(deal_id: str):

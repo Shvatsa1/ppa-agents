@@ -229,7 +229,7 @@ def build(state: DealState) -> list[Issue]:
                             else (f" › {parts[1]}" if len(parts) > 1 else ""))
         out.append(Issue(f"src:{key}", "client_total", f"“{lab.group(1) if lab else 'A total'}” in the client's file does not add up",
                          _gaps(cs), "the file's unit", where=where, check_ids={c.id for c in cs.values()}, question_ids={qid},
-                         default_reason="The client's total is a typo. The FSA uses the line items."))
+                         default_reason=""))
     for c in fin.checks:
         if c.id.startswith("per:") and c.status != "pass":
             out.append(Issue(c.id, "years", "Years are missing between the actuals" if c.id == "per:gap" else

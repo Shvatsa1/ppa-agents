@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ current.original_name if current else "Documents" }} · {{ deal.name }}{% endblock %}
-{% block nav %}<a href="/">Deals</a><a href="/deals/{{ deal.id }}/docs" aria-current="page">Documents</a><a href="/deals/{{ deal.id }}/log">Run log</a>{% endblock %}
+{% block nav %}<a href="/">Deals</a><a href="/deals/{{ deal.id }}/docs" aria-current="page">Documents</a>{% endblock %}
 {% block content %}
 <section class="deal-hd">
   <div class="crumb"><a href="/">Deals</a><span>/</span><a href="/deals/{{ deal.id }}">{{ deal.name }}</a><span>/</span><span>Documents</span></div>
@@ -11,7 +11,6 @@
       <a class="btn" href="/deals/{{ deal.id }}?step=workspace">{{ icon("arrow-left") }}Back to the deal</a>
     </div>
   </div>
-  <p class="meta">Everything the Data Entry agent took from this document, highlighted where it is printed. Hover a highlight to see which FSA line it feeds.</p>
 </section>
 
 <div class="docv">

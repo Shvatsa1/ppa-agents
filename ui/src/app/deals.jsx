@@ -28,7 +28,6 @@ export default function Deals() {
           <td className="r"><Icon name="chevron-right" cls="muted" /></td>
         </tr>)}</tbody>
       </table> : <div className="empty-state"><Icon name="briefcase" /><strong>No deals yet</strong>
-        <span>Create a deal, then upload the client's files inside it.</span>
         <button className="btn primary" type="button" onClick={open}><Icon name="plus" />New deal</button></div>}
     </section>
     <NewDeal dlg={dlg} units={data.units} />
@@ -53,11 +52,10 @@ function NewDeal({ dlg, units }) {
       <div className="dialog-hd"><h2>New deal</h2>
         <button className="iconbtn" type="button" aria-label="Close" onClick={() => dlg.current.close()}><Icon name="x" /></button></div>
       <div className="dialog-bd">
-        <label className="field"><span>Deal name</span><input type="text" name="name" required placeholder="Project Falcon" />
-          <small>Shown on the deals list. Only the name is required.</small></label>
+        <label className="field"><span>Deal name</span><input type="text" name="name" required placeholder="Project Falcon" /></label>
         <div className="row2">
-          <label className="field"><span>Target company</span><input type="text" name="target" placeholder="Company being acquired" /></label>
-          <label className="field"><span>Acquirer</span><input type="text" name="acquirer" placeholder="Buyer" /></label>
+          <label className="field"><span>Target company</span><input type="text" name="target" /></label>
+          <label className="field"><span>Acquirer</span><input type="text" name="acquirer" /></label>
         </div>
         <div className="row2">
           <label className="field"><span>FSA unit</span>
@@ -65,7 +63,6 @@ function NewDeal({ dlg, units }) {
           <label className="field"><span>Currency</span><input type="text" name="currency" defaultValue="INR" /></label>
         </div>
         <div className="row2"><label className="field"><span>Valuation date</span><input type="date" name="valuation_date" /></label></div>
-        <small className="muted">Client files in other units are converted to the FSA unit.</small>
       </div>
       <div className="dialog-ft">
         <button className="btn quiet" type="button" onClick={() => dlg.current.close()}>Cancel</button>

@@ -5,19 +5,15 @@
   <h2>{{ m.source_label }}</h2>
   <div class="ev-val"><span class="to">{{ icon("arrow-right") }}{{ me.fsa_label or ("Ignored" if m.fsa_id == "ignore" else "Not mapped") }}</span></div>
   <div class="ev-badges">
-    <span class="badge {{ CONF_TONE.get(m.confidence, 'neutral') }}">{{ m.confidence | capitalize }} confidence</span>
-    <span class="badge">{{ METHOD_LABEL.get(m.method, m.method) }}</span>
   </div>
 </div>
 {% if m.confidence == "low" and m.method != "user" %}
 <div class="ev-sec"><div class="callout amber">{{ icon("triangle-alert") }}<div class="callout-body">
-  <strong>Needs review</strong>The agent was unsure where this line belongs.</div>
+  <strong>Needs review</strong></div>
   <a class="btn small" href="/deals/{{ deal.id }}?step=mapping&tab=review">Review the line</a></div></div>
 {% endif %}
 <div class="ev-sec">
-  <h3>Why</h3>
-  <p>{{ m.reasoning | fsa_words or "No reasoning recorded." }}</p>
-  {% if me.is_subtotal %}<p class="muted">A total: used to check the template's computed subtotal, not added as an input.</p>{% endif %}
+  {% if me.is_subtotal %}<p class="muted">Check only.</p>{% endif %}
 </div>
 <div class="ev-sec">
   <h3>Figures from this line in the FSA</h3>

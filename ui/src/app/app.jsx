@@ -35,7 +35,7 @@ export default function App({ logo }) {
     <header className="hdr"><div className="hdr-in">
       <Link className="brand" href="/" aria-label="All deals">{logo ? <img className="logo" src={logo} alt="GT" /> : <span className="wordmark">GT</span>}</Link>
       <span className="app">PPA Workbench</span>
-      <nav>{id ? <><Link href="/">Deals</Link><a href={`/deals/${enc(id)}/docs`}>Documents</a><a href={`/deals/${enc(id)}/log`}>Run log</a></>
+      <nav>{id ? <><Link href="/">Deals</Link><a href={`/deals/${enc(id)}/docs`}>Documents</a></>
         : <Link href="/" aria-current="page">Deals</Link>}</nav>
     </div></header>
     <main className="main">{id ? <Deal key={id} id={id} query={new URLSearchParams(search)} /> : <Deals />}</main>

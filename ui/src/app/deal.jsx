@@ -6,7 +6,7 @@ import { AgentList, AgentPage } from './agents.jsx';
 import SheetPanel from './sheetpanel.jsx';
 import Documents from './documents.jsx';
 import LineMapping from './mapping.jsx';
-import { Icon, Link, act, enc, getJson, navigate, openEvidence, post, useDeal } from './util.jsx';
+import { Icon, Link, act, enc, getJson, openEvidence, post, useDeal } from './util.jsx';
 
 // Agents are how the work is split, not something the user deals with: their pages stay reachable by address
 // (?step=agents) for us, off the tabs.
@@ -28,7 +28,6 @@ export default function Deal({ id, query }) {
   }, [!!d, fid, period, mid]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="empty-state">{error ? <span>{error}</span> : <Icon name="loader-circle" cls="spin" />}</div>;
   const step = pickStep(d, asked, query);
-  const toStep = s => navigate(`/deals/${enc(id)}?step=${s}`);
   return <>
     <section className="deal-hd"><div className="deal-row">
       <div className="deal-id">
@@ -53,18 +52,14 @@ export default function Deal({ id, query }) {
     })}</nav>
 
     {step === 'documents' ? <>
-      <div className="block-hd"><div><h2>Documents</h2>
-        <p>The client's statements, notes and plan. Each file is profiled: units, years and what each sheet holds.</p></div>
+      <div className="block-hd"><div><h2>Documents</h2></div>
         {!!d.files.length && <a className="btn" href={`/deals/${enc(id)}/docs`}>Open document viewer</a>}</div>
       <Documents d={d} />
     </> : step === 'mapping' ? <>
-      <div className="crumb"><Link href={`/deals/${enc(id)}?step=agents`}>Agents</Link><span>/</span>
-        <Link href={`/deals/${enc(id)}?step=agents&agent=data_entry`}>Data Entry agent</Link><span>/</span></div>
-      <div className="block-hd"><div><h2>Line mapping</h2>
-        <p>Which FSA line each client line feeds. You can also change a line from its cell in the workspace.</p></div></div>
+      <div className="block-hd"><div><h2>Line mapping</h2></div></div>
       <LineMapping d={d} start={query.get('tab')} />
     </> : step === 'agents' ? (query.get('agent') ? <AgentPage d={d} name={query.get('agent')} /> : <AgentList d={d} />)
-      : <WorkbookTab d={d} first={query.get('goto') || ref || ''} onMapping={() => toStep('mapping&tab=unused')} />}
+      : <WorkbookTab d={d} first={query.get('goto') || ref || ''} onMapping={() => window.wbGoto?.("'Master Data'!E4")} />}
   </>;
 }
 

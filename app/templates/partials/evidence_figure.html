@@ -11,9 +11,6 @@
   </div>
 </div>
 
-{% if v.reasoning %}
-<div class="ev-sec"><p class="small" style="margin:0"><b>Agent's note:</b> {{ v.reasoning }}</p></div>
-{% endif %}
 
 <div class="ev-sec">
   <h3>Source document{{ 's' if (files | length) + (other | length) != 1 }}</h3>
