@@ -61,14 +61,19 @@ def picture_pages(path: Path) -> list[int]:
 
 def _render(path: Path, pno: int) -> bytes:
     import pypdfium2 as pdfium
-    doc = pdfium.PdfDocument(str(path))
-    try:
-        img = doc[pno - 1].render(scale=SCALE).to_pil()
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return buf.getvalue()
-    finally:
-        doc.close()
+    from ppa.intake.pdf_cache import PDFIUM_LOCK          # one thread inside pdfium at a time
+    with PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(path))
+        try:
+            page = doc[pno - 1]
+            bitmap = page.render(scale=SCALE)
+            buf = io.BytesIO()
+            bitmap.to_pil().save(buf, format="PNG")
+            bitmap.close()
+            page.close()
+            return buf.getvalue()
+        finally:
+            doc.close()
 
 
 def _cache(path: Path) -> Path:

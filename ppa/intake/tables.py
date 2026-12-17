@@ -891,22 +891,27 @@ class _Plain:
 
 @lru_cache(maxsize=16)
 def _fast_text(path: str, mtime: float) -> tuple[str, ...] | None:
-    try:
-        import pypdfium2 as pdfium
-        doc = pdfium.PdfDocument(path)
-    except Exception:
-        return None
-    try:
-        out = []
-        for i in range(len(doc)):
-            tp = doc[i].get_textpage()
-            out.append(tp.get_text_range() or "")
-            tp.close()
-        return tuple(out)
-    except Exception:
-        return None
-    finally:
-        doc.close()
+    # pdfium kills the whole process when two threads are inside it at once (agents read side by side)
+    from ppa.intake.pdf_cache import PDFIUM_LOCK
+    with PDFIUM_LOCK:
+        try:
+            import pypdfium2 as pdfium
+            doc = pdfium.PdfDocument(path)
+        except Exception:
+            return None
+        try:
+            out = []
+            for i in range(len(doc)):
+                page = doc[i]
+                tp = page.get_textpage()
+                out.append(tp.get_text_range() or "")
+                tp.close()
+                page.close()
+            return tuple(out)
+        except Exception:
+            return None
+        finally:
+            doc.close()
 
 
 def fast_text(path: Path) -> tuple[str, ...] | None:

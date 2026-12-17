@@ -55,7 +55,9 @@ function File({ f, d, base }) {
     <div className="file-row">
       <span className="fileic"><Icon name={['pdf', 'word', 'html'].includes(f.kind) ? 'file-text' : 'file-spreadsheet'} /></span>
       <div className="file-name"><strong>{f.original_name}</strong><small>{facts.join(' · ')}</small></div>
-      <select aria-label={`What ${f.original_name} is`} value={f.role} onChange={e => act(() => post(`${url}/role`, { role: e.target.value }))}>
+      <select aria-label={`What ${f.original_name} is`} value={f.classifying ? '' : f.role}
+        onChange={e => e.target.value && act(() => post(`${url}/role`, { role: e.target.value }))}>
+        {f.classifying && <option value="" disabled>Classifying documents</option>}
         {d.roles.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
       </select>
       {['excel', 'csv', 'pdf'].includes(f.kind) && <a className="btn small" href={`/deals/${enc(d.deal.id)}/docs/${enc(f.name)}`}>View extracted values</a>}

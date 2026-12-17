@@ -59,7 +59,7 @@ export function useDeal(id) {
     finally { busy.current = false; }
   }, [url]);
   useEffect(() => { refresh(); }, [refresh]);
-  const running = !!data?.running;
+  const running = !!(data?.running || data?.classifying);      // read often while agents run or files are being typed
   useEffect(() => {
     let live = true, timer;
     const tick = async () => { if (!document.hidden) await refresh(); if (live) timer = setTimeout(tick, running ? 2000 : 20000); };

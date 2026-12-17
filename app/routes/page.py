@@ -204,9 +204,12 @@ def page(deal_id: str) -> dict:
     labels = ctx["fsa_labels"]
     deal = state.deal
     files = []
+    from ppa.intake import about
+    reading = about.is_reading(deal_id)          # the file-type reader is still going: its guess is not final
     for f in state.files:
         files.append({"name": f.name, "original_name": f.original_name, "kind": f.kind, "size": f.size_bytes or 0,
                       "pages": f.pages, "role": _shown_role(f), "used": ctx["doc_counts"].get(f.original_name, 0),
+                      "classifying": reading and about.needs_reading(f),
                       "error": f.profile_error,
                       "sheets": [{"name": s.name, "hidden": s.hidden, "classification": s.classification,
                                   "overridden": s.classification_overridden, "confidence": s.classification_confidence,
@@ -240,6 +243,7 @@ def page(deal_id: str) -> dict:
                  "valuation_date": deal.valuation_date},
         "logo": brand_logo(),
         "running": ctx["running"], "has_run": ctx["has_run"], "not_final": ctx["not_final"],
+        "classifying": any(f["classifying"] for f in files),
         "output": bool(state.output_workbook), "qs": {"open": qs["open"], "label": qs.get("label", "")},
         "files": files, "max_files": MAX_FILES, "max_mb": MAX_FILE_MB,
         "roles": [{"value": k, "label": v} for k, v in ROLE_OPTIONS],
