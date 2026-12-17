@@ -344,7 +344,7 @@ class _Tries:
                     self.settles(must, {(r["fsa_id"], p): -2 * val(r, p) for p in years}):
                 return Fix("flip", f"“{r['label']}” looks entered with the wrong sign. Reversing it closes the gap {span}.",
                            "Reverse the sign", row=r["label"], figures=[(r["fsa_id"], p, -val(r, p)) for p in years])
-        inputs = [li.id for li in fsa.items(stmt, inputs_only=True) if not li.writes_to]
+        inputs = [li.id for li in fsa.items(stmt, inputs_only=True) if not li.writes_to and not li.memo]
         for r in (r for r in rows if r.get("role") == "unused"):
             if not all(_equal(val(r, p), gap[p]) for p in years):
                 continue

@@ -21,6 +21,7 @@ class LineItem:
     fallback_input: str | None = None           # input line that carries this total when no detail is given
     writes_to: str | None = None                # no row of its own on GT's sheet: shown on this line's row
     write_sign: int = 1                         # sign used when shown on another line's row
+    memo: bool = False                          # Master Data only: no row on GT's sheets (capital expenditure)
 
 
 def parse_formula(expr: str) -> tuple[tuple[int, str], ...]:
@@ -42,7 +43,8 @@ def catalog() -> tuple[LineItem, ...]:
                           formula=parse_formula(r.get("subtotal_formula", "")),
                           template_sign=-1 if int(r.get("template_sign", 1)) < 0 else 1,
                           fallback_input=r.get("fallback_input"), writes_to=r.get("writes_to"),
-                          write_sign=-1 if int(r.get("write_sign", 1)) < 0 else 1) for r in raw)
+                          write_sign=-1 if int(r.get("write_sign", 1)) < 0 else 1,
+                          memo=bool(r.get("memo"))) for r in raw)
 
 
 def by_id() -> dict[str, LineItem]:

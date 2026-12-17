@@ -449,6 +449,12 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
     tmap = template_map()
     keys = fsa_keys()
     masters = fin.master_rows or []
+    # years GT's DCF reads that the client's figures do not reach: Master Data columns and rows, never GT's sheets
+    ext = _extension(masters, actual, proj) if tpl is not None and "DCF" in wb.sheetnames else None
+    if ext:
+        masters = masters + ext["rows"]
+        proj = proj + ext["added"]
+        periods = periods + ext["added"]
     # GT's sheets are found before any client tab exists: a client's own "Balance Sheet" is never taken for GT's
     fsa_ws = {stmt: _find_sheet(wb, stmt, (tmap.get("fsa") or {}).get(stmt) or {}) for stmt in ("pnl", "bs")}
     gt_sheets = len(wb.sheetnames)
@@ -465,6 +471,9 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
     for r in masters:
         if r.get("fsa_id"):
             have[r["fsa_id"]] |= {p for p, v in r["values"].items() if v is not None}
+    for i, y, _ in (ext["cells"] if ext else []):
+        have[masters[i]["fsa_id"]].add(ext["label"][y])
+    placed: dict[str, tuple] = {}
 
     for stmt in ("pnl", "bs"):
         spec = (tmap.get("fsa") or {}).get(stmt) or {}
@@ -491,6 +500,7 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
             for block in ("actual", "projected"):
                 _complete_subtotals(ws, blocks.get(block) or [], hrow + 1, report)
         rows = _row_index(ws, stmt, hrow, spec)
+        placed[stmt] = (ws, pcol, rows)
         if tpl is not None and spec.get("build_missing_totals", True):
             _build_missing_totals(ws, stmt, rows, (blocks.get("actual") or []) + (blocks.get("projected") or []),
                                   report)
@@ -499,7 +509,7 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
                 li.id, p, "total" if li.is_subtotal or is_formula(ws.cell(row=rows[li.id], column=c)) else "input"]
             for li in fsa.items(stmt) if li.id in rows and not li.writes_to for p, c in pcol.items()}}
         for li in fsa.items(stmt, inputs_only=True):
-            if li.writes_to:
+            if li.writes_to or li.memo:
                 continue
             r = rows.get(li.id)
             if r is None:
@@ -531,6 +541,8 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
                     continue
                 cell.value = name
                 report.renamed.append(f"{ws.title}!{cell.coordinate}")
+    if ext:
+        _write_extension(wb, md, masters, ext, placed, col_of_period, report)
     _finish_links(wb, state, md, periods, clients, trace, report, gt_sheets)
     _write_tallies(state, wb, clients, actual + ([closing_key] if closing_key else []), report, closing_key)
     if closing_key:
@@ -550,6 +562,142 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
     if clients.tabs:
         _prove_links(wb, state, md, trace, report)
     return report
+
+
+# ------------------------------------------------------------------------------------------------ extended years
+DCF_YEARS = 6               # GT's DCF reads FSA-PL J:O and FSA -BS I:N: six years after the last actual year
+EXT_FILL = PatternFill("solid", fgColor="DDEBF7")
+_NOT_WORKING_CAPITAL = {"cash_and_cash_equivalents", "current_investments", "loan_receivables_current",
+                        "short_term_borrowings", "lease_liabilities_current", "derivative_liabilities_current"}
+
+
+def _fy(p: str) -> int | None:
+    got = parse_period(p) if isinstance(p, str) and not p.startswith("I:") else None
+    return got.fy if got else None
+
+
+def _extension(masters: list[dict], actual: list[str], proj: list[str]) -> dict | None:
+    """What fills the years GT's DCF reads beyond the client's figures, by the template's own rules (DCF column I):
+    revenue growth moves halfway to the long-term growth rate each year, and every P&L line keeps its share of
+    revenue. Working capital lines keep their share of revenue; other balance sheet lines stay as last given.
+    Property, plant and equipment rolls forward in each projected year the client gives none: last year's PPE plus
+    the plan's capital expenditure less depreciation, or unchanged when no capital expenditure is given (GT's DCF
+    then takes capex equal to depreciation, as it does in its terminal year). Nothing here is a figure the code
+    computes: every cell is a formula in Master Data, linked by GT's own SUMIFS like any client line."""
+    by_id = fsa.by_id()
+    years_a = sorted({y for p in actual if (y := _fy(p))})
+    if not years_a:
+        return None
+    last_a = years_a[-1]
+    need = list(range(last_a + 1, last_a + 1 + DCF_YEARS))
+    label = {y: p for p in actual + proj if (y := _fy(p))}
+    inputs = [(i, m) for i, m in enumerate(masters)
+              if m.get("role") == "input" and m.get("level") != FACE_TOTAL and m.get("fsa_id") in by_id
+              and not by_id[m["fsa_id"]].is_subtotal and not by_id[m["fsa_id"]].writes_to]
+
+    def years(m) -> set[int]:
+        return {y for p, v in m["values"].items() if v is not None and (y := _fy(p))}
+    pl_years = set().union(*(years(m) for _, m in inputs if by_id[m["fsa_id"]].statement == "pnl"))
+    if not any(y > last_a for y in pl_years):
+        return None                          # no projection at all: the DCF asks for one
+    pl_last = max(y for y in pl_years if y <= need[-1])
+    added = [y for y in need if y not in label]
+    for y in added:
+        label[y] = f"FY{y % 100:02d}E"
+    cells: list[tuple[int, int, str]] = []   # (master row index, year, "grow" | "flat")
+    for i, m in inputs:
+        li = by_id[m["fsa_id"]]
+        if li.statement == "pnl" and pl_last in years(m):
+            cells += [(i, y, "grow") for y in need if y > pl_last]
+    bs_rows = [(i, m) for i, m in inputs if by_id[m["fsa_id"]].statement == "bs"
+               and not by_id[m["fsa_id"]].memo and m["fsa_id"] != "ppe"]
+    bs_years = set().union(*(years(m) for _, m in bs_rows)) if bs_rows else set()
+    bs_last = max((y for y in bs_years if y <= need[-1]), default=None)
+    if bs_last is not None:
+        for i, m in bs_rows:
+            li = by_id[m["fsa_id"]]
+            if bs_last in years(m):
+                kind = "grow" if li.section.startswith("current") and li.id not in _NOT_WORKING_CAPITAL else "flat"
+                cells += [(i, y, kind) for y in need if y > bs_last]
+    ppe_years = set().union(*(years(m) for _, m in inputs if m["fsa_id"] == "ppe")) if inputs else set()
+    roll = [y for y in need if y not in ppe_years] if ppe_years else []
+    capex = [i for i, m in enumerate(masters) if m.get("fsa_id") == "capex" and m.get("role") == "input"]
+    grow_years = sorted({y for _, y, k in cells if k == "grow"})
+    rows: list[dict] = []
+    growth_at = roll_at = None
+    if grow_years:
+        growth_at = len(masters) + len(rows)
+        rows.append({"statement": "pnl", "label": "Revenue growth for extended years", "fsa_id": None,
+                     "role": "reference", "values": {}, "review": ""})
+    if roll:
+        roll_at = len(masters) + len(rows)
+        rows.append({"statement": "bs", "label": "Property, plant and equipment (rolled forward)", "fsa_id": "ppe",
+                     "role": "input", "values": {}, "review": ""})
+        cells += [(roll_at, y, "roll") for y in roll]
+    return {"added": [label[y] for y in added], "label": label, "cells": cells, "rows": rows,
+            "growth_at": growth_at, "roll_at": roll_at, "grow_years": grow_years, "pl_last": pl_last,
+            "capex": capex}
+
+
+def _write_extension(wb, md, masters, ext, placed, col_of_period, report) -> None:
+    label = ext["label"]
+
+    def mcol(y):
+        p = label.get(y)
+        return get_column_letter(col_of_period[p]) if p in col_of_period else None
+
+    def mrow(i):
+        return MASTER_FIRST_ROW + i
+
+    def at(stmt, fid, y):
+        """'Sheet'!A1 of an FSA line in a year, or None."""
+        if stmt not in placed:
+            return None
+        ws, pcol, rows = placed[stmt]
+        col = next((c for p, c in pcol.items() if _fy(p) == y and not p.startswith("I:")), None)
+        if col is None or rows.get(fid) is None:
+            return None
+        return f"'{ws.title}'!{get_column_letter(col)}{rows[fid]}"
+
+    ltg = "DCF!$C$51"                      # the DCF's own long-term growth rate
+    written = 0
+
+    def put(i, y, formula):
+        nonlocal written
+        col = mcol(y)
+        if col is None:
+            return
+        c = md[f"{col}{mrow(i)}"]
+        c.value, c.number_format, c.fill = formula, NUM_FMT, EXT_FILL
+        written += 1
+    g = ext["growth_at"]
+    for y in ext["grow_years"]:
+        now, before, two = (at("pnl", "total_operating_revenue", x) for x in (y, y - 1, y - 2))
+        if y <= ext["pl_last"] and now and before:
+            put(g, y, f"=IFERROR({now}/{before}-1,0)")             # the plan's own growth that year
+        elif before and two:
+            put(g, y, f"=IFERROR(({before}/{two}-1+{ltg})/2,{ltg})")
+        else:
+            put(g, y, f"={ltg}")
+        if mcol(y):
+            md[f"{mcol(y)}{mrow(g)}"].number_format = "0.0%"
+    for i, y, kind in ext["cells"]:
+        prev = mcol(y - 1)
+        if kind == "roll":
+            ppe_before, dep = at("bs", "ppe", y - 1), at("pnl", "d_and_a", y)
+            spend = [f"ABS({mcol(y)}{mrow(k)})" for k in ext["capex"]
+                     if masters[k]["values"].get(label[y]) is not None and mcol(y)]
+            if ppe_before is None:
+                continue
+            put(i, y, f"={ppe_before}+{'+'.join(spend)}-{dep or 0}" if spend else f"={ppe_before}")
+        elif prev is None:
+            continue
+        elif kind == "grow" and g is not None and mcol(y):
+            put(i, y, f"={prev}{mrow(i)}*(1+{mcol(y)}${mrow(g)})")
+        else:
+            put(i, y, f"={prev}{mrow(i)}")
+    if written:
+        report.notes.append(f"Master Data: {written} cell(s) extend the figures to the years the DCF reads.")
 
 
 def _effective_date(state):

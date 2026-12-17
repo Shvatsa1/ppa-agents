@@ -128,7 +128,7 @@ def deterministic_match(label: str, statement_hint: str | None, memory: dict[str
         return None
     if norm in memory:
         return Match(memory[norm], "client_memory", "high", "Saved answer for this client.")
-    allowed = {li.id for li in fsa.catalog() if statement_hint in (None, "projections", li.statement)}
+    allowed = {li.id for li in fsa.catalog() if statement_hint in (None, "projections", li.statement) or li.memo}
     idx = synonym_index()
     section_key = schedule_section(section, statement_hint)
     hit = _same_side(idx.get(norm), section_key)

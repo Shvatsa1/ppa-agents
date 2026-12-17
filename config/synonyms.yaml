@@ -242,6 +242,13 @@ synonyms:
     - net earnings
 
   # ------------------------------------------------------------ FSA -BS: assets
+  capex:
+    - capex
+    - capital expenditure
+    - capital expenditures
+    - capital expenditure (capex)
+    - additions to fixed assets
+    - additions to property, plant and equipment
   ppe:
     - property, plant and equipment
     - property plant and equipment

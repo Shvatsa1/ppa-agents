@@ -195,3 +195,8 @@ line_items:
     section: totals
     is_subtotal: true
     subtotal_formula: "total_equity + total_non_current_liabilities + total_current_liabilities"
+
+  # ---------------------------------------------------------------- Master Data only (no row on GT's sheets)
+  # memo: kept in Master Data and used there, never linked to an FSA row. Capital expenditure in a plan rolls the
+  # projected PPE forward (PPE last year + capex - depreciation), which is how GT's DCF reads capex back.
+  - {id: capex, label: "Capital expenditure", statement: bs, section: memo, is_subtotal: false, memo: true}

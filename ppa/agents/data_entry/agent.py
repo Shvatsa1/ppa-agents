@@ -1925,7 +1925,7 @@ class DataEntryAgent(Agent):
             allowed = [li for li in fsa.catalog() if li.id in allowed_ids]
         else:
             allowed = [li for li in fsa.catalog()
-                       if t.classification not in ("pnl", "bs") or li.statement == t.classification]
+                       if t.classification not in ("pnl", "bs") or li.statement == t.classification or li.memo]
         canon = "\n".join(f"{li.id} | {li.label} | {li.statement} | {li.section}" + (" | subtotal" if li.is_subtotal else "")
                           for li in allowed)
         # Answers are isolated by client and by every item of source/catalogue/prompt context that can

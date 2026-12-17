@@ -32,6 +32,8 @@ What the canonical lines mean:
   to `deferred_tax_credit`; "total tax expense" when its parts are listed maps to `total_tax`.
 - Borrowings: term loans, debentures and bank loans repayable after a year are `long_term_borrowings`; those repayable
   within a year, current maturities of long-term debt and overdrafts are `short_term_borrowings`.
+- `capex` is capital expenditure (additions to fixed assets) given as a figure for each year, usually in a plan. It is
+  spending in the year, never the asset balance: the balance is `ppe`.
 - Cash: bank deposits with original maturity over three months are `current_investments` (or
   `non_current_investments` if over a year), not cash.
 - Equity: share capital is `share_capital`; reserves, retained earnings and other equity are `reserves_and_surplus`;

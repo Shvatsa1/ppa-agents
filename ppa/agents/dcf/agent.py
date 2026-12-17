@@ -92,14 +92,8 @@ def _projection_checks(periods, questions, checks) -> None:
             "There are no projection years, so the discounted cash flow has nothing to use."))
         checks.append({"id": "dcf:projections", "status": "fail", "message": "No projections"})
         return
-    if len(periods) < tax.DCF_PERIODS:
-        listed = ", ".join(periods)
-        questions.append(_q(
-            "dcf:projection_years", "financials.projections", False,
-            f"There are {len(periods)} projection years ({listed}). The discounted cash flow has "
-            f"7 period columns, D to J. Column I is extrapolated from column H. Confirm that this is wanted."))
-        checks.append({"id": "dcf:projection_years", "status": "warn",
-                       "message": f"{len(periods)} projection years, fewer than 7"})
+    # Fewer years than the DCF reads are not asked about: Master Data extends them by the template's own
+    # column-I rule (ppa.excel.writer._extension).
 
 
 def _findings(state, ctx) -> tuple[dict, list[str]]:
