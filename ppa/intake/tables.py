@@ -880,6 +880,15 @@ def _page_text(page) -> str:
 PICTURE_TEXT = 60          # fewer characters of text than this: the page is a picture (a scan)
 
 
+# pdfium marks a line-end hyphen with U+FFFE and can return other control characters; Excel cannot store them,
+# and one such character made the whole workbook fail to save
+_NOT_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]")
+
+
+def _clean(text: str) -> str:
+    return _NOT_TEXT.sub("", text.replace("\ufffe", "-"))
+
+
 class _Plain:
     """A page read without layout: one with no text layer (a scan, read by ppa/intake/scanned.py), or text with no
     line of figures, which holds no table. Opening such a page with the layout reader costs about a second, and a
@@ -904,7 +913,7 @@ def _fast_text(path: str, mtime: float) -> tuple[str, ...] | None:
             for i in range(len(doc)):
                 page = doc[i]
                 tp = page.get_textpage()
-                out.append(tp.get_text_range() or "")
+                out.append(_clean(tp.get_text_range() or ""))
                 tp.close()
                 page.close()
             return tuple(out)

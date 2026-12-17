@@ -500,7 +500,7 @@ class ClientBook:
 def _put(ws, row: int, col: int, v):
     """Client text stays text: a label that starts with "=" must not become a formula."""
     if isinstance(v, str):
-        v = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", v)
+        v = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", v)     # Excel cannot store these
     if isinstance(v, datetime) and v.tzinfo is not None:
         v = v.replace(tzinfo=None)
     cell = ws.cell(row=row, column=col)
