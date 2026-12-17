@@ -116,7 +116,7 @@ def save_workbook(case: Case, path: Path, version: int | None, with_changes: boo
     try:
         stamped = confirm.stamp(case)
     except Exception:                       # the record of confirmations must never stop a save
-        stamped = []
+        stamped = None
     try:
         wb.save(path)
     finally:

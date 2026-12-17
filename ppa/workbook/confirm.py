@@ -119,37 +119,40 @@ def confirm(case: Case, key: str, user: str, undo: bool = False) -> None:
     store.write(case.deal_id, "confirmed.json", kept)
 
 
-def stamp(case: Case) -> list:
-    """Write, below the last row of Inputs_v2, which variable inputs were confirmed on screen. Returns the cells
-    written, so the caller can clear them after saving: the record belongs to the saved file, not to the case."""
-    if "Inputs_v2" not in case.wb.sheetnames:
-        return []
-    rows = [i for i in items(case) if i["kind"] != "data"]
+def stamp(case: Case):
+    """Add a sheet listing the variable inputs confirmed on screen, with who confirmed each and when. Returns the
+    sheet, so the caller removes it after saving: the record belongs to the saved file, not to the case. GT's own
+    sheets are not written to, and an input nobody confirmed is not listed (the screen shows those)."""
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    from ppa.workbook.changes import describe
+    rows = [i for i in items(case) if i["kind"] != "data" and i["confirmed"]]
     if not rows:
-        return []
-    ws = case.wb["Inputs_v2"]
-    top = ws.max_row + 3
-    written = []
+        return None
+    wb = case.wb
+    ws = wb.create_sheet(next(n for n in ("Confirmed inputs", "Confirmed inputs (2)", "Confirmed inputs (3)")
+                              if n not in wb.sheetnames))
+    ws.append(["Input", "Tab", "Cell", "Value", "Basis", "Confirmed by", "On"])
+    for c in ws[1]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="000000")
+    for i in rows:
+        src = case.wb[i["sheet"]][i["cell"]]
+        value = i["value"]
+        ws.append([describe(case, src), i["sheet"], i["cell"],
+                   str(value) if isinstance(value, bool) else value,
+                   "Documented" if i["kind"] == "documented" else "Rule of thumb",
+                   "Typed" if i["by"] == "typed" else (i["by"] or ""), (i["at"] or "")[:10]])
+    for letter, width in zip("ABCDEFG", (48, 18, 9, 16, 16, 18, 12)):
+        ws.column_dimensions[letter].width = width
+    for row in ws.iter_rows(min_row=2):
+        for c in row:
+            c.alignment = Alignment(vertical="top", wrap_text=True)
+            if isinstance(c.value, str) and c.value.startswith("="):
+                c.data_type = "s"                     # typed text, never a live formula
+    ws.freeze_panes = "A2"
+    return ws
 
-    def put(r, c, v):
-        cell = ws.cell(r, c)
-        cell.value = v
-        written.append(cell)
-    put(top, 2, "Variable inputs confirmed on screen")
-    for k, text in enumerate(("Sheet", "Cell", "Input", "Value", "Basis", "Confirmed")):
-        put(top + 1, 2 + k, text)
-    for n, i in enumerate(rows, start=top + 2):
-        put(n, 2, i["sheet"])
-        put(n, 3, i["cell"])
-        put(n, 4, i["label"])
-        put(n, 5, i["value"] if not isinstance(i["value"], bool) else str(i["value"]))
-        put(n, 6, "Documented" if i["kind"] == "documented" else "Rule of thumb")
-        put(n, 7, ("Typed by user" if i["by"] == "typed" else f"{i['by'] or ''} {(i['at'] or '')[:10]}".strip())
-            if i["confirmed"] else "Not confirmed")
-    return written
 
-
-def unstamp(cells: list) -> None:
-    for cell in cells:
-        ws = cell.parent
-        ws._cells.pop((cell.row, cell.column), None)
+def unstamp(sheet) -> None:
+    if sheet is not None:
+        sheet.parent.remove(sheet)
