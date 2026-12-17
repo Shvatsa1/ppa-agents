@@ -20,10 +20,18 @@ from ppa.state import store
 router = APIRouter(prefix="/api/page")
 
 STANDARD = {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}
-ROLE_OPTIONS = [("client_data", "Client data"), ("customer_list", "Customer list (revenue by customer)"),
+ROLE_OPTIONS = [("fs_historic", "Financial statements (historical)"),
+                ("fs_projection", "Financial statements (projections)"), ("customer_list", "Customer list (revenue by customer)"),
                 ("order_book", "Order book"), ("headcount", "Headcount"), ("spa", "SPA"), ("deal_doc", "Deal document"),
                 ("tax_report", "Tax report"), ("business_profile", "Business profile"), ("market_data", "Market data"),
                 ("other", "Other (not read)")]
+
+
+def _shown_role(f) -> str:
+    """A statement file shows as historical or projections, from the kind the user or the reader gave it."""
+    if f.role != "client_data":
+        return f.role
+    return "fs_projection" if f.file_kind == "projections" else "fs_historic"
 
 
 def _load(deal_id: str):
@@ -196,7 +204,7 @@ def page(deal_id: str) -> dict:
     files = []
     for f in state.files:
         files.append({"name": f.name, "original_name": f.original_name, "kind": f.kind, "size": f.size_bytes or 0,
-                      "pages": f.pages, "role": f.role, "used": ctx["doc_counts"].get(f.original_name, 0),
+                      "pages": f.pages, "role": _shown_role(f), "used": ctx["doc_counts"].get(f.original_name, 0),
                       "error": f.profile_error,
                       "sheets": [{"name": s.name, "hidden": s.hidden, "classification": s.classification,
                                   "overridden": s.classification_overridden, "confidence": s.classification_confidence,

@@ -26,6 +26,9 @@ ROLES = {"client_data", "customer_list", "template", "spa", "deal_doc", "market_
          "order_book", "headcount", "tax_report", "model", "business_profile"}
 
 
+FS_KINDS = {"fs_historic": "financial_statements", "fs_projection": "projections"}
+
+
 def _files_panel(request: Request, deal_id: str):
     resp = templates.TemplateResponse(request, "partials/files.html", workspace_context(store.load(deal_id)))
     resp.headers["HX-Trigger-After-Settle"] = "files-changed"     # refresh the summary tiles
@@ -76,6 +79,9 @@ async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(
 
 @router.post("/deals/{deal_id}/files/{name}/role", response_class=HTMLResponse)
 def set_role(request: Request, deal_id: str, name: str, role: str = Form(...)):
+    choice = role
+    kind = FS_KINDS.get(role)               # historical and projected statements share one role
+    role = "client_data" if kind else role
     if role not in ROLES:
         raise HTTPException(400, "bad role")
     with store.edit(deal_id) as state:
@@ -83,9 +89,13 @@ def set_role(request: Request, deal_id: str, name: str, role: str = Form(...)):
         if f is None:
             raise HTTPException(404)
         was_held = f.held
+        before = (f.role, f.file_kind if f.role == "client_data" else None)
         about.set_by_user(f, role)
-        store.log_event(state, RunEvent(kind="override", message=f"{f.original_name} = {role}"))
-    if was_held:
+        if kind:
+            f.file_kind = kind
+        changed = before != (f.role, f.file_kind if f.role == "client_data" else None)
+        store.log_event(state, RunEvent(kind="override", message=f"{f.original_name} = {choice}"))
+    if was_held or changed:
         about.rerun_after_choice(deal_id, f)
     return _files_panel(request, deal_id)
 
