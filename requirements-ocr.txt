@@ -1,3 +1,3 @@
-# Optional: reads scanned PDFs (e.g. scanned SPAs). Prebuilt wheels, no compiler or admin rights.
-# Installed automatically by run.bat / run.sh when available; the app works without it.
+# Reads scanned PDFs (e.g. scanned SPAs). Prebuilt wheels, no compiler or admin rights.
+# Now also listed in requirements.txt, so every install has it; kept for run.bat / run.sh.
 rapidocr-onnxruntime==1.2.3
