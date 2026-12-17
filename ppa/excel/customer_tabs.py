@@ -138,7 +138,7 @@ def link_customers(wb, state, upload_dir: Path, customers: list[dict], lay, year
             unit = (infos.get(stored) or {}).get("unit")
             scale = units.convert(1.0, unit, base) if fac and unit and unit.split("_")[0] == base.split("_")[0] \
                 else None
-            refs = [f"{quoted(t)}!{r}" for t, _, _ in terms]
+            refs = [f"{quoted(t)}!{ref}" for t, ref, _ in terms]
             if fac and scale and all(abs(k - scale) <= 1e-12 * max(1.0, abs(scale)) for _, _, k in terms):
                 body = refs[0] if len(refs) == 1 else "(" + "+".join(refs) + ")"
                 formula = f"={body}*{fac}"
