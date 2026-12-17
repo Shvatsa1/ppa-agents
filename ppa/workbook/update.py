@@ -188,6 +188,15 @@ def _bases(deal_id: str) -> tuple[Case, Case, Path]:
     return Case(deal_id, records=[]), Case(deal_id, base=path, records=[]), path
 
 
+def _row_label(case: Case, sheet: str, row: int, col: int) -> str | None:
+    """The label of a GT row in the case, read left of where a deleted column stood."""
+    try:
+        r, c = cells.at(sheet, f"{get_column_letter(max(col - 1, 1))}{row}", case)
+    except cells.Gone:
+        return None
+    return case.label_of(sheet, r, c + 1 if col > 1 else c)
+
+
 def preview(deal_id: str) -> dict:
     old, new, path = _bases(deal_id)
     rows = _compare(old, new)
@@ -210,8 +219,12 @@ def preview(deal_id: str) -> dict:
                 r["gone"] = True
                 held = now.held_at(r["sheet"], r["gt_cell"]) or {}
                 r["current"] = held.get("value") or "blank"
-                if (r["sheet"], "row", coordinate_to_tuple(r["gt_cell"])[0]) in now.deleted:
+                g_row, g_col = coordinate_to_tuple(r["gt_cell"])
+                if (r["sheet"], "row", g_row) in now.deleted:
                     r["what"] = f"{held.get('label') or r['gt_cell']} row was deleted (it held {r['current']})"
+                elif (r["sheet"], "col", g_col) in now.deleted:
+                    label = held.get("label") or _row_label(now, r["sheet"], g_row, g_col)
+                    r["what"] = f"{label or r['gt_cell']} column was deleted (it held {r['current']})"
                 continue                               # shown, never kept or applied: there is nowhere to put it
         key = json.dumps(r["line"]) if r.get("line") else r["gt_cell"]
         op = typed.get((r["sheet"], key)) if key is not None else None      # a list's summary row has no cell

@@ -1,6 +1,7 @@
 """A named cell of GT's model follows the analyst's row inserts and deletes in a case."""
 import pytest
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 from ppa.config import ROOT
 from ppa.excel import cells
@@ -125,3 +126,31 @@ def test_a_change_to_a_deleted_row_is_listed_with_what_the_row_held_and_never_ap
     update.apply(deal, {f"{sheet}!{at}": "new"}, "Tester")
     case = Case(deal)
     assert 0.30 not in {cell.value for cell in case.wb[sheet]._cells.values()}
+
+
+def test_a_change_to_a_deleted_column_is_listed_with_the_row_label_and_never_applied(monkeypatch):
+    monkeypatch.setattr("ppa.orchestrator.runner.is_running", lambda _: False)
+    deal = "cell-map-deleted-col"
+    deals.create_deal(DealMeta(id=deal, name="Example"))
+    update.model_written(deal, _model(deal, "run-1"))
+    sheet, at = cells.ref("dcf.tax_rate")
+    row = int(at[1:])
+    case = Case(deal)
+    col = next(c for c in range(4, case.wb[sheet].max_column + 1)          # a GT column no formula reads alone
+               if not any(cc == c and cell.value not in (None, "") for (r, cc), cell in case.wb[sheet]._cells.items()))
+    label = case.label_of(sheet, row, col)
+    case.act({"type": "delete_cols", "sheet": sheet, "before": col, "count": 1}, "Tester")
+
+    gt = f"{get_column_letter(col)}{row}"
+    folder = deals.deal_dir(deal) / "run-2"
+    _model(deal, "run-2")
+    wb = load_workbook(folder / "model.xlsx")
+    wb[sheet][gt] = 0.30
+    wb.save(folder / "model.xlsx")
+    update.model_written(deal, "run-2/model.xlsx")
+    gone = [r for r in update.preview(deal)["rows"] if r.get("gone")]
+    assert len(gone) == 1 and gone[0]["gt_cell"] == gt
+    assert gone[0]["what"] == f"{label or gt} column was deleted (it held blank)"
+
+    update.apply(deal, {f"{sheet}!{gt}": "new"}, "Tester")
+    assert 0.30 not in {cell.value for cell in Case(deal).wb[sheet]._cells.values()}
