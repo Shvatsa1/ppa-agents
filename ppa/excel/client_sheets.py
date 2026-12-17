@@ -582,8 +582,9 @@ def pdf_lines(path: str, mtime: float, wanted: tuple[int, ...], scans: float = 0
     import pdfplumber
 
     from ppa.intake import scanned
-    from ppa.intake.tables import _Plain, fast_text, page_sort
+    from ppa.intake.tables import _Plain, fast_text, kept_page_text, page_sort
     quick = fast_text(Path(path))
+    kept = kept_page_text(Path(path))                 # the reader's own text: no page laid out twice
     with pdfplumber.open(path) as pdf:
         total = len(pdf.pages)
         pages = range(1, total + 1) if total <= ALL_PAGES_UP_TO else wanted
@@ -592,6 +593,10 @@ def pdf_lines(path: str, mtime: float, wanted: tuple[int, ...], scans: float = 0
             sort = page_sort(quick[p - 1] if quick and p <= len(quick) else None)
             if sort == "picture":
                 out[p] = scanned.page_lines(Path(path), p) or []
+            elif sort == "plain":
+                out[p] = _page_text(_Plain(quick[p - 1])).splitlines()
+            elif p in kept:
+                out[p] = kept[p].splitlines()
             else:
-                out[p] = _page_text(_Plain(quick[p - 1]) if sort == "plain" else pdf.pages[p - 1]).splitlines()
+                out[p] = _page_text(pdf.pages[p - 1]).splitlines()
         return total, out

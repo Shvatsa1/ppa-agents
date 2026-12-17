@@ -687,6 +687,8 @@ def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
                 rep["notes"].append(why)
     else:
         rep["notes"].append("No Data Entry workbook yet: FSA sheets in the model are blank.")
+        from ppa.excel.writer import blank_master          # the sheet stays in view while data entry runs
+        blank_master(wb, state)
     if previous is not None and previous.exists():
         old = load_workbook(previous, data_only=False)
         for sheet in old.worksheets:

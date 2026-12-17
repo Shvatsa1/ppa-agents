@@ -1183,11 +1183,14 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     prev: dict[str, Any] | None = None
     unread: list[int] = []
     tail_before: list[str] = []                    # the last lines of the page before: what introduces a table
+    texts: dict[str, str] = {}                     # each laid-out page's text, kept for the client tabs
     with pdfplumber.open(str(path)) as pdf:
         for part_i, (pno, side, page) in enumerate(_parts(pdf, fast_text(path))):
             pk = f"p{pno}{side}"                         # row keys: unique per half of a spread
             pc = f"p{pno}" + (f" {_SIDE[side]}" if side else "")    # what a reviewer reads: "p1 right line 9"
             lines = _page_text(page).splitlines()
+            if not side and not isinstance(page, _Plain):
+                texts[str(pno)] = "\n".join(lines)
             doc_scope = _page_scope(lines) or doc_scope
             before, tail_before = tail_before, lines[-12:]
             header_idx, periods, period_texts = None, [], []
@@ -1424,4 +1427,27 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                             "heading": heading, "section": section}
     if out:
         out[0].pages_unread = sorted(set(unread))
+    _keep_page_text(path, texts)
     return out
+
+
+def _keep_page_text(path: Path, texts: dict[str, str]) -> None:
+    """The client tabs show each page line by line, numbered as the reader numbered them. Laying a page out
+    again for them took about a second a page, a minute or more after data entry: they take it from here."""
+    try:
+        from ppa.intake import pdf_cache
+        pdf_cache.cached("pagetext", path, "", _reader_code(), lambda: texts)
+    except Exception:
+        pass
+
+
+def kept_page_text(path: Path) -> dict[int, str]:
+    """The laid-out text the table reader saw, page by page; empty when this document was not read yet."""
+    try:
+        from ppa.intake import pdf_cache
+        if not pdf_cache.has("pagetext", path, "", _reader_code()):
+            return {}
+        got = pdf_cache.cached("pagetext", path, "", _reader_code(), lambda: {})
+        return {int(k): v for k, v in got.items()}
+    except Exception:
+        return {}
