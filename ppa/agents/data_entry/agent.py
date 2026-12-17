@@ -50,6 +50,21 @@ def _statements(f) -> bool:
             and f.kind in ("excel", "csv", "pdf", "word", "html") and not f.superseded_by)
 
 
+STATEMENT_SHEETS = ("pnl", "bs", "cashflow")
+
+
+def _classed_statement(state, t) -> bool:
+    """The sheet was already found to be a statement: by the analyst, or by the file-type reader with some
+    confidence. Whether a sheet is a statement is that reader's call (and the analyst's), so the mapping step does
+    not judge it again. A sheet nobody has classed, and every PDF page, is still judged by the mapping step."""
+    if not t.sheet:
+        return False
+    f = next((f for f in state.files if t.file in (f.original_name, f.name)), None)
+    sheet = next((s for s in f.sheets if s.name == t.sheet), None) if f is not None else None
+    return (sheet is not None and sheet.classification in STATEMENT_SHEETS
+            and (sheet.classification_overridden or sheet.classification_confidence in ("high", "medium")))
+
+
 def _qid(*parts: str) -> str:
     return "data_entry:" + ":".join(re.sub(r"\s+", "_", p) for p in parts)
 
@@ -2034,7 +2049,8 @@ class DataEntryAgent(Agent):
                         self._model_failures = []
                     self._model_failures.append((t.where, str(exc)[:200]))
                     break
-                if attempt == 0 and res.data.table_is == "not_a_statement" and allowed_ids is None:
+                if (attempt == 0 and res.data.table_is == "not_a_statement" and allowed_ids is None
+                        and not _classed_statement(state, t)):
                     self._rejected.add(t.where)
                 answered.update(pair(todo, res.data.mappings))
                 todo = [k for k in todo if k not in answered]
