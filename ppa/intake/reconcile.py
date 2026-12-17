@@ -190,10 +190,14 @@ class Total:
     row: int
     parts: list[int]
     net: bool = False             # parts include a deduction: gross, less tax, net
+    partial: bool = False         # the total has figures for a period none of its parts has (a plan's half-year column)
 
 
 def proven_totals(rows: list, abs_tol: float, skip: set[int] = frozenset()) -> list[Total]:
-    """Every row that equals the rows directly above it, or directly below it, in each period it has figures.
+    """Every row that equals the rows directly above it, or directly below it, in each period they both have.
+
+    A period where the row has a figure and none of its parts has one is left out of the proof (a plan's half-year
+    column printed as a total only); such a total is marked `partial`.
 
     A row labelled as a deduction ("Less: ...") and printed positive is subtracted. At least two parts and two
     periods with figures are needed; with one period the row must also be called a total, by its label or the model. A row that is needed
@@ -206,8 +210,12 @@ def proven_totals(rows: list, abs_tol: float, skip: set[int] = frozenset()) -> l
         v = rows[i].values.get(p) or 0.0
         return -v if v > 0 and DEDUCTION.match(rows[i].label) else v
 
+    def covered(i: int, parts: list[int]) -> list[str]:
+        return [p for p, v in rows[i].values.items()
+                if v is not None and any(rows[j].values.get(p) is not None for j in parts)]
+
     def equal(i: int, parts: list[int]) -> bool:
-        ps = [p for p, v in rows[i].values.items() if v is not None]
+        ps = covered(i, parts)
         live = [p for p in ps if rows[i].values[p]]
         if not live or (len(live) < 2 and not (TOTAL_LABEL.match(rows[i].label) or rows[i].said_total)):
             return False
@@ -247,7 +255,9 @@ def proven_totals(rows: list, abs_tol: float, skip: set[int] = frozenset()) -> l
                 j += step
             if found and not is_addend(i, found):
                 net = any(DEDUCTION.match(rows[j].label) for j in found)
-                out.append(Total(i, found, net))
+                seen = set(covered(i, found))
+                part = any(v for p, v in row.values.items() if p not in seen)
+                out.append(Total(i, found, net, part))
                 used |= set(found) if net else {i}
                 break
     return out

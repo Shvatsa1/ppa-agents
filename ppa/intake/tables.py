@@ -517,6 +517,7 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
                              lambda r, c: f"{get_column_letter(c + 1)}{r + 1}",
                              default_kind=plain_years or _default_kind(ws.title, sheet_overrides.get(ws.title)))
             if t:
+                _formula_totals(path, ws.title, t, formulas)
                 _unit_from_sheet_name(t)
                 t.scope = scope_of(ws.title) or scope_of(t.title)
                 tables.append(_classify(t, sheet_overrides.get(ws.title)))
@@ -598,6 +599,56 @@ def _is_trial_balance(name: str, grid: list[list[Any]]) -> bool:
     """Named so on its tab or in a short title line: a sentence that mentions one is not a trial balance."""
     top = [v for r in grid[:6] for v in r if isinstance(v, str) and len(v) <= 80]
     return bool(_TRIAL.search(name)) or any(_TRIAL.search(v) for v in top)
+
+
+_SUM_RANGE = re.compile(r"^=\s*SUM\(\s*\$?([A-Z]{1,3})\$?(\d+)\s*:\s*\$?([A-Z]{1,3})\$?(\d+)\s*\)\s*$", re.I)
+_PLUS_CHAIN = re.compile(r"^=\s*\$?[A-Z]{1,3}\$?\d+(?:\s*\+\s*\$?[A-Z]{1,3}\$?\d+)+\s*$", re.I)
+_CELL = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)", re.I)
+
+
+def _formula_totals(path, sheet, t: SourceTable, formulas: dict) -> None:
+    """A row whose cell is the client's own SUM (or a + chain) of two or more rows of the table above it, in the
+    same column, is a total: marked so, as the model's word for it would mark it."""
+    if t.orientation != "columns":
+        return
+    try:
+        if "wb" not in formulas:
+            from openpyxl import load_workbook
+            formulas["wb"] = load_workbook(path, data_only=False, read_only=True)
+        if "cells" not in formulas:
+            formulas["cells"] = {}
+        if sheet not in formulas["cells"]:
+            text: dict[str, str] = {}
+            for row in formulas["wb"][sheet].iter_rows(max_row=400, max_col=60):
+                for c in row:
+                    v = getattr(c, "value", None)
+                    if isinstance(v, str) and v.startswith("="):
+                        text[c.coordinate] = v.replace(" ", "").upper()
+            formulas["cells"][sheet] = text
+        text = formulas["cells"][sheet]
+    except Exception:                  # a workbook openpyxl cannot read for formulas: no marks, nothing else lost
+        return
+    at = {}
+    for r in t.rows:
+        for cell in r.cells.values():
+            if (m := _CELL.fullmatch(cell or "")):
+                at[int(m.group(2))] = r
+    for r in t.rows:
+        for cell in r.cells.values():
+            here, f = _CELL.fullmatch(cell or ""), text.get(cell or "")
+            if not here or not f:
+                continue
+            col, rn = here.group(1).upper(), int(here.group(2))
+            if (m := _SUM_RANGE.match(f)):
+                lo, hi = int(m.group(2)), int(m.group(4))
+                refs = [(m.group(1), k) for k in range(lo, hi + 1)] if m.group(1) == m.group(3) else []
+            elif _PLUS_CHAIN.match(f):
+                refs = [(c.upper(), int(n)) for c, n in _CELL.findall(f)]
+            else:
+                continue
+            if (sum(1 for c, k in refs if k in at) >= 2 and all(c == col and k < rn for c, k in refs)):
+                r.said_total = True
+                break
 
 
 def _note_empty_formulas(path, sheet, grid, display_name, formulas: dict, notes: list[str]) -> None:

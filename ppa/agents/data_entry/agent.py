@@ -1058,12 +1058,23 @@ class DataEntryAgent(Agent):
         found = reconcile.proven_totals(t.rows, 0.5, results)
         for tot in found:
             head = li(tot.row)
+            one = {li(i).id if li(i) is not None else None for i in tot.parts}
+            if (tot.partial and head is not None and head.is_subtotal and len(one) == 1 and None not in one
+                    and not by_id[next(iter(one))].is_subtotal
+                    and row_map[t.rows[tot.row].key].method != "user"):
+                # the parts all go to one line, and the total also covers a period they leave empty (a plan's
+                # half-year column printed as a total only): the total is that line, the parts its detail
+                d = row_map[t.rows[tot.row].key]
+                d.fsa_id, d.is_subtotal, d.confidence, d.reasoning = next(iter(one)), False, "medium", ""
+                head = li(tot.row)
             if head is None or head.is_subtotal:
                 continue
             same = [i for i in tot.parts if li(i) is not None and li(i).section == head.section]
             if not same or any(li(i) is not None and li(i).section != head.section for i in tot.parts) and not tot.net:
                 continue
-            use_total = tot.net or len(same) < len(tot.parts)
+            # the total is used when it holds more than its parts: a deduction, a part with no FSA line, or a
+            # period only the total covers
+            use_total = tot.net or len(same) < len(tot.parts) or tot.partial
             label = t.rows[tot.row].label
             for i in (tot.parts if use_total else [tot.row]):
                 d = row_map[t.rows[i].key]
