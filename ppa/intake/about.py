@@ -67,16 +67,17 @@ _STATEMENT = re.compile(r"balance sheet|profit (?:and|&) loss|cash flow|income s
                         r"revenue from operations|profit before tax|financial (?:information|highlights|statements)", re.I)
 
 
-def preview(path: Path, record: FileRecord) -> tuple[str, bool]:
-    """(text, whether enough of the file could be seen)."""
+def preview(path: Path, record: FileRecord) -> tuple[str, bool, list[bytes]]:
+    """(text, whether enough of the file could be seen, page images for a scanned PDF)."""
+    images: list[bytes] = []
     if record.kind in ("excel", "csv"):
         text = _workbook(path)
     elif record.kind == "pdf":
-        text = _pdf(path)
+        text, images = _pdf(path)
     else:
         from ppa.intake.doc_text import pages_of
         text = "\n".join(t for _, t in pages_of(path, allow_ocr=False))[:PREVIEW_CHARS]
-    return text, len(re.sub(r"\W", "", text)) >= 40
+    return text, bool(images) or len(re.sub(r"\W", "", text)) >= 40, images
 
 
 def _workbook(path: Path) -> str:
@@ -93,7 +94,7 @@ def _workbook(path: Path) -> str:
     return "\n\n".join(out)[:PREVIEW_CHARS * 2]
 
 
-def _pdf(path: Path) -> str:
+def _pdf(path: Path) -> tuple[str, list[bytes]]:
     import pypdfium2 as pdfium
     pages: list[str] = []
     with pdf_cache.PDFIUM_LOCK:
@@ -107,13 +108,17 @@ def _pdf(path: Path) -> str:
         finally:
             doc.close()
     opening = list(enumerate(pages[:OPENING_PAGES], 1))
-    note = ""
+    note, images = "", []
     if sum(len(t.strip()) for _, t in opening) < 200:
-        read = _scanned(path, OPENING_PAGES)
-        if read:
-            opening, note = read, " The opening pages are scanned."
-        else:                                                    # blank covers in front of a text document
-            opening = [(i, t) for i, t in enumerate(pages, 1) if len(t.strip()) > 100][:OPENING_PAGES]
+        found = [(i, t) for i, t in enumerate(pages, 1) if len(t.strip()) > 100][:OPENING_PAGES]
+        if found:                                                # blank covers in front of a text document
+            opening = found
+        else:
+            # scanned throughout: the opening pages go to the model as pictures, as data entry sends scanned
+            # pages (seconds; reading them on this machine took about 30 s a page)
+            from ppa.intake.scanned import _render
+            images = [_render(path, i) for i, _ in opening]
+            note = " The pages are scanned: the opening pages are attached as images."
     text = f"{n} pages.{note}\n" + "\n\n".join(f"## Page {i}\n{t.strip()[:PAGE_CHARS]}" for i, t in opening)
     later = []
     for i, t in enumerate(pages, 1):
@@ -123,16 +128,7 @@ def _pdf(path: Path) -> str:
     if later:                                                    # spread over the document, not only its start
         step = max(1, len(later) // 14)
         text += "\n\n## Later pages with financial figures\n" + "\n".join(later[::step][:15])
-    return text[:PREVIEW_CHARS]
-
-
-def _scanned(path: Path, count: int) -> list[tuple[int, str]]:
-    from ppa.intake import ocr
-    if not (ocr.enabled() and ocr.available()):
-        return []
-    if ocr.cache_path(path).exists():
-        return ocr.ocr_pdf(path)[:count]
-    return ocr.ocr_pages(path, count)
+    return text[:PREVIEW_CHARS], images
 
 
 # ---------------------------------------------------------------------------------------------------- asking
@@ -140,21 +136,22 @@ def ask(path: Path, record: FileRecord, llm, cwd: Path) -> FileAbout | None:
     """The checked reply, or None when too little of the file can be seen. Raises LLMError."""
     from ppa.intake.reading import _MODEL_SETTINGS, quoted
     from ppa.llm.provider import LLMRequest
-    text, enough = preview(path, record)
+    text, enough, images = preview(path, record)
     if not enough:
         return None
     prompt = f"File: {record.original_name}\n\n{text}"
     key = hashlib.sha256(json.dumps([prompt, PROMPT.read_text(encoding="utf-8"), FileAbout.model_json_schema(),
-                                     [str(config.setting(k, "") or "") for k in _MODEL_SETTINGS]],
+                                     [str(config.setting(k, "") or "") for k in _MODEL_SETTINGS],
+                                     [hashlib.sha256(i).hexdigest() for i in images]],
                                     sort_keys=True).encode()).hexdigest()
 
     def call() -> dict:
         return llm.complete(LLMRequest(agent="files", purpose=f"what the file is · {record.original_name}",
                                        role="mapping", system_prompt_file=PROMPT, user_content=prompt,
-                                       schema=FileAbout, cwd=cwd)).data.model_dump()
+                                       schema=FileAbout, cwd=cwd, images=images)).data.model_dump()
     got = FileAbout.model_validate(pdf_cache.cached("about", path, key, (__file__,), call))
 
-    if not quoted(got.evidence, prompt):
+    if not images and not quoted(got.evidence, prompt):          # a picture's words cannot be checked against text
         got.confidence = "low"
     return got
 
