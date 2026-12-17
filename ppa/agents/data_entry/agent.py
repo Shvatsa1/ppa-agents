@@ -73,6 +73,23 @@ def _part(t: SourceTable, row: SourceRow, period: str, unit: str | None, sign: i
     if t.page is not None:
         out["col"] = t.periods.index(period)
     return out
+_ABOUT_OTHERS = re.compile(
+    r"summari[sz]ed (?:financial (?:information|data)|balance sheet|statement of profit)|"
+    r"non[- ]controlling interests? (?:that are |which are )?material|material (?:partly|non[- ]wholly)[- ]owned|"
+    r"interests? in (?:other entities|subsidiaries|associates|joint ventures)|"
+    r"(?:information|details) (?:about|of|on) (?:the )?(?:subsidiaries|associates|joint ventures)", re.I)
+
+
+def _total_rank(t, period: str) -> int:
+    """How far a table's total is from the client's reported figure for a period: 0 a printed statement page,
+    1 a statement table elsewhere, 2 anything else (a plan's actual-year column). Projected years keep file order."""
+    if not period.endswith("A"):
+        return 1
+    if t.classification in ("pnl", "bs"):
+        return 0 if t.in_statements else 1
+    return 2
+
+
 def _plain_years(record) -> str | None:
     """The user's own words for a statement file: its years are past or planned where the heading does not say."""
     if record.role != "client_data" or record.role_set_by != "user":
@@ -169,6 +186,7 @@ class DataEntryAgent(Agent):
             tables.extend(t for t in found if f.name in own or t.sheet in typed)
             questions.extend(asked if f.name in own or not found else [])
         tables = self._one_scope(tables, notes)
+        self._group_only(tables, notes)
         statement_tab_tables = [t for t in tables if t.classification in ("pnl", "bs", "notes")]
         source_tables = [{"file": t.file, "stored": t.stored, "sheet": t.sheet, "page": t.page, "unit": t.unit,
                           "classification": t.classification, "periods": list(t.periods), "title": t.title,
@@ -233,6 +251,7 @@ class DataEntryAgent(Agent):
         raw_inputs: dict[str, dict[str, list[tuple[float, SourceRef, str, SourceRow]]]] = defaultdict(lambda: defaultdict(list))
         source_totals: dict[str, dict[str, tuple[float, str]]] = defaultdict(dict)
         client_totals: dict[str, dict[str, dict]] = defaultdict(dict)      # the cell behind each source total
+        total_rank: dict[tuple[str, str], int] = {}     # where each client total came from: lower is better
         fallback: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
         table_summaries = []
         checks = []
@@ -272,10 +291,15 @@ class DataEntryAgent(Agent):
                     except ValueError:
                         continue
                     if li.is_subtotal:
-                        client_totals[li.id].setdefault(
-                            period, _part(t, row, period, unit, -1 if li.statement == "bs" and val < 0 else 1))
-                        source_totals[li.id].setdefault(period, (abs(val) if li.statement == "bs" else val,
-                                                                 f"{t.where} {row.cells.get(period, '')}"))
+                        # the client's figure a check compares with: an actual year's comes from the face
+                        # statement before any other table (a plan, a summary in the notes), whatever the file order
+                        rank = _total_rank(t, period)
+                        if rank < total_rank.get((li.id, period), 99):
+                            total_rank[(li.id, period)] = rank
+                            client_totals[li.id][period] = _part(t, row, period, unit,
+                                                                 -1 if li.statement == "bs" and val < 0 else 1)
+                            source_totals[li.id][period] = (abs(val) if li.statement == "bs" else val,
+                                                            f"{t.where} {row.cells.get(period, '')}")
                         if li.fallback_input:   # used only if the file has no detail lines for it
                             fval = -val if (fsa.is_expense(li.id) and flip.get("_expenses")) else val
                             ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
@@ -622,6 +646,17 @@ class DataEntryAgent(Agent):
                          + ", ".join(adjusted) + " so they are deducted once.")
 
     # ------------------------------------------------------------------ entity scope
+    @staticmethod
+    def _group_only(tables, notes) -> None:
+        """The statements are the reporting entity's own. A table titled as a disclosure about other entities
+        (summarised financial information of subsidiaries, associates or joint ventures; interests in other
+        entities) is a note, whatever its lines look like: its revenue and profit are not the group's."""
+        for t in tables:
+            if t.classification in ("pnl", "bs", "other", "projections") and _ABOUT_OTHERS.search(
+                    " ".join(x for x in (t.title, t.sheet) if x)):
+                t.classification = "notes"
+                notes.append(f"{t.where}: read as a note, not as the statements (it is about other entities).")
+
     @staticmethod
     def _one_scope(tables, notes) -> list:
         """Statements of one entity scope only. When the files hold both consolidated and standalone
