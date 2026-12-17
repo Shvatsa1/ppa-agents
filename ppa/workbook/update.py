@@ -10,6 +10,8 @@ from pathlib import Path
 
 from openpyxl.utils import get_column_letter
 
+from openpyxl.utils.cell import coordinate_to_tuple
+
 from ppa.excel import cells
 from ppa.excel.ownership import OWNERSHIP
 from ppa.state import store as deals
@@ -206,6 +208,11 @@ def preview(deal_id: str) -> dict:
                 r["cell"] = cells.shift(r["sheet"], r["cell"], now)
             except cells.Gone:
                 r["gone"] = True
+                held = now.held_at(r["sheet"], r["gt_cell"]) or {}
+                r["current"] = held.get("value") or "blank"
+                if (r["sheet"], "row", coordinate_to_tuple(r["gt_cell"])[0]) in now.deleted:
+                    r["what"] = f"{held.get('label') or r['gt_cell']} row was deleted (it held {r['current']})"
+                continue                               # shown, never kept or applied: there is nowhere to put it
         key = json.dumps(r["line"]) if r.get("line") else r["gt_cell"]
         op = typed.get((r["sheet"], key)) if key is not None else None      # a list's summary row has no cell
         if op:
@@ -226,6 +233,8 @@ def apply(deal_id: str, choices: dict[str, str], user: str, version: bool = True
         raise EditRefused(problem)
     drop, keep = [], []
     for r in preview(deal_id)["rows"] if choices else []:
+        if r.get("gone"):
+            continue
         choice = choices.get(f"{r['sheet']}!{r['cell']}")
         if r["typed"] and choice == "new":
             drop.append(r["edit"])

@@ -196,7 +196,7 @@ function Update({ request, close, updated }) {
   const key = r => `${r.sheet}!${r.cell}`, pick = r => use[key(r)] ?? (r.typed ? 'keep' : 'new');
   const apply = async () => {
     setBusy(true);
-    try { await needName(); await request('/update', json({ choices: Object.fromEntries(data.rows.filter(r => r.cell).map(r => [key(r), pick(r)])) })); updated(); }
+    try { await needName(); await request('/update', json({ choices: Object.fromEntries(data.rows.filter(r => r.cell && !r.gone).map(r => [key(r), pick(r)])) })); updated(); }
     catch (e) { setProblem(e.message); setBusy(false); }
   };
   return <Dialog wide title="Update workbook" onClose={close} actions={data && <>{problem && <span className="err">{problem}</span>}<span className="sp" /><button className="btn" onClick={close}>Not now</button><button className="btn primary" disabled={busy} onClick={apply}>Update workbook</button></>}>
@@ -204,6 +204,6 @@ function Update({ request, close, updated }) {
       {data.summary.length > 0 && <><h3>Summary</h3><table><thead><tr><th>Figure</th><th>Current</th><th>New</th></tr></thead><tbody>{data.summary.map(m => <tr key={m.label}><td>{m.label}</td><td>{m.current}</td><td>{m.new}</td></tr>)}</tbody></table></>}
       <h3>Figures that differ</h3>{data.rows.length ? <table><thead><tr><th>Figure</th><th>Tab</th><th>Current</th><th>New</th><th>Use</th></tr></thead>
         <tbody>{data.rows.map((r, i) => <tr key={i}><td>{r.what}{r.typed && <> <span className="pill brand">You typed this</span></>}</td><td>{r.sheet}</td><td>{r.current}</td><td>{r.new}</td>
-          <td>{r.cell ? <select aria-label={`Use for ${r.what}`} value={pick(r)} onChange={e => setUse({ ...use, [key(r)]: e.target.value })}><option value="new">New</option><option value="keep">Current</option></select> : 'New'}</td></tr>)}</tbody></table> : <p>No figures differ.</p>}</>}
+          <td>{r.gone ? null : r.cell ? <select aria-label={`Use for ${r.what}`} value={pick(r)} onChange={e => setUse({ ...use, [key(r)]: e.target.value })}><option value="new">New</option><option value="keep">Current</option></select> : 'New'}</td></tr>)}</tbody></table> : <p>No figures differ.</p>}</>}
   </Dialog>;
 }

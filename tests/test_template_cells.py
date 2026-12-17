@@ -99,3 +99,29 @@ def test_a_figure_typed_in_an_added_row_does_not_break_the_update_of_a_changed_l
     rows = update.preview(deal)["rows"]
     listed = [r for r in rows if r["sheet"] == "Attrition"]
     assert listed and listed[0]["cell"] is None and not listed[0]["typed"]     # one summary row, not the typed cell
+
+
+def test_a_change_to_a_deleted_row_is_listed_with_what_the_row_held_and_never_applied(monkeypatch):
+    monkeypatch.setattr("ppa.orchestrator.runner.is_running", lambda _: False)
+    deal = "cell-map-deleted"
+    deals.create_deal(DealMeta(id=deal, name="Example"))
+    update.model_written(deal, _model(deal, "run-1", tax=0.25))
+    sheet, at = cells.ref("dcf.tax_rate")
+    row = int(at[1:])
+    case = Case(deal)
+    reader = next((ws.title, cell.coordinate) for ws in case.wb for cell in ws._cells.values()
+                  if isinstance(cell.value, str) and cell.value.replace("$", "") == f"={sheet}!{at}")
+    case.act({"type": "set", "sheet": reader[0], "cell": reader[1], "value": "25%", "reason": "Agreed with GT"}, "Tester")
+    Case(deal).act({"type": "delete_rows", "sheet": sheet, "before": row, "count": 1}, "Tester")
+    label = load_workbook(TEMPLATE)[sheet].cell(row, 2).value
+
+    update.model_written(deal, _model(deal, "run-2", tax=0.30))
+    gone = [r for r in update.preview(deal)["rows"] if r.get("gone")]
+    assert len(gone) == 1 and gone[0]["gt_cell"] == at
+    held = gone[0]["current"]
+    assert held not in ("", "blank") and "25" in held
+    assert gone[0]["what"] == f"{(label or '').strip() or at} row was deleted (it held {held})"
+
+    update.apply(deal, {f"{sheet}!{at}": "new"}, "Tester")
+    case = Case(deal)
+    assert 0.30 not in {cell.value for cell in case.wb[sheet]._cells.values()}

@@ -103,6 +103,9 @@ class Case:
         self.taken = 0                                 # agents whose cells arrived since the file was opened
         self.unplaced: list[dict] = []                 # edits whose line is no longer in the workbook
         self.in_template: dict[str, str | None] = {}   # edit id -> the cell's address in GT's template (None: added)
+        # what a deleted row or column held, by its place in GT's template:
+        # (sheet, "row", template row) -> {template column letter: {"label", "value"}}, and the same for columns
+        self.deleted: dict[tuple, dict[str, dict]] = {}
         for op in store.effective(self.records)[0]:
             try:
                 self._apply(op)
@@ -287,7 +290,9 @@ class Case:
             self._insert(sheet, op["before"], op["count"])
         elif kind == "delete_rows":
             at, n = op["before"], op["count"]
+            held = op.get("held") or self._held(sheet, at, n, "row")
             rows.delete_rows(self.wb, sheet, at, n)          # refused (RowsInUse) when a formula reads only these rows
+            self._keep_held(op, sheet, "row", held)
             self.moves.setdefault(sheet, []).append((at, -n))
             self.added[sheet] = {r if r < at else r - n for r in self.added.get(sheet, set()) if not at <= r < at + n}
         elif kind == "fsa_line":
@@ -300,13 +305,51 @@ class Case:
                                       | set(range(at, at + n)))
         elif kind == "delete_cols":
             at, n = op["before"], op["count"]
+            held = op.get("held") or self._held(sheet, at, n, "col")
             try:
                 rows.delete_columns(self.wb, sheet, at, n)
             except rows.RowsInUse as exc:
                 raise EditRefused("Another formula uses this column.") from exc
+            self._keep_held(op, sheet, "col", held)
             self.col_moves.setdefault(sheet, []).append((at, -n))
             self.added_cols[sheet] = {c if c < at else c - n for c in self.added_cols.get(sheet, set()) if not at <= c < at + n}
         return None
+
+    def _held(self, sheet: str, at: int, n: int, axis: str) -> list[dict]:
+        """What the rows (or columns) about to be deleted show, by their place in GT's template. Taken when the
+        analyst deletes them, while the figures are calculated, and kept on the edit so a replay shows the same."""
+        from ppa.workbook import view
+        ws = self.wb[sheet]
+        out = []
+        for i in range(at, at + n):
+            base = self.base_row(sheet, i) if axis == "row" else self.base_col(sheet, i)
+            if base is None:
+                continue                                   # a row the analyst added: GT's layout never had it
+            found = {}
+            for (r, c), cell in list(ws._cells.items()):
+                if (r if axis == "row" else c) != i:
+                    continue
+                other = self.base_col(sheet, c) if axis == "row" else self.base_row(sheet, r)
+                if other is None:
+                    continue
+                raw = cell.value
+                shown_value = (self.results.values.get((sheet, r, c)) if hasattr(self, "results") else None) \
+                    if is_formula(raw) else raw
+                found[str(other)] = {"label": self.label_of(sheet, r, c),
+                                     "value": view.shown(shown_value, cell.number_format)}
+            out.append({"at": base, "cells": found})
+        return out
+
+    def _keep_held(self, op: dict, sheet: str, axis: str, held: list[dict]) -> None:
+        op["held"] = held
+        for line in held:
+            self.deleted[(sheet, axis, line["at"])] = line["cells"]
+
+    def held_at(self, sheet: str, gt_cell: str) -> dict | None:
+        """{"label", "value"} of a GT cell whose row or column the analyst deleted."""
+        row, col = coordinate_to_tuple(gt_cell)
+        return ((self.deleted.get((sheet, "row", row)) or {}).get(str(col))
+                or (self.deleted.get((sheet, "col", col)) or {}).get(str(row)))
 
     def _insert(self, sheet: str, at: int, n: int) -> None:
         rows.insert_rows(self.wb, sheet, at, n)
