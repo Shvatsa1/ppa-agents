@@ -1785,6 +1785,12 @@ class DataEntryAgent(Agent):
                         row_map[row.key] = d
                         decisions.append(d)
                         continue
+                if getattr(row, "unlabelled", False):
+                    # the statement's uncaptioned subtotal: checks the client's arithmetic, never an input
+                    d = self._decision(row, t, "unmapped", "none", "high", "", hint)
+                    row_map[row.key] = d
+                    decisions.append(d)
+                    continue
                 m = mapper.deterministic_match(label_key, hint, memory,
                                                getattr(row, "section", "") or row.heading) if label_key else None
                 if m is None and hint in ("pnl", None) and row.key in exceptional:

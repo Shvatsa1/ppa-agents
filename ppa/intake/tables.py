@@ -73,6 +73,7 @@ class SourceRow:
     alt: dict[str, float] = field(default_factory=dict)     # another reading of a figure whose digit grouping is impossible
     corrected: list[str] = field(default_factory=list)      # periods where that reading is used: the subtotal proves it
     said_total: bool = False              # the table check calls this row a total
+    unlabelled: bool = False              # a statement's figure line with no words: a subtotal, for checks only
     section: str = ""                     # the last current / non-current heading above it ("Non-current assets")
 
 
@@ -1030,6 +1031,17 @@ def read_ahead(files: list[tuple[Path, str]], min_bytes: int = 1_000_000) -> Non
         return
 
 
+def _closes_rows_above(rows: list[SourceRow], vals: dict[str, float]) -> bool:
+    """The figures equal the sum of two or more rows directly above, in every period they have."""
+    for k in range(2, len(rows) + 1):
+        run = rows[-k:]
+        if all(all(r.values.get(p) is not None for r in run)
+               and abs(sum(r.values[p] for r in run) - v) <= max(0.05, 0.001 * abs(v))
+               for p, v in vals.items()):
+            return True
+    return False
+
+
 def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     import pdfplumber
     out = []
@@ -1192,6 +1204,19 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     if vals:
                         rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label="Total", values=vals,
                                               cells={kk: f"{pc} line {i}" for kk in vals}, heading=note_heading))
+                    continue
+                if (not is_notes and not label.strip("()[]-–—.,0123456789 ") and not multi and rows
+                        and last_row_line is not None and (text_line is None or text_line[0] < last_row_line)):
+                    # a figure line with no words straight after the lines it closes: the statement's own
+                    # subtotal (non-current liabilities printed without a caption). Kept for the checks only,
+                    # so the next printed total is read against the lines after it.
+                    vals = {lab: parse_number(m.group(0)) for lab, m in zip(labels, tail)}
+                    vals = {kk: v for kk, v in vals.items() if v is not None}
+                    if vals and _closes_rows_above(rows, vals):
+                        rows.append(SourceRow(key=f"{display_name}|{pk}|L{i}", label="Total", values=vals,
+                                              cells={kk: f"{pc} line {i}" for kk in vals}, heading=heading,
+                                              section=section, unlabelled=True))
+                        last_row_line = i
                     continue
                 if not label.strip("()[]-–—.,0123456789 ") or (not is_notes and _PDF_PERIOD.search(label)):
                     continue                   # a wrapped label's figures, or a sentence quoting a date
