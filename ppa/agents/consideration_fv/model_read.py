@@ -42,7 +42,11 @@ def locate_model(ctx) -> Path | None:
 
 def read_assembled(state, ctx) -> dict:
     """Numbers from `assemble`, with a saved model filling formula cells that have no result yet."""
-    cached = read_model(locate_model(ctx))
+    # the deal's writer may be saving this file right now (it rewrites the model as agents finish): read it
+    # between writes, never half-written
+    from ppa.orchestrator.flow import _export_lock
+    with _export_lock:
+        cached = read_model(locate_model(ctx))
     upload = Path(getattr(ctx, "upload_dir", None) or ".")
     try:
         from ppa.excel.model import assemble
