@@ -161,6 +161,7 @@ def build(agents: list[Agent]) -> StateGraph:
         return run
 
     def export(state: FlowState) -> dict:
+        _writer_done(state["deal_id"])                 # what the writer still holds goes in before the final model
         ctx = _context(state["deal_id"], state["run_ts"], store.load(state["deal_id"]))
         with _export_lock:
             deal = _save_export(state["deal_id"], ctx, export_workbook, export_model)
@@ -403,28 +404,80 @@ SHAPES_WORKBOOK = ("data_entry", "customer_relationships")
 
 
 def _into_workbook(deal_id: str, name: str, ctx: RunContext) -> None:
-    """One agent's result goes into the open workbook. Most agents write a few cells of it. The statements and the
-    customer rows bring sheets and rows with them, so the workbook is put together again for those two."""
-    from ppa.workbook import store as books, update
-    filling = books.building(deal_id)
+    """One agent's result goes to the case's workbook. Agents never write the workbook themselves and never wait
+    for it: the deal's writer (below) puts the result in, one write at a time. The one exception is data entry's
+    statement workbook, which the agents after it read (the IRR is solved on it): it is written here, before they
+    start."""
+    from ppa.workbook import store as books
     if name == "data_entry":
-        # the statements feed the agents that come next (the IRR is solved on them), so they are written now
         with _export_lock:
-            done = _save_export(deal_id, ctx, export_workbook, *([export_model] if filling else []))
-        if filling:
-            _hand_to_workbook(done, ctx, final=False)
-    elif filling and name in SHAPES_WORKBOOK:
+            _save_export(deal_id, ctx, export_workbook)
+    if books.building(deal_id):
+        _writer_add(deal_id, name, ctx)
+
+
+# ---------------------------------------------------------------------------------------- the deal's writer
+# One writer per deal, during the first build: agents finish in any order and hand over their names; the writer
+# takes everything that has arrived and writes it in one pass, so two writes never meet and a slow write never holds
+# up an agent. A pass that includes data entry or customer relationships puts the whole workbook together from GT's
+# template and everything saved so far (their results bring sheets and rows); any other pass writes only the cells
+# of the agents in it. Either way the workbook holds every result saved so far: nothing written earlier drops out.
+_writers: dict[str, dict] = {}
+_writers_guard = threading.Condition()
+
+
+def _writer_add(deal_id: str, name: str, ctx: RunContext) -> None:
+    with _writers_guard:
+        w = _writers.setdefault(deal_id, {"names": set(), "ctx": ctx, "thread": None})
+        w["names"].add(name)
+        w["ctx"] = ctx
+        if w["thread"] is None or not w["thread"].is_alive():
+            w["thread"] = threading.Thread(target=_writer_loop, args=(deal_id,), daemon=True,
+                                           name=f"ppa-writer-{deal_id}")
+            w["thread"].start()
+
+
+def _writer_loop(deal_id: str) -> None:
+    while True:
+        with _writers_guard:
+            w = _writers.get(deal_id)
+            if w is None or not w["names"]:
+                if w is not None:
+                    w["thread"] = None
+                _writers_guard.notify_all()
+                return
+            names, ctx = set(w["names"]), w["ctx"]
+            w["names"].clear()
+        _writer_pass(deal_id, names, ctx)
+
+
+def _writer_pass(deal_id: str, names: set[str], ctx: RunContext) -> None:
+    from ppa.workbook import store as books, update
+    try:
         with _export_lock:
-            _hand_to_workbook(_save_export(deal_id, ctx, export_model), ctx, final=False)
-    elif filling:
-        try:
-            with _export_lock:
-                update.cells_written(store.load(deal_id), name)
-        except Exception as exc:                       # the end of the run writes the whole workbook in any case
-            deal = store.load(deal_id)
-            store.log_event(deal, RunEvent(kind="agent_error", agent="excel_writer",
-                                           message=f"cells not shown yet: {type(exc).__name__}: {exc}",
-                                           data={"traceback": traceback.format_exc()[-2000:]}))
+            if not books.building(deal_id):            # the run has ended: its final model is the workbook
+                return
+            if names & set(SHAPES_WORKBOOK):
+                _hand_to_workbook(_save_export(deal_id, ctx, export_model), ctx, final=False)
+            else:
+                deal = store.load(deal_id)
+                for name in sorted(names):
+                    update.cells_written(deal, name)
+    except Exception as exc:                           # the end of the run writes the whole workbook in any case
+        deal = store.load(deal_id)
+        store.log_event(deal, RunEvent(kind="agent_error", agent="excel_writer",
+                                       message=f"workbook not updated for {', '.join(sorted(names))}: "
+                                               f"{type(exc).__name__}: {exc}",
+                                       data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+def _writer_done(deal_id: str) -> None:
+    """Wait until the writer has written everything handed to it."""
+    with _writers_guard:
+        while (w := _writers.get(deal_id)) is not None and (w["names"] or (w["thread"] is not None
+                                                                         and w["thread"].is_alive())):
+            _writers_guard.wait(timeout=1.0)
+        _writers.pop(deal_id, None)
 
 
 def _verify_in_excel(deal: DealState, ctx: RunContext) -> None:
