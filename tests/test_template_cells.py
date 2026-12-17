@@ -12,7 +12,7 @@ from ppa.workbook.session import Case
 TEMPLATE = ROOT / "templates" / "GT_PPA_Model_Template.xlsx"
 
 
-def _model(deal: str, run: str, tax: float | None = None) -> str:
+def _model(deal: str, run: str, tax: float | None = None, customers: int = 0) -> str:
     folder = deals.deal_dir(deal) / run
     folder.mkdir(parents=True)
     wb = load_workbook(TEMPLATE)
@@ -21,6 +21,9 @@ def _model(deal: str, run: str, tax: float | None = None) -> str:
     if tax is not None:
         sheet, cell = cells.ref("dcf.tax_rate")
         wb[sheet][cell] = tax
+    first = cells.row("attrition.first_customer")
+    for i in range(customers):                         # a candidate whose customer list changed in many cells
+        wb["Attrition"].cell(first + i, 2, f"Customer {i + 1}")
     wb.save(folder / "model.xlsx")
     return f"{run}/model.xlsx"
 
@@ -81,3 +84,18 @@ def test_shift_and_unshift_agree():
     assert cells.unshift("Inputs_v2", "D55", case) is None        # a row the analyst added
     with pytest.raises(cells.Gone):
         cells.shift("Inputs_v2", "C10", case)
+
+
+def test_a_figure_typed_in_an_added_row_does_not_break_the_update_of_a_changed_list(monkeypatch):
+    monkeypatch.setattr("ppa.orchestrator.runner.is_running", lambda _: False)
+    deal = "cell-map-list"
+    deals.create_deal(DealMeta(id=deal, name="Example"))
+    update.model_written(deal, _model(deal, "run-1"))
+    first = cells.row("attrition.first_customer")
+    Case(deal).act({"type": "insert_rows", "sheet": "Attrition", "before": first, "count": 1}, "Tester")
+    Case(deal).act({"type": "set", "sheet": "Attrition", "cell": f"B{first}", "value": "Added by hand"}, "Tester")
+
+    update.model_written(deal, _model(deal, "run-2", customers=12))
+    rows = update.preview(deal)["rows"]
+    listed = [r for r in rows if r["sheet"] == "Attrition"]
+    assert listed and listed[0]["cell"] is None and not listed[0]["typed"]     # one summary row, not the typed cell

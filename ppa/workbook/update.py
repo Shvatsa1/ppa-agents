@@ -195,7 +195,9 @@ def preview(deal_id: str) -> dict:
         if op["type"] == "set":
             line = op.get("line")
             # a typed cell is matched by its address in GT's template: the candidate was built on that layout
-            typed[(op["sheet"], json.dumps([*line["row"], line["column"]]) if line else now.in_template.get(op["id"]))] = op
+            key = json.dumps([*line["row"], line["column"]]) if line else now.in_template.get(op["id"])
+            if key is not None:                        # a cell in a row the analyst added has no place in GT's layout
+                typed[(op["sheet"], key)] = op
     for r in rows:
         # the candidate's address is GT's; the case's own may have moved with the analyst's inserts
         r["gt_cell"] = r.get("cell")
@@ -204,7 +206,8 @@ def preview(deal_id: str) -> dict:
                 r["cell"] = cells.shift(r["sheet"], r["cell"], now)
             except cells.Gone:
                 r["gone"] = True
-        op = typed.get((r["sheet"], json.dumps(r["line"]) if r.get("line") else r["gt_cell"]))
+        key = json.dumps(r["line"]) if r.get("line") else r["gt_cell"]
+        op = typed.get((r["sheet"], key)) if key is not None else None      # a list's summary row has no cell
         if op:
             r["typed"], r["edit"] = True, op["id"]
             fmt = "#,##0.0" if r["sheet"] == MASTER else new.wb[r["sheet"]][r["gt_cell"]].number_format
