@@ -31,8 +31,9 @@ Coding agent on the laptop: start with `docs/LAPTOP_HANDOFF.md`.
 3. Check model access (one tiny call, prints cost and latency): `.venv\Scripts\python.exe -m ppa.llm.selftest`
 4. Open http://127.0.0.1:8000.
 
-**Scanned PDFs**: `run.bat` also installs optional OCR (`requirements-ocr.txt`). If that fails behind the proxy,
-the app still runs; scanned SPAs then ask for a text version. Turn OCR off with `OCR=off` in `local\.env`.
+**Scanned PDFs**: scanned statements are sent to the model as page images; nothing extra is installed. A scanned SPA
+asks for a text version unless the optional OCR is installed by hand
+(`.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt`). Turn it off again with `OCR=off` in `local\.env`.
 
 **Create a deal**: only the name is required. Set *Client* to a short code (mapping fixes are remembered per
 code), *Base unit* to the unit GT's FSA uses, and leave *Valuation date* blank if unknown (the SPA Reader suggests it).

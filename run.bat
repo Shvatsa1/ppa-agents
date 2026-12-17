@@ -13,8 +13,6 @@ if not exist ".venv\Scripts\python.exe" (
 REM pip honours HTTPS_PROXY / PIP_CERT from the environment or local\.env-derived settings.
 ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
 if exist "requirements-windows.txt" ".venv\Scripts\python.exe" -m pip install -q -r requirements-windows.txt
-REM Optional OCR for scanned PDFs: a failure here is not fatal (the app works without it).
-".venv\Scripts\python.exe" -m pip install -q -r requirements-ocr.txt || echo OCR not installed: scanned PDFs will need a text version.
 
 ".venv\Scripts\python.exe" -m ppa serve %*
 endlocal

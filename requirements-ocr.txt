@@ -1,3 +1,4 @@
-# Reads scanned PDFs (e.g. scanned SPAs). Prebuilt wheels, no compiler or admin rights.
-# Now also listed in requirements.txt, so every install has it; kept for run.bat / run.sh.
+# Optional, not installed by run.bat / run.sh: lets the SPA reader read a scanned agreement on this machine (about
+# 30 s a page on a laptop CPU). Scanned statements go to the model as page images and do not need it.
+# Install by hand: .venv\Scripts\python.exe -m pip install -r requirements-ocr.txt
 rapidocr-onnxruntime==1.2.3

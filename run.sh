@@ -8,5 +8,4 @@ if [ ! -x .venv/bin/python ]; then
   .venv/bin/python -m pip install --upgrade pip
 fi
 .venv/bin/python -m pip install -q -r requirements.txt
-.venv/bin/python -m pip install -q -r requirements-ocr.txt || echo "OCR not installed: scanned PDFs will need a text version."
 exec .venv/bin/python -m ppa serve "$@"
