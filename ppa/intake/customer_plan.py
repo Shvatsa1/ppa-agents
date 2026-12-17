@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
+from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
 
 from ppa.intake import units
@@ -329,6 +330,9 @@ def apply_plan(plan: FilePlan, path: Path, original: str, fye_month: int = 3) ->
                     row.n_rows += 1
                 row.values[fy] = row.values.get(fy, 0.0) + value
                 row.cells[fy] = _ref(s.sheet, r, cols[0])
+                row.parts.setdefault(fy, []).extend(
+                    (s.sheet, f"{get_column_letter(c)}{r}", factor) for c in cols
+                    if parse_number(_cell(grid, r, c)) is not None)
     read.rows = list(by_name.values())
     read.years = sorted({y for r in read.rows for y in r.values})
     read.found = bool(read.rows and read.years)

@@ -71,6 +71,23 @@ def _qid(*parts: str) -> str:
     return NAME + ":" + ":".join(re.sub(r"\s+", "_", str(p)) for p in parts)
 
 
+_ONE_CELL = re.compile(r"^(?:(?P<sheet>.+)!)?\$?(?P<col>[A-Z]{1,3})\$?(?P<row>\d+)$")
+
+
+def _links(r, scale: float) -> dict[int, list[list]]:
+    """Fiscal year -> [[sheet, cell, factor to the deal's unit], ...]: the client cells whose sum is the figure, so
+    Attrition can point at them. A year read from many rows of a long file (invoices) has no cell list: none."""
+    out: dict[int, list[list]] = {}
+    for y in r.values:
+        if r.parts.get(y):
+            out[y] = [[sh, cell, f * scale] for sh, cell, f in r.parts[y]]
+            continue
+        m = _ONE_CELL.match(str(r.cells.get(y) or ""))
+        if m:
+            out[y] = [[m["sheet"] or r.sheet, f"{m['col']}{m['row']}", scale]]
+    return out
+
+
 def _fy(y: int) -> str:
     return f"FY{y}"
 
@@ -274,10 +291,12 @@ class CustomerRelationshipsAgent(Agent):
             dropped += [{"file": d.file, "sheet": d.sheet, "row": d.row, "label": d.label, "reason": d.reason}
                         for d in read.dropped]
             file_info[-1]["digest"] = tools.file_digest(path)
+            scale = conv(1.0)
             for r in read.rows:
                 rows.append({"name_in_file": r.name, "file": r.file, "sheet": r.sheet, "row": r.row,
                              "flag": r.flag, "ident": r.ident, "cells": r.cells, "n_rows": r.n_rows,
-                             "values": {y: conv(v) for y, v in r.values.items()}})
+                             "values": {y: conv(v) for y, v in r.values.items()},
+                             "stored": f.name, "links": _links(r, scale)})
 
         # a layout the model could not read leaves its own question about where the data sits; no extra gate
         if not rows:
@@ -318,7 +337,9 @@ class CustomerRelationshipsAgent(Agent):
 
         # 6. stats (checks only)
         wb_customers = [{"name": r["name"], "merge_into": r.get("merge_into"),
-                         "values": {str(y): round(r["values"].get(y, 0.0), 6) for y in years}} for r in rows]
+                         "values": {str(y): round(r["values"].get(y, 0.0), 6) for y in years},
+                         **({"file": r["stored"], "links": {str(y): r["links"][y] for y in years if y in r["links"]}}
+                            if r.get("links") else {})} for r in rows]
         override_rate = overrides.get("C145")
         stats = tools.python_stats(wb_customers, years, threshold, rule,
                                    float(override_rate) if isinstance(override_rate, (int, float)) else None) \

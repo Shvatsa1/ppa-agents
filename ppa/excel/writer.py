@@ -450,7 +450,8 @@ def export(state: DealState, upload_dir: Path, out_path: Path, previous: Path | 
     keys = fsa_keys()
     masters = fin.master_rows or []
     # years GT's DCF reads that the client's figures do not reach: Master Data columns and rows, never GT's sheets
-    ext = _extension(masters, actual, proj) if tpl is not None and "DCF" in wb.sheetnames else None
+    # runs on GT's FSA template too: Master Data is built there and copied into the model whole
+    ext = _extension(masters, actual, proj) if tpl is not None else None
     if ext:
         masters = masters + ext["rows"]
         proj = proj + ext["added"]
@@ -624,8 +625,11 @@ def _extension(masters: list[dict], actual: list[str], proj: list[str]) -> dict 
     capex = [i for i, m in enumerate(masters) if m.get("fsa_id") == "capex" and m.get("role") == "input"]
     grow_years = sorted({y for _, y, k in cells if k == "grow"})
     rows: list[dict] = []
-    growth_at = roll_at = None
+    growth_at = roll_at = ltg_at = None
     if grow_years:
+        ltg_at = len(masters) + len(rows)
+        rows.append({"statement": "pnl", "label": "Long-term growth (used where the plan ends)", "fsa_id": None,
+                     "role": "reference", "values": {}, "review": ""})
         growth_at = len(masters) + len(rows)
         rows.append({"statement": "pnl", "label": "Revenue growth for extended years", "fsa_id": None,
                      "role": "reference", "values": {}, "review": ""})
@@ -635,7 +639,7 @@ def _extension(masters: list[dict], actual: list[str], proj: list[str]) -> dict 
                      "role": "input", "values": {}, "review": ""})
         cells += [(roll_at, y, "roll") for y in roll]
     return {"added": [label[y] for y in added], "label": label, "cells": cells, "rows": rows,
-            "growth_at": growth_at, "roll_at": roll_at, "grow_years": grow_years, "pl_last": pl_last,
+            "growth_at": growth_at, "roll_at": roll_at, "ltg_at": ltg_at, "grow_years": grow_years, "pl_last": pl_last,
             "capex": capex}
 
 
@@ -659,7 +663,15 @@ def _write_extension(wb, md, masters, ext, placed, col_of_period, report) -> Non
             return None
         return f"'{ws.title}'!{get_column_letter(col)}{rows[fid]}"
 
-    ltg = "DCF!$C$51"                      # the DCF's own long-term growth rate
+    # the rate growth settles to after the plan's last year: a nominal default from gt_policy.yaml, typed in
+    # Master Data so the analyst can change it. GT's DCF keeps its own terminal growth (DCF!C51).
+    ltg = "0"
+    first = next((mcol(y) for y in ext["grow_years"] if mcol(y)), None)
+    if ext.get("ltg_at") is not None and first:
+        cell = md[f"{first}{mrow(ext['ltg_at'])}"]
+        cell.value = float(config.load_yaml("gt_policy").get("extension_long_term_growth", 0.02))
+        cell.number_format, cell.font = "0.0%", Font(color=client_sheets.TYPED_FONT)
+        ltg = f"${first}${mrow(ext['ltg_at'])}"
     written = 0
 
     def put(i, y, formula):

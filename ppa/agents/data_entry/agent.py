@@ -106,6 +106,34 @@ _ABOUT_OTHERS = re.compile(
     r"(?:information|details) (?:about|of|on) (?:the )?(?:subsidiaries|associates|joint ventures)", re.I)
 
 
+def _same_table_totals(source_totals, total_src, hist, proj) -> dict:
+    """The client totals a subtotal check may use: a total is compared with lines only when it is printed in a
+    table those lines came from. A plan's actual-year margin set against the audited statement's lines measures
+    two documents, not one document's arithmetic."""
+    def leaves(fid: str, seen=None) -> set[str]:
+        seen = seen if seen is not None else set()
+        li = fsa.by_id().get(fid)
+        out: set[str] = set()
+        for _, part in (li.formula if li else ()):
+            if part in seen:
+                continue
+            seen.add(part)
+            child = fsa.by_id().get(part)
+            out |= leaves(part, seen) if child is not None and child.is_subtotal else {part}
+        return out
+    kept: dict[str, dict] = {}
+    for sid, per in source_totals.items():
+        under = leaves(sid)
+        for period, figure in per.items():
+            grid = hist if period.endswith("A") else proj
+            tables = {(s.file, s.sheet, s.page) for fid in under for s in (grid.get(fid, {}).get(period).sources
+                                                                           if grid.get(fid, {}).get(period) else [])}
+            if tables and total_src.get((sid, period)) not in tables:
+                continue
+            kept.setdefault(sid, {})[period] = figure
+    return kept
+
+
 def _total_rank(t, period: str) -> int:
     """How far a table's total is from the client's reported figure for a period: 0 a printed statement page,
     1 a statement table elsewhere, 2 anything else (a plan's actual-year column). Projected years keep file order."""
@@ -279,6 +307,7 @@ class DataEntryAgent(Agent):
         source_totals: dict[str, dict[str, tuple[float, str]]] = defaultdict(dict)
         client_totals: dict[str, dict[str, dict]] = defaultdict(dict)      # the cell behind each source total
         total_rank: dict[tuple[str, str], int] = {}     # where each client total came from: lower is better
+        total_src: dict[tuple[str, str], tuple] = {}    # (file, sheet, page) of the client total kept
         fallback: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
         table_summaries = []
         checks = []
@@ -323,6 +352,7 @@ class DataEntryAgent(Agent):
                         rank = _total_rank(t, period)
                         if rank < total_rank.get((li.id, period), 99):
                             total_rank[(li.id, period)] = rank
+                            total_src[(li.id, period)] = (t.file, t.sheet, t.page)
                             client_totals[li.id][period] = _part(t, row, period, unit,
                                                                  -1 if li.statement == "bs" and val < 0 else 1)
                             source_totals[li.id][period] = (abs(val) if li.statement == "bs" else val,
@@ -481,7 +511,8 @@ class DataEntryAgent(Agent):
         flat = {fid: {p: v.value for p, v in per.items()} for fid, per in hist.items()}
         for fid, per in proj.items():
             flat.setdefault(fid, {}).update({p: v.value for p, v in per.items()})
-        checks += reconcile.subtotal_checks(flat, source_totals, periods_a + periods_e)
+        checks += reconcile.subtotal_checks(flat, _same_table_totals(source_totals, total_src, hist, proj),
+                                            periods_a + periods_e)
         checks += reconcile.period_checks(periods_a, periods_e)
         zero_lines = sorted({r.label for t in fin_tables for r in t.rows
                              if r.values and all(v == 0 for v in r.values.values())

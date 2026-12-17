@@ -31,7 +31,6 @@ entity_currency:
   - {pattern: india, currency: INR}
   - {pattern: uk, currency: GBP}
   - {pattern: us, currency: USD}
-  - {pattern: ltd, currency: GBP}
 currencies:
   USD: {country: United States, iso: US, iso3: USA}
   AUD: {country: Australia, iso: AU, iso3: AUS}

@@ -204,7 +204,9 @@ def quoted(evidence: str, text: str) -> bool:
         words = piece.split()
         runs = [" ".join(words[i:i + 3]) for i in range(len(words) - 2)]
         return len(words) >= 6 and sum(f" {r} " in body for r in runs) >= 0.75 * len(runs)
-    pieces = [p for p in (plain(x) for x in re.split(r";|\.\.\.|…|\n", evidence or "")) if p]
+    # headings quoted together ("store_id | store_name | net_sales_inr") are each checked on their own: in the
+    # file they may sit apart, with other columns between them
+    pieces = [p for p in (plain(x) for x in re.split(r";|\.\.\.|…|\n|\|", evidence or "")) if p]
     return bool(pieces) and all(found(p) for p in pieces)
 
 

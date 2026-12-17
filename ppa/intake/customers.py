@@ -85,6 +85,9 @@ class CustomerRow:
     ident: str | None = None
     n_rows: int = 1                          # source rows assembled into this row (long layouts: invoices)
     attrs: dict[str, str] = field(default_factory=dict)   # other text columns (region, segment), header -> value
+    # fiscal year -> every cell added into that year's figure, as (sheet, cell, factor to the file's unit). Filled
+    # where several cells make one figure (a reading plan adds a customer's rows); otherwise `cells` says it
+    parts: dict[int, list[tuple[str | None, str, float]]] = field(default_factory=dict)
 
 
 @dataclass

@@ -705,6 +705,11 @@ def build_workbook(state, upload_dir: Path, de_output: Path | None, *,
         rule = wbin.get("lost_rule") or lost_rule()
         lay = resize_attrition(wb, n, len(years), rule, wbin.get("top_n"))
         written = fill_attrition(wb, lay, customers, years[0], years, rep["copied_cells"])
+        try:                               # the client's customer file as a tab, Attrition's figures linked to it
+            from ppa.excel.customer_tabs import link_customers
+            rep["customer_tabs"] = link_customers(wb, state, upload_dir, customers, lay, years, SHEET, FIRST)
+        except Exception as exc:           # the figures stay typed; the model is still written
+            rep["notes"].append(f"Customer file not linked ({type(exc).__name__}: {exc}).")
         rep["attrition"] = {"rows": n, "years": len(years), "values_written": written, "rule": rule}
         if rule == "gt_top_n":
             rep["copied_cells"].append((SHEET, f"D{lay.total + TOP_N_ROW}"))

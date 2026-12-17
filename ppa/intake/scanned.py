@@ -26,7 +26,8 @@ from ppa.intake.units import detect_unit
 
 PROMPT = Path(__file__).with_name("scanned_prompt.md")
 MIN_TEXT = 60            # fewer characters of text than this: the page is a picture
-MAX_PAGES = 12           # pages sent per file: statements sit at the front of a set of accounts
+MAX_PAGES = 60           # pages sent per file: the statements and their notes (a set of accounts runs to ~40-60)
+WORKERS = 4              # pages read at once; rendering stays one at a time (pdfium lock)
 SCALE = 2.0
 
 
@@ -88,27 +89,37 @@ def read(path: Path, display_name: str, llm, agent: str, cwd: Path, pages: list[
         saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
     except (OSError, ValueError):
         saved = {}
-    tables, failed = [], []
+    from concurrent.futures import ThreadPoolExecutor
+
+    def ask(pno: int):
+        try:
+            res = llm.complete(LLMRequest(agent=agent, purpose=f"read scanned page · {display_name} p.{pno}",
+                                          role="mapping", system_prompt_file=PROMPT, schema=ScannedPage,
+                                          user_content=f"Page {pno} of {display_name}.", cwd=cwd,
+                                          images=[_render(path, pno)]))
+        except (LLMError, PolicyDenied):
+            return None
+        return res.data.model_dump()
+
+    todo = [p for p in pages[:MAX_PAGES] if str(p) not in saved]
+    failed = []
+    if todo:
+        with ThreadPoolExecutor(max_workers=min(WORKERS, len(todo))) as pool:
+            for pno, got in zip(todo, pool.map(ask, todo)):      # saved in this thread, in page order
+                if got is None:
+                    failed.append(pno)
+                    continue
+                saved[str(pno)] = got
+                try:
+                    cache.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
+                except OSError:
+                    pass
+    tables = []
     for pno in pages[:MAX_PAGES]:
-        got = saved.get(str(pno))
-        if got is None:
-            try:
-                res = llm.complete(LLMRequest(agent=agent, purpose=f"read scanned page · {display_name} p.{pno}",
-                                              role="mapping", system_prompt_file=PROMPT, schema=ScannedPage,
-                                              user_content=f"Page {pno} of {display_name}.", cwd=cwd,
-                                              images=[_render(path, pno)]))
-            except (LLMError, PolicyDenied):
-                failed.append(pno)
-                continue
-            got = res.data.model_dump()
-            saved[str(pno)] = got
-            try:
-                cache.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
-            except OSError:
-                pass
-        t = _table(ScannedPage.model_validate(got), display_name, pno)
-        if t is not None:
-            tables.append(t)
+        if str(pno) in saved:
+            t = _table(ScannedPage.model_validate(saved[str(pno)]), display_name, pno)
+            if t is not None:
+                tables.append(t)
     failed += pages[MAX_PAGES:]
     return tables, failed
 

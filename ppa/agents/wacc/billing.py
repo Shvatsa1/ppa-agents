@@ -80,9 +80,8 @@ def _row_currency(row, patterns) -> tuple[str | None, str]:
     mapped = currency_from_label(sheet, patterns)
     if mapped:
         return mapped, sheet
-    mapped = currency_from_label(getattr(row, "name", "") or "", patterns)
-    if mapped:
-        return mapped, getattr(row, "name", "") or mapped
+    # never the row's own name: in a customer file that is the customer, which says nothing of where it is billed
+    # ("Ltd" is a company in India as much as in the UK), and it would put customers on the geography table
     return None, sheet or (getattr(row, "name", "") or "")
 
 
