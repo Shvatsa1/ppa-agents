@@ -9,7 +9,8 @@ note breakdown, e.g. "Sale of products" / "Rendering of services") are treated a
 * with more streams than free segment rows, the first ones get their own row and the rest share the last;
 * a segment the analyst mapped explicitly (revenue_segment_2/3) keeps its lines and is not reused;
 * a year that only has a single generic total ("Revenue from operations") while other years have a
-  breakdown goes on Segment 1, and a note says so.
+  breakdown goes on the row that holds that total in the other years (Segment 1 when none does), and a note
+  says so.
 
 Only labels and groupings are decided here; the amounts are the client's figures, summed in Python.
 """
@@ -112,10 +113,13 @@ def assign(chosen: dict[str, list], explicit: dict[str, list[str]] | None = None
         plan.notes.append(f"{len(order)} revenue streams found but only {len(slots)} segment row(s) are free: "
                           f"{', '.join(names[k] for k in rest)} are combined on the last segment.")
 
+    # a year with only the client's total goes on the row that carries that total in the other years, so a row
+    # holds one stream in every year; only when no year shows the total on its own does it go on Segment 1
+    total_row = slot_of.get("__generic__", AUTO_ID)
     for p in periods:
         for e in chosen[p]:
             if p in total_only:
-                sid = AUTO_ID
+                sid = total_row
             else:
                 sid = slot_of[stream_key(e[3].label)]
             plan.values_by_segment.setdefault(sid, {}).setdefault(p, []).append(e)
@@ -126,7 +130,7 @@ def assign(chosen: dict[str, list], explicit: dict[str, list[str]] | None = None
             f"{plan.labels[sid]}" for sid in SEGMENT_IDS if sid in plan.labels) + ".")
     if total_only:
         plan.notes.append(f"Revenue for {', '.join(total_only)} is only available as a total; it is shown on "
-                          f"Segment 1 ({plan.labels.get(AUTO_ID, 'Revenue Segment 1')}) for those years.")
+                          f"the {plan.labels.get(total_row, 'Revenue Segment 1')} row for those years.")
     return plan
 
 

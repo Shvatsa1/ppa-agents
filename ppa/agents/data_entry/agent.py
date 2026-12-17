@@ -106,6 +106,46 @@ _ABOUT_OTHERS = re.compile(
     r"(?:information|details) (?:about|of|on) (?:the )?(?:subsidiaries|associates|joint ventures)", re.I)
 
 
+def _block_above(rows, i: int, period: str) -> int | None:
+    """Index of the first row of the run just above row i whose figures add up to row i's, or None. The client's
+    own arithmetic says which lines a total contains ("Revenue from operations" = its hospitals + other
+    operating income), whatever the lines are called."""
+    total = rows[i].values.get(period)
+    if total is None:
+        return None
+    s = 0.0
+    for j in range(i - 1, max(-1, i - 41), -1):
+        v = rows[j].values.get(period)
+        if v is None:
+            return None
+        s += v
+        if j < i - 1 and reconcile.close(total, s, max(0.5, abs(total) * 1e-6)):
+            return j
+    return None
+
+
+def _without_parts_of_totals(entries: list, period: str, rows_of: dict, inside: list) -> list:
+    """Of several lines mapped to one FSA line from the same table, drop those that a total among them already
+    contains: counting both would add the part twice."""
+    if len(entries) < 2:
+        return entries
+    drop = set()
+    for t in entries:
+        rows = rows_of.get(id(t[3]))
+        if not rows:
+            continue
+        i = next((k for k, r in enumerate(rows) if r is t[3]), None)
+        start = _block_above(rows, i, period) if i is not None else None
+        if start is None:
+            continue
+        block = {id(r) for r in rows[start:i]}
+        for e in entries:
+            if e is not t and id(e[3]) in block:
+                drop.add(id(e))
+                inside.append(e[3].label)
+    return [e for e in entries if id(e) not in drop] if drop else entries
+
+
 def _same_table_totals(source_totals, total_src, hist, proj) -> dict:
     """The client totals a subtotal check may use: a total is compared with lines only when it is printed in a
     table those lines came from. A plan's actual-year margin set against the audited statement's lines measures
@@ -436,6 +476,8 @@ class DataEntryAgent(Agent):
                        if t.classification == "projections" or any(p.endswith("E") for p in t.periods)}
         rev_chosen: dict[str, list] = {}
         used_entries: list[tuple[str, str, list]] = []      # (fsa id, period, entries) -> Master Data
+        rows_of = {id(r): t.rows for t in fin_tables for r in t.rows}       # each source row -> its table's rows
+        inside: list[str] = []
         for fid, per in list(raw_inputs.items()):
             for period, entries in per.items():
                 by_table: dict[str, list] = defaultdict(list)
@@ -447,7 +489,7 @@ class DataEntryAgent(Agent):
                 if period.endswith("A"):
                     groups = self._reported_first(groups, plan_groups)
                     groups = self._later_report_first(groups, latest_report)
-                chosen = groups[0]
+                chosen = _without_parts_of_totals(groups[0], period, rows_of, inside)
                 if len(groups) > 1:
                     totals = [sum(e[0] for e in g) for g in groups]
                     if not all(reconcile.close(totals[0], x) for x in totals[1:]):
@@ -498,6 +540,9 @@ class DataEntryAgent(Agent):
             periods_e = [p for p in periods_e if p not in dropped]
             notes.append(f"Projection columns for {', '.join(dropped)} ignored: actuals exist for those years.")
 
+        if inside:
+            notes.append(f"{len(inside)} line(s) left out because the client's own total beside them already "
+                         "includes them, e.g. " + ", ".join(sorted(set(inside))[:3]) + ".")
         if same_doc_picks:
             notes.append(f"{len(same_doc_picks)} figure(s) appear on more than one page of the same document with "
                          "different amounts (a statement line and a line of its note): the statement page is used, "
