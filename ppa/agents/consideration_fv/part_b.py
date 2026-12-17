@@ -20,18 +20,16 @@ from ppa.excel.contributions import excel_serial
 from ppa.intake import doc_text
 from ppa.state.models import Question
 from ppa.valuation.earnout_mc import simulate
+from ppa.excel import cells as tc
 
 PROMPT = Path(__file__).with_name("prompt.md")
 
 # (date cell, fair-value cell) on Consideration.
-_SLOTS = {
-    (1, 1): ("D24", "H24"), (1, 2): ("D26", "H26"), (1, 3): ("D27", "H27"), (1, "catch_up"): ("D28", "H28"),
-    (2, 1): ("D31", "H31"), (2, 2): ("D32", "H32"), (2, 3): ("D33", "H33"), (2, "catch_up"): ("D34", "H34"),
-}
-_TARGET = {("revenue", 1): "C128", ("revenue", 2): "C129", ("revenue", 3): "C130",
-           ("ebitda", 1): "C131", ("ebitda", 2): "C132", ("ebitda", 3): "C133"}
-_MAX = {1: "C134", 2: "C135"}
-_END = {1: "F7", 2: "G7", 3: "H7"}
+_SLOTS = {(g, y): (tc.cell(f"cfv.g{g}_{n}_date"), tc.cell(f"cfv.g{g}_{n}_pv"))
+          for g in (1, 2) for y, n in ((1, "y1"), (2, "y2"), (3, "y3"), ("catch_up", "catch_up"))}
+_TARGET = {(metric, y): tc.cell(f"cfv.target_{metric}{y}") for metric in ("revenue", "ebitda") for y in (1, 2, 3)}
+_MAX = {g: tc.cell(f"cfv.max_amount{g}") for g in (1, 2)}
+_END = {y: tc.cell(f"cfv.period_end{y}") for y in (1, 2, 3)}
 
 
 def build_part_b(state, ctx, settings: dict, kd_rates: list[float | None], model: dict) -> dict:
@@ -113,7 +111,7 @@ def _fixed_cost(state) -> tuple[list[dict], list[Question]]:
     rate = parse_one_rate(ans) if ans else None
     if rate is not None:
         return [_cell(
-            "fixed_cost", "Inputs_v2", "C125",
+            "fixed_cost", *tc.ref("cfv.fixed_cost_share"),
             _val(rate, status="overridden", set_by="user:analyst", unit="decimal",
                  reasoning=f"Fixed cost as a share of revenue, from the answer: {ans}."),
             "0.00%")], []

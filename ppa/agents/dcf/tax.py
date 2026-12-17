@@ -6,6 +6,9 @@ import re
 from datetime import date, datetime
 
 from ppa.intake import doc_text, units
+from openpyxl.utils import get_column_letter, range_boundaries
+
+from ppa.excel import cells
 
 # Pages worth sending. The spec names these topics; "demand" is included as written.
 PAGE_HINT = re.compile(
@@ -14,8 +17,9 @@ PAGE_HINT = re.compile(
     re.I,
 )
 
-PERIOD_COLUMNS = list("DEFGHIJ")
-ADJUSTMENT_ROWS = list(range(19, 36, 2))
+_ADJ_FIRST_COL, _, _ADJ_LAST_COL, _ = range_boundaries(cells.cell("dcf.adjustments"))
+PERIOD_COLUMNS = [get_column_letter(c) for c in range(_ADJ_FIRST_COL, _ADJ_LAST_COL + 1)]     # D..J
+ADJUSTMENT_ROWS = list(cells.block_rows("dcf.adjustments"))                                  # 19, 21 .. 35
 DCF_PERIODS = 7
 
 _MONTHS = {

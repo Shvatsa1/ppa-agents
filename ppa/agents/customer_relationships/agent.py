@@ -35,6 +35,12 @@ from ppa.intake.about import waiting
 from ppa.intake import names as names_mod
 from ppa.intake import reading, units
 from ppa.state.models import CheckResult, DealState, Question, SourceRef, Val
+from ppa.excel import cells as tc
+
+# consultant-typed inputs, keyed by their address in GT's template (as read_overrides returns them)
+_THRESHOLD = tc.cell("cr.lost_threshold")
+_OVERRIDE = tc.cell("cr.attrition_override")
+_SGA = tc.cell("cr.sga_not_required")
 
 PROMPT = Path(__file__).with_name("prompt.md")
 NAME = "customer_relationships"
@@ -176,7 +182,7 @@ class CustomerRelationshipsAgent(Agent):
                      "and tag it as a customer list." + waiting(state)))
             return AgentResult(questions=questions, notes=["No customer revenue file."])
         overrides = self._overrides(state, ctx)
-        threshold = float(overrides.get("C144", 0) or 0)
+        threshold = float(overrides.get(_THRESHOLD, 0) or 0)
         rule = attrition_cr.lost_rule()
 
         # 1-4. save, read, unit
@@ -340,14 +346,14 @@ class CustomerRelationshipsAgent(Agent):
                          "values": {str(y): round(r["values"].get(y, 0.0), 6) for y in years},
                          **({"file": r["stored"], "links": {str(y): r["links"][y] for y in years if y in r["links"]}}
                             if r.get("links") else {})} for r in rows]
-        override_rate = overrides.get("C145")
+        override_rate = overrides.get(_OVERRIDE)
         stats = tools.python_stats(wb_customers, years, threshold, rule,
                                    float(override_rate) if isinstance(override_rate, (int, float)) else None) \
             if len(years) >= 2 else None
 
         # consultant inputs: the SG&A share (Inputs_v2!C148, read by CR!D94) is a variable input the consultant
         # sets in the workbook, not a question; order backlog belongs to the Customer Contracts agent.
-        sga = overrides.get("C148")             # kept only when typed in the workbook
+        sga = overrides.get(_SGA)             # kept only when typed in the workbook
 
         checks = self._checks(rows, years, stats, merge_map)
         pooled = self._pooled_rows(rows, years)
@@ -840,13 +846,13 @@ class CustomerRelationshipsAgent(Agent):
             # the rates as the workbook will show them: confirmed exclusions left out, top N applied.
             # `checks` (run earlier) stay on every customer read, so "merging keeps total revenue" still holds.
             kept, _ = attrition_cr.apply_exclusions(wb_customers, exclusions)
-            ov = overrides.get("C145")
+            ov = overrides.get(_OVERRIDE)
             stats = attrition_cr.python_stats(kept, years, threshold, rule,
                                               float(ov) if isinstance(ov, (int, float)) else None, top_n)
         out = {
             "customers": customers, "merge_map": merge_map, "years": years, "unit": base_unit,
             "base_year": val(years[0], unit=None, reasoning="earliest year in the customer data"),
-            "threshold": val(threshold, status="overridden" if "C144" in overrides else "filled",
+            "threshold": val(threshold, status="overridden" if _THRESHOLD in overrides else "filled",
                              reasoning="revenue at or below which a customer counts as lost"),
             "lost_rule": rule, "checks": checks, "dropped": dropped, "files": file_info,
             "overrides": {k: v for k, v in overrides.items() if k != "merges"},
@@ -865,7 +871,7 @@ class CustomerRelationshipsAgent(Agent):
                 "attrition_avg": val(stats["attrition_avg"], unit="%", reasoning=why),
                 "attrition_rounded": val(stats["attrition_rounded"], unit="%", reasoning=why),
                 "attrition_used": val(stats["attrition_used"], unit="%", reasoning=why,
-                                      status="overridden" if "C145" in overrides else "filled"),
+                                      status="overridden" if _OVERRIDE in overrides else "filled"),
                 "renewal_probability": val(stats["renewal_probability"], unit="%", reasoning=why),
                 "new_share_avg": val(stats["new_share_avg"], unit="%", reasoning=why),
                 "new_share_rounded": val(stats["new_share_rounded"], unit="%", reasoning=why),

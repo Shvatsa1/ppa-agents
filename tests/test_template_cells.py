@@ -1,0 +1,83 @@
+"""A named cell of GT's model follows the analyst's row inserts and deletes in a case."""
+import pytest
+from openpyxl import load_workbook
+
+from ppa.config import ROOT
+from ppa.excel import cells
+from ppa.state import store as deals
+from ppa.state.models import DealMeta
+from ppa.workbook import update
+from ppa.workbook.session import Case
+
+TEMPLATE = ROOT / "templates" / "GT_PPA_Model_Template.xlsx"
+
+
+def _model(deal: str, run: str, tax: float | None = None) -> str:
+    folder = deals.deal_dir(deal) / run
+    folder.mkdir(parents=True)
+    wb = load_workbook(TEMPLATE)
+    for name in ("Rf_US", "CIQ", "CRP", "IRP"):          # long tables this test does not read
+        wb[name].delete_rows(20, wb[name].max_row)
+    if tax is not None:
+        sheet, cell = cells.ref("dcf.tax_rate")
+        wb[sheet][cell] = tax
+    wb.save(folder / "model.xlsx")
+    return f"{run}/model.xlsx"
+
+
+def test_every_named_cell_is_in_the_template():
+    wb = load_workbook(TEMPLATE)
+    m = cells._map()
+    for kind in ("cells", "blocks", "rows"):
+        for name, e in (m.get(kind) or {}).items():
+            assert e["sheet"] in wb.sheetnames, name
+
+
+def test_a_new_figure_lands_on_the_row_the_analyst_moved_and_never_on_a_deleted_one(monkeypatch):
+    monkeypatch.setattr("ppa.orchestrator.runner.is_running", lambda _: False)
+    deal = "cell-map"
+    deals.create_deal(DealMeta(id=deal, name="Example"))
+    update.model_written(deal, _model(deal, "run-1"))
+    sheet, at = cells.ref("dcf.tax_rate")
+    row = int(at[1:])
+
+    Case(deal).act({"type": "insert_rows", "sheet": sheet, "before": row, "count": 1}, "Tester")
+    case = Case(deal)
+    assert cells.cell("dcf.tax_rate", case) == f"C{row + 1}"
+
+    update.model_written(deal, _model(deal, "run-2", tax=0.2517))
+    if update.waiting(deal):
+        update.apply(deal, {}, "Tester")
+    case = Case(deal)
+    sheet, r, c = case.at("dcf.tax_rate")
+    assert (r, c) == (row + 1, 3)
+    assert case.wb[sheet].cell(r, c).value == 0.2517      # written on the moved row
+    assert case.value(sheet, r, c) == 0.2517              # and read back from it
+    assert case.wb[sheet].cell(row, c).value is None      # the inserted row stays blank
+
+    # the one formula reading the tax row is typed over first, else the delete is refused
+    reader = next((ws.title, cell.coordinate) for ws in case.wb for cell in ws._cells.values()
+                  if isinstance(cell.value, str) and cell.value.replace("$", "") == f"={sheet}!C{row + 1}")
+    case.act({"type": "set", "sheet": reader[0], "cell": reader[1], "value": "25%", "reason": "Agreed with GT"}, "Tester")
+    Case(deal).act({"type": "delete_rows", "sheet": sheet, "before": row + 1, "count": 1}, "Tester")
+    case = Case(deal)
+    with pytest.raises(cells.Gone):
+        case.at("dcf.tax_rate")
+
+    update.model_written(deal, _model(deal, "run-3", tax=0.30))
+    if update.waiting(deal):
+        update.apply(deal, {}, "Tester")
+    case = Case(deal)
+    assert 0.30 not in {cell.value for cell in case.wb[sheet]._cells.values()}   # refused: nowhere to go
+
+
+def test_shift_and_unshift_agree():
+    class Moved:
+        moves = {"Inputs_v2": [(55, 2), (10, -1)]}
+        col_moves = {"Inputs_v2": [(2, 1)]}
+    case = Moved()
+    assert cells.shift("Inputs_v2", "C118", case) == "D119"
+    assert cells.unshift("Inputs_v2", "D119", case) == "C118"
+    assert cells.unshift("Inputs_v2", "D55", case) is None        # a row the analyst added
+    with pytest.raises(cells.Gone):
+        cells.shift("Inputs_v2", "C10", case)

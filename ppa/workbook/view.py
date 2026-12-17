@@ -15,6 +15,7 @@ from openpyxl.utils.datetime import from_excel, to_excel
 
 from ppa.excel import look
 from ppa.workbook import rows
+from ppa.excel import cells
 from ppa.workbook.session import IRR, MASTER, MASTER_FIRST, Case, is_client, is_formula
 
 LONG = 700                # sheets longer than this show only the rows the model reads, with the rest hidden
@@ -205,15 +206,24 @@ def cell_record(case: Case, sheet: str, row: int, col: int, waiting: set, no_irr
 
 def irr_waiting(case: Case) -> set[tuple]:
     """Cells that mean nothing until an IRR is typed."""
-    sheet, base, col = IRR
-    if sheet not in case.wb.sheetnames:
+    if IRR[0] not in case.wb.sheetnames:
         return set()
-    row = next((r for r in range(base, base + 200) if case.base_row(sheet, r) == base), base)
+    try:
+        sheet, row, col = case.at("dcf.irr")
+    except cells.Gone:
+        return set()
     return set() if case.wb[sheet].cell(row, col).value is not None else case.dependents({(sheet, row, col)})
 
 
 def waiting_cells(case: Case) -> set[tuple[str, str]]:
-    return {(p["sheet"], p["cell"]) for p in case.inputs.get("pending", [])}
+    """Inputs still waiting for a figure, where they are in this case (the list holds GT's addresses)."""
+    out = set()
+    for p in case.inputs.get("pending", []):
+        try:
+            out.add((p["sheet"], cells.shift(p["sheet"], p["cell"], case)))
+        except cells.Gone:
+            continue
+    return out
 
 
 def sheet(case: Case, name: str, full: bool = False) -> dict:
@@ -305,8 +315,8 @@ def detail(case: Case, name: str, row: int, col: int) -> dict:
     elif is_client(name) and (where := _client_place(case, name, row)):
         out["source"] = where
     else:
-        at = f"{get_column_letter(col)}{case.base_row(name, row)}"
-        for rec in case.inputs.get("sources", {}).get(f"{name}!{at}", [])[:1]:
+        at = cells.unshift(name, f"{get_column_letter(col)}{row}", case)       # sources are kept at GT's address
+        for rec in case.inputs.get("sources", {}).get(f"{name}!{at}", [])[:1] if at else []:
             parts = (rec.get("file"), rec.get("sheet"), rec.get("cell"), f"p.{rec['page']}" if rec.get("page") else None)
             out["source"] = {"text": " · ".join(str(x) for x in parts if x), "page": rec.get("page"), "file": rec.get("file")}
     first = case.first.get(id(cell)) if cell is not None else None

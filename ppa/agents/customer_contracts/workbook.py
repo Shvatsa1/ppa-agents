@@ -6,8 +6,9 @@ from __future__ import annotations
 
 from ppa.config import flag
 from ppa.excel.contributions import CellWrite
+from ppa.excel import cells
 
-SHEET = "Order book details"
+SHEET = cells.sheet("order_book.table")
 HEADERS = ["Customer", "SOW", "Period", "Amount", "Stub amount", "Source"]
 _MAX_LINES = 195                     # D6:D200 under the header on row 5
 
@@ -24,7 +25,7 @@ def model_writes(state) -> list:
     if status not in ("filled", "overridden") or value is None:
         return []
     writes = [CellWrite(
-        SHEET, "B32", float(value), number_format="#,##0.00",
+        *cells.ref("order_book.total"), float(value), number_format="#,##0.00",
         agent="customer_contracts", state_path="intangibles.customer_contracts.b32_thousands",
         status=status, sources=tuple(total.get("sources") or ()))]
     if flag("ORDER_BOOK_WRITE_DETAIL", True):
@@ -32,7 +33,7 @@ def model_writes(state) -> list:
         if lines:
             block = [HEADERS] + lines[:_MAX_LINES]
             writes.append(CellWrite(
-                SHEET, "D5", rows=block, agent="customer_contracts",
+                *cells.ref("order_book.anchor"), rows=block, agent="customer_contracts",
                 state_path="intangibles.customer_contracts.rows", status=status))
     return writes
 

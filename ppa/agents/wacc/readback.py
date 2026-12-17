@@ -4,12 +4,19 @@ from __future__ import annotations
 from pathlib import Path
 
 from openpyxl.utils import coordinate_to_tuple
+from openpyxl.utils import get_column_letter, range_boundaries
 
-READBACK = (
-    ("WACC_US", "C14"), ("WACC_US", "C17"), ("WACC_US", "C19"), ("WACC_US", "C21"),
-    ("WACC_US", "C22"), ("WACC_US", "C24"), ("WACC_US", "C27"), ("WACC_US", "C29"),
-    ("WACC_US", "L28"),
-) + tuple(("Inputs_v2", f"C{row}") for row in range(67, 76))
+from ppa.excel import cells
+
+def _asset_rate_cells() -> tuple[tuple[str, str], ...]:
+    sheet, block = cells.ref("wacc.asset_rates")
+    col, first, _, last = range_boundaries(block)
+    return tuple((sheet, f"{get_column_letter(col)}{r}") for r in range(first, last + 1))
+
+
+READBACK = tuple(cells.ref(n) for n in (
+    "wacc_us.relevered_beta", "wacc_us.base_ke", "wacc_us.crp", "wacc_us.irp", "wacc_us.ke", "wacc_us.kd",
+    "wacc_us.kd_post_tax", "wacc_us.wacc", "wacc_us.long_term_growth")) + _asset_rate_cells()
 
 
 def evaluate(state, upload_dir: Path | None = None) -> dict:

@@ -21,6 +21,7 @@ from ppa.intake.periods import parse_period
 from ppa.market.pack import PackMissing
 from ppa.market import rates
 from ppa.state.models import Question, SourceRef, Val
+from ppa.excel import cells
 
 PROMPT = Path(__file__).with_name("prompt.md")
 REVENUE_IDS = ("revenue_from_operations", "revenue_segment_2", "revenue_segment_3")
@@ -799,7 +800,7 @@ class WaccAgent(Agent):
     def _band(self, readback, rf, erp, questions):
         if _filled_num(rf) is None or _filled_num(erp) is None:
             return
-        value = readback.get("WACC_US!C29")
+        value = readback.get("!".join(cells.ref("wacc_us.wacc")))
         if isinstance(value, dict) or value is None:
             return
         if not (0.08 <= float(value) <= 0.25):

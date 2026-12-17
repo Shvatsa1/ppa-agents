@@ -21,6 +21,7 @@ from ppa.agents.contributory_assets.workbook import model_writes
 from ppa.excel.calc import Unsupported, XlError
 from ppa.llm.provider import LLMError, LLMRequest
 from ppa.state.models import Question, SourceRef, Val
+from ppa.excel import cells as tc
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 _BASIS_OPTIONS = [
@@ -718,9 +719,10 @@ def read_back_state(workforce: dict) -> tuple[dict, list]:
             wb = assemble(probe, Path(folder))
         try:
             calc = Calc(wb)
-            for cell in ("C14", "J14", "J18"):
-                readback[f"Workforce!{cell}"] = _cell(calc, "Workforce", cell)
-            ws = wb["Contributory Assets"]
+            for name in ("workforce.headcount", "workforce.total", "workforce.value_mn"):
+                sheet, cell = tc.ref(name)
+                readback[f"{sheet}!{cell}"] = _cell(calc, sheet, cell)
+            ws = wb[tc.sheet("ca.readback")]
             for row in G.READBACK_ROWS:
                 for col in range(3, 10):
                     ref = f"{get_column_letter(col)}{row}"
@@ -733,7 +735,7 @@ def read_back_state(workforce: dict) -> tuple[dict, list]:
     except FileNotFoundError:
         return {}, [{"id": "workforce_j14", "status": "fail", "expected": expected,
                      "actual": None, "message": "The model template is not in the repository."}]
-    actual = readback.get("Workforce!J14")
+    actual = readback.get("!".join(tc.ref("workforce.total")))
     ok = _j14_matches(expected, actual)
     message = ("Assembled-workforce total matches the sheet formula." if ok
                else "Assembled-workforce total does not match the sheet formula.")
@@ -752,13 +754,13 @@ def _expected_j14(writes):
     for write in writes:
         if write.status not in ("filled", "overridden"):
             continue
-        if write.sheet == "Appendix 2":
+        if write.sheet == tc.sheet("appendix2.grades"):
             for g, row in G.APPENDIX_ROW.items():
                 if write.cell == f"C{row}":
                     grades[g][0] = write.value
                 elif write.cell == f"D{row}":
                     grades[g][1] = write.value
-        if write.sheet == "Inputs_v2":
+        if write.sheet == tc.sheet("ca.workforce_inputs"):
             for g, start in G.PARAM_START.items():
                 for offset in range(4):
                     if write.cell == f"C{start + offset}":

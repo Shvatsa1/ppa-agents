@@ -12,6 +12,7 @@ from openpyxl.utils import coordinate_to_tuple
 
 from ppa.excel.calc import Calc, Unsupported, XlError
 from ppa.excel.links import unfilled_upstream
+from ppa.excel import cells
 
 _ABOVE_GROWTH = 0.0005
 _SEARCH_HIGH = 1.0
@@ -35,15 +36,19 @@ class SolveResult:
     notes: list[str] = field(default_factory=list)
 
 
-def solve_irr(wb, *, input_ref=("Inputs_v2", "C118"), target_ref=("DCF", "L73"),
-              growth_ref=("DCF", "C51"), price_ref=("DCF", "C73"), tol_rel=1e-7, max_iter=200,
-              upstream_ref=("DCF", "C70"), save_path: Path | None = None) -> SolveResult:
+def solve_irr(wb, *, input_ref=None, target_ref=None, growth_ref=None, price_ref=None, tol_rel=1e-7, max_iter=200,
+              upstream_ref=None, save_path: Path | None = None) -> SolveResult:
     """Bisect `input_ref` until `target_ref` is within `tol_rel` of zero relative to the price.
 
     Search is (growth + 0.0005, 1]. The terminal-value formula is undefined when the discount rate
     equals long-term growth, so the growth rate itself is not tried. The cell being solved is ignored
     when listing blank upstream inputs: it is blank until this function sets it.
     """
+    input_ref = input_ref or cells.ref("dcf.irr")
+    target_ref = target_ref or cells.ref("dcf.irr_gap")
+    growth_ref = growth_ref or cells.ref("dcf.long_term_growth")
+    price_ref = price_ref or cells.ref("dcf.consideration_paid")
+    upstream_ref = upstream_ref or cells.ref("dcf.fair_equity_value")
     result = SolveResult()
     original = _cell_value(wb, input_ref)
     try:

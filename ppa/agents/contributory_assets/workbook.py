@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from ppa.excel.contributions import CellWrite
 from ppa.agents.contributory_assets.grades import APPENDIX_ROW, GRADE_IDS, PARAM_KEYS, PARAM_START
+from ppa.excel import cells
+
+APPENDIX = cells.sheet("appendix2.grades")
+PARAMS = cells.sheet("ca.workforce_inputs")
 
 
 def _block(container, grade: int) -> dict:
@@ -40,19 +44,19 @@ def model_writes(state) -> list[CellWrite]:
         name = _leaf(block, "name")
         if name and str(name["value"]).strip():
             writes.append(CellWrite(
-                "Appendix 2", f"B{row}", str(name["value"]), agent="contributory_assets",
+                APPENDIX, f"B{row}", str(name["value"]), agent="contributory_assets",
                 state_path=f"intangibles.workforce.grades.{grade}.name", status=name["status"],
                 sources=_sources(name)))
         headcount = _leaf(block, "headcount")
         if headcount is not None:
             writes.append(CellWrite(
-                "Appendix 2", f"C{row}", int(headcount["value"]), agent="contributory_assets",
+                APPENDIX, f"C{row}", int(headcount["value"]), agent="contributory_assets",
                 state_path=f"intangibles.workforce.grades.{grade}.headcount", status=headcount["status"],
                 sources=_sources(headcount)))
         pay = _leaf(block, "total_pay")
         if pay is not None:
             writes.append(CellWrite(
-                "Appendix 2", f"D{row}", float(pay["value"]), agent="contributory_assets",
+                APPENDIX, f"D{row}", float(pay["value"]), agent="contributory_assets",
                 state_path=f"intangibles.workforce.grades.{grade}.total_pay", status=pay["status"],
                 sources=_sources(pay)))
         pblock = _block(params, grade)
@@ -62,7 +66,7 @@ def model_writes(state) -> list[CellWrite]:
             if leaf is None:
                 continue
             writes.append(CellWrite(
-                "Inputs_v2", f"C{start + offset}", float(leaf["value"]), agent="contributory_assets",
+                PARAMS, f"C{start + offset}", float(leaf["value"]), agent="contributory_assets",
                 state_path=f"intangibles.workforce.parameters.{grade}.{key}", status=leaf["status"],
                 sources=_sources(leaf)))
     return writes

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from openpyxl.utils import get_column_letter
 
+from ppa.excel import cells
 from ppa.excel.ownership import OWNERSHIP
 from ppa.state import store as deals
 from ppa.workbook import changes, store, view
@@ -193,12 +194,20 @@ def preview(deal_id: str) -> dict:
     for op in store.effective(now.records)[0]:
         if op["type"] == "set":
             line = op.get("line")
-            typed[(op["sheet"], json.dumps([*line["row"], line["column"]]) if line else op["cell"])] = op
+            # a typed cell is matched by its address in GT's template: the candidate was built on that layout
+            typed[(op["sheet"], json.dumps([*line["row"], line["column"]]) if line else now.in_template.get(op["id"]))] = op
     for r in rows:
-        op = typed.get((r["sheet"], json.dumps(r["line"]) if r.get("line") else r["cell"]))
+        # the candidate's address is GT's; the case's own may have moved with the analyst's inserts
+        r["gt_cell"] = r.get("cell")
+        if r["cell"] and r["sheet"] != MASTER:
+            try:
+                r["cell"] = cells.shift(r["sheet"], r["cell"], now)
+            except cells.Gone:
+                r["gone"] = True
+        op = typed.get((r["sheet"], json.dumps(r["line"]) if r.get("line") else r["gt_cell"]))
         if op:
             r["typed"], r["edit"] = True, op["id"]
-            fmt = "#,##0.0" if r["sheet"] == MASTER else new.wb[r["sheet"]][r["cell"]].number_format
+            fmt = "#,##0.0" if r["sheet"] == MASTER else new.wb[r["sheet"]][r["gt_cell"]].number_format
             r["current"] = view.shown(from_json(op["value"]), "0.00%" if op.get("percent") else fmt) or "blank"
     after = Case(deal_id, base=path, records=now.records)
     before = {h["label"]: h["text"] for h in view.headline(now)}
@@ -226,9 +235,9 @@ def apply(deal_id: str, choices: dict[str, str], user: str, version: bool = True
     forget(deal_id)
     case = Case(deal_id)
     for r in keep:
-        if not r.get("old_cell", r["cell"]):
-            continue
-        was = old.wb[r["sheet"]][r.get("old_cell") or r["cell"]]
+        if not r.get("old_cell", r["cell"]) or r.get("gone"):
+            continue                                   # a cell whose row the analyst deleted is not written
+        was = old.wb[r["sheet"]][r.get("old_cell") or r["gt_cell"]]
         try:
             case.act({"type": "set", "sheet": r["sheet"], "cell": r["cell"],
                       "value": old.value(r["sheet"], was.row, was.column)}, user)

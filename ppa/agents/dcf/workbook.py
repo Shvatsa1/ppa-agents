@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ppa.excel.contributions import CellWrite
+from ppa.excel import cells
 
 _WRITE = ("filled", "overridden")
 
@@ -11,8 +12,8 @@ def model_writes(state) -> list:
     if not isinstance(raw, dict):
         return []
     writes: list[CellWrite] = []
-    _rate(writes, raw.get("tax_rate"), "Inputs_v2", "C55", "dcf.tax_rate")
-    _rate(writes, _irr_value(raw.get("irr")), "Inputs_v2", "C118", "dcf.irr.value")
+    _rate(writes, raw.get("tax_rate"), *cells.ref("dcf.tax_rate"), "dcf.tax_rate")
+    _rate(writes, _irr_value(raw.get("irr")), *cells.ref("dcf.irr"), "dcf.irr.value")
     _loss(writes, raw.get("opening_tax_loss"))
     _adjustments(writes, raw)
     return writes
@@ -34,7 +35,7 @@ def _loss(writes: list, node) -> None:
     if number is None:
         return
     writes.append(CellWrite(
-        "DCF", "C93", number, agent="dcf", state_path="dcf.opening_tax_loss", status=_status(node)))
+        *cells.ref("dcf.opening_tax_loss"), number, agent="dcf", state_path="dcf.opening_tax_loss", status=_status(node)))
 
 
 def _adjustments(writes: list, raw: dict) -> None:
@@ -58,7 +59,7 @@ def _adjustments(writes: list, raw: dict) -> None:
         chosen[str(cell)] = (number, "overridden")
     for cell, (number, status) in sorted(chosen.items()):
         writes.append(CellWrite(
-            "DCF", cell, number, agent="dcf", state_path=f"dcf.adjustment_cells.{cell}", status=status))
+            cells.sheet("dcf.adjustments"), cell, number, agent="dcf", state_path=f"dcf.adjustment_cells.{cell}", status=status))
 
 
 def _irr_value(node):

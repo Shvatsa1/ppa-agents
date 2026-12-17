@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from ppa.excel.contributions import CellWrite
+from openpyxl.utils import get_column_letter, range_boundaries
+
+from ppa.excel import cells
 
 _RATE_DECIMAL = "0.00%"
 _PERCENT_POINTS = "0.00"
@@ -33,44 +36,48 @@ def model_writes(state) -> list:
     if not w:
         return []
     writes: list[CellWrite] = []
-    _one(writes, "Rf_US", "K16680", w.get("rf"), "wacc.rf", _PERCENT_POINTS)
+    _one(writes, *cells.ref("wacc.rf"), w.get("rf"), "wacc.rf", _PERCENT_POINTS)
     tenors = w.get("rf_tenors") or {}
-    for series, cell in (("DGS1", "G16693"), ("DGS2", "G16694"), ("DGS3", "G16695")):
-        _one(writes, "Rf_US", cell, tenors.get(series), f"wacc.rf_tenors.{series}", _PERCENT_POINTS)
-    _one(writes, "ERP", "D9", w.get("erp"), "wacc.erp", _PERCENT_POINTS)
-    _one(writes, "Size Premium", "T11", w.get("size_premium"), "wacc.size_premium", _RATE_DECIMAL)
+    for series, name in (("DGS1", "wacc.rf_tenor1"), ("DGS2", "wacc.rf_tenor2"), ("DGS3", "wacc.rf_tenor3")):
+        _one(writes, *cells.ref(name), tenors.get(series), f"wacc.rf_tenors.{series}", _PERCENT_POINTS)
+    _one(writes, *cells.ref("wacc.erp"), w.get("erp"), "wacc.erp", _PERCENT_POINTS)
+    _one(writes, *cells.ref("wacc.size_premium"), w.get("size_premium"), "wacc.size_premium", _RATE_DECIMAL)
     crp = w.get("crp") or {}
-    _one(writes, "CRP", "F159", crp.get("currency1"), "wacc.crp.currency1", _RATE_DECIMAL)
-    _one(writes, "CRP", "F72", crp.get("currency2"), "wacc.crp.currency2", _RATE_DECIMAL)
+    _one(writes, *cells.ref("wacc.crp_currency1"), crp.get("currency1"), "wacc.crp.currency1", _RATE_DECIMAL)
+    _one(writes, *cells.ref("wacc.crp_currency2"), crp.get("currency2"), "wacc.crp.currency2", _RATE_DECIMAL)
     irp = w.get("irp") or {}
-    _one(writes, "IRP", "DL189", irp.get("currency1"), "wacc.irp.currency1", _PERCENT_POINTS)
-    _one(writes, "IRP", "DK3996", irp.get("currency2"), "wacc.irp.currency2", _PERCENT_POINTS)
-    _one(writes, "WACC_US", "K5", w.get("kd_addon"), "wacc.kd_addon", _RATE_DECIMAL)
-    _one(writes, "Inputs_v2", "C113", w.get("csrp"), "wacc.csrp", _RATE_DECIMAL)
+    _one(writes, *cells.ref("wacc.irp_currency1"), irp.get("currency1"), "wacc.irp.currency1", _PERCENT_POINTS)
+    _one(writes, *cells.ref("wacc.irp_currency2"), irp.get("currency2"), "wacc.irp.currency2", _PERCENT_POINTS)
+    _one(writes, *cells.ref("wacc.kd_addon"), w.get("kd_addon"), "wacc.kd_addon", _RATE_DECIMAL)
+    _one(writes, *cells.ref("wacc.csrp"), w.get("csrp"), "wacc.csrp", _RATE_DECIMAL)
     shares = (w.get("billing") or {}).get("shares") or {}
-    _one(writes, "Inputs_v2", "C114", shares.get("currency1"), "wacc.billing.shares.currency1", _RATE_DECIMAL)
-    _one(writes, "Inputs_v2", "C115", shares.get("currency2"), "wacc.billing.shares.currency2", _RATE_DECIMAL)
+    _one(writes, *cells.ref("wacc.billing_share1"), shares.get("currency1"), "wacc.billing.shares.currency1", _RATE_DECIMAL)
+    _one(writes, *cells.ref("wacc.billing_share2"), shares.get("currency2"), "wacc.billing.shares.currency2", _RATE_DECIMAL)
     latest = (w.get("billing") or {}).get("latest_fy") or {}
-    _one(writes, "WACC_US", "K18", latest.get("geo1"), "wacc.billing.latest_fy.geo1", _AMOUNT)
-    _one(writes, "WACC_US", "K19", latest.get("geo2"), "wacc.billing.latest_fy.geo2", _AMOUNT)
+    _one(writes, *cells.ref("wacc.billing_geo1"), latest.get("geo1"), "wacc.billing.latest_fy.geo1", _AMOUNT)
+    _one(writes, *cells.ref("wacc.billing_geo2"), latest.get("geo2"), "wacc.billing.latest_fy.geo2", _AMOUNT)
     periods = list((w.get("billing") or {}).get("periods") or [])[:3]
     geos = (w.get("billing") or {}).get("geographies") or {}
-    columns = ["K", "L", "M"]
+    geo_sheet, geo_block = cells.ref("wacc.geography_table")      # J34:M36: name, then one column a period
+    first_col, first_row, last_col, _ = range_boundaries(geo_block)
+    columns = [get_column_letter(c) for c in range(first_col + 1, last_col + 1)]
     for index, key in enumerate(("1", "2", "3")):
         geo = geos.get(key) or {}
-        row = 34 + index
-        _one(writes, "WACC_US", f"J{row}", geo.get("name"), f"wacc.billing.geographies.{key}.name")
+        row = first_row + index
+        _one(writes, geo_sheet, f"{get_column_letter(first_col)}{row}", geo.get("name"), f"wacc.billing.geographies.{key}.name")
         by_period = geo.get("by_period") or {}
         for col, period in zip(columns, periods):
-            _one(writes, "WACC_US", f"{col}{row}", by_period.get(str(period)),
+            _one(writes, geo_sheet, f"{col}{row}", by_period.get(str(period)),
                  f"wacc.billing.geographies.{key}.by_period.{period}", _AMOUNT)
     policy = w.get("policy") or {}
-    _one(writes, "Inputs_v2", "D67", policy.get("nwc_debt_weight"), "wacc.policy.nwc_debt_weight", _RATE_DECIMAL)
-    _one(writes, "Inputs_v2", "D68", policy.get("fixed_assets_debt_weight"),
+    _one(writes, *cells.ref("wacc.nwc_debt_weight"), policy.get("nwc_debt_weight"), "wacc.policy.nwc_debt_weight", _RATE_DECIMAL)
+    _one(writes, *cells.ref("wacc.fixed_assets_debt_weight"), policy.get("fixed_assets_debt_weight"),
          "wacc.policy.fixed_assets_debt_weight", _RATE_DECIMAL)
     premiums = policy.get("premium_over_wacc") or {}
-    for row, key in ((69, "customer_contracts"), (70, "customer_relationships"), (71, "brand"),
-                     (72, "software"), (73, "non_compete"), (74, "assembled_workforce"), (75, "goodwill")):
-        _one(writes, "Inputs_v2", f"D{row}", premiums.get(key),
+    w_sheet, w_block = cells.ref("wacc.debt_weights")             # D67 NWC, D68 fixed assets, then the premiums
+    w_col, w_row, _, _ = range_boundaries(w_block)
+    for offset, key in enumerate(("customer_contracts", "customer_relationships", "brand", "software", "non_compete",
+                                  "assembled_workforce", "goodwill"), start=2):
+        _one(writes, w_sheet, f"{get_column_letter(w_col)}{w_row + offset}", premiums.get(key),
              f"wacc.policy.premium_over_wacc.{key}", _RATE_DECIMAL)
     return writes

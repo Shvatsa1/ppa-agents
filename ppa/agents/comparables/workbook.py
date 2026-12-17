@@ -4,18 +4,24 @@ from __future__ import annotations
 from datetime import datetime
 
 from ppa.agents.comparables.compute import selection_formula
+from openpyxl.utils import range_boundaries
+
+from ppa.excel import cells
 from ppa.excel.contributions import CellWrite, excel_serial
 
+_PEERS = cells.cell("ciq.peers")                               # A3:M200: header row, then one peer a row
+_FIRST_COL, _HEADER_ROW, _, _LAST_ROW = range_boundaries(_PEERS)
+
 LAYOUT = {
-    "sheet": "CIQ",
-    "anchor": "A3",
-    "header_row": 3,
-    "first_data_row": 4,
-    "last_owned_row": 200,
+    "sheet": cells.sheet("ciq.peers"),
+    "anchor": cells.cell("ciq.anchor"),
+    "header_row": _HEADER_ROW,
+    "first_data_row": _HEADER_ROW + 1,
+    "last_owned_row": _LAST_ROW,
     "unlevered_col": "K",
     "de_col": "I",
-    "beta_cell": "CK19",
-    "de_cell": "CJ19",
+    "beta_cell": cells.cell("ciq.beta"),
+    "de_cell": cells.cell("ciq.de"),
     "headers": [
         "Symbol", "Company", "Similarity (1-5)", "Levered beta", "Weeks", "R²",
         "Debt (INR crore)", "Market value of equity (INR crore)", "D/E", "Tax rate",

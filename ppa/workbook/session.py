@@ -13,16 +13,17 @@ from openpyxl.formula.translate import Translator
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
-from ppa.excel import attrition_cr, calc, contributions, links, look
+from ppa.excel import attrition_cr, calc, cells, contributions, links, look
 from ppa.excel.ownership import OWNERSHIP
 from ppa.workbook import rows, store
 
 MASTER = "Master Data"
 MASTER_FIRST = 7
 FSA = ("FSA-PL", "FSA -BS")
-FSA_FIRST = 11
+FSA_FIRST = cells.row("fsa.first_line")                # in GT's template; a case's edits move it
 RATE_TABLES = ("Rf_US", "ERP", "Size Premium", "CRP", "IRP")
-IRR = ("Inputs_v2", 118, 3)
+IRR = ("Inputs_v2", *coordinate_to_tuple(cells.cell("dcf.irr")))     # in GT's template
+_FSA_FIRST_COL, _, _FSA_LAST_COL, _ = range_boundaries(cells.cell("fsa_pl.statement"))
 ERRORS = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "#UNSETTLED!"}
 
 
@@ -101,6 +102,7 @@ class Case:
         self.before: dict[str, tuple] = {}             # edit id -> (cell, value, number format) for a quick undo
         self.taken = 0                                 # agents whose cells arrived since the file was opened
         self.unplaced: list[dict] = []                 # edits whose line is no longer in the workbook
+        self.in_template: dict[str, str | None] = {}   # edit id -> the cell's address in GT's template (None: added)
         for op in store.effective(self.records)[0]:
             try:
                 self._apply(op)
@@ -167,6 +169,12 @@ class Case:
         return 0 if got is None else got
 
     # ------------------------------------------------------------------------------------------ addresses
+    def at(self, name: str) -> tuple[str, int, int]:
+        """(sheet, row, column) in this case of a cell named in template_cells.yaml. Raises cells.Gone when
+        the analyst deleted its row or column."""
+        sheet, a1 = cells.ref(name)
+        return (sheet, *cells.at(sheet, a1, self))
+
     def base_row(self, sheet: str, row: int) -> int | None:
         """The row in GT's original layout, or None for an added row."""
         for at, n in reversed(self.moves.get(sheet, [])):
@@ -239,7 +247,8 @@ class Case:
         base = self.base_row(sheet, row)
         col = self.base_col(sheet, col) or col
         if sheet in FSA:
-            return base >= FSA_FIRST and 3 <= col <= 12 and bool(self.label_of(sheet, row, 3)) and not isinstance(raw, str)
+            return (base is not None and base >= FSA_FIRST and _FSA_FIRST_COL <= col <= _FSA_LAST_COL
+                    and bool(self.label_of(sheet, row, 3)) and not isinstance(raw, str))
         if (sheet, f"{get_column_letter(col)}{base}") in OWNERSHIP and (sheet != "Attrition" or base <= self.last_customer):
             return True
         if sheet == "Attrition" and col == 4 and self.top_n_row and base == self.top_n_row:   # N of the gt_top_n rule
@@ -265,6 +274,7 @@ class Case:
             cell = self._locate(op)
             value = from_json(op["value"])
             self.first.setdefault(id(cell), [cell, cell.value, op])[2] = op
+            self.in_template[op["id"]] = cells.unshift(cell.parent.title, cell.coordinate, self)
             self.before[op["id"]] = (cell, cell.value, cell.number_format)
             cell.value = value
             if isinstance(value, datetime) and not cell.is_date:
@@ -277,11 +287,9 @@ class Case:
             self._insert(sheet, op["before"], op["count"])
         elif kind == "delete_rows":
             at, n = op["before"], op["count"]
-            if not set(range(at, at + n)) <= self.added.get(sheet, set()):
-                raise EditRefused("Only rows you added can be deleted.")
-            rows.delete_rows(self.wb, sheet, at, n)
+            rows.delete_rows(self.wb, sheet, at, n)          # refused (RowsInUse) when a formula reads only these rows
             self.moves.setdefault(sheet, []).append((at, -n))
-            self.added[sheet] = {r if r < at else r - n for r in self.added[sheet] if not at <= r < at + n}
+            self.added[sheet] = {r if r < at else r - n for r in self.added.get(sheet, set()) if not at <= r < at + n}
         elif kind == "fsa_line":
             self._add_fsa_line(sheet, op["before"], op["name"])
         elif kind == "insert_cols":
@@ -292,14 +300,12 @@ class Case:
                                       | set(range(at, at + n)))
         elif kind == "delete_cols":
             at, n = op["before"], op["count"]
-            if not set(range(at, at + n)) <= self.added_cols.get(sheet, set()):
-                raise EditRefused("Only columns you added can be deleted.")
             try:
                 rows.delete_columns(self.wb, sheet, at, n)
             except rows.RowsInUse as exc:
                 raise EditRefused("Another formula uses this column.") from exc
             self.col_moves.setdefault(sheet, []).append((at, -n))
-            self.added_cols[sheet] = {c if c < at else c - n for c in self.added_cols[sheet] if not at <= c < at + n}
+            self.added_cols[sheet] = {c if c < at else c - n for c in self.added_cols.get(sheet, set()) if not at <= c < at + n}
         return None
 
     def _insert(self, sheet: str, at: int, n: int) -> None:

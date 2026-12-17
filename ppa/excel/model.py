@@ -19,6 +19,7 @@ from ppa.excel import attrition_cr, links, look
 from ppa.excel.contributions import CellWrite, apply, excel_serial, pending_inputs
 from ppa.state import store
 from ppa.state.models import DealState
+from ppa.excel import cells
 
 
 def _parse_date(text: str) -> date | None:
@@ -47,26 +48,26 @@ def next_fiscal_year_end(valuation: date, mmdd: str) -> date | None:
 
 
 def header_writes(state: DealState) -> list[CellWrite]:
-    """Inputs_v2 C20, C21, C23, C24. Empty fields are left blank so they stay on the pending list."""
+    """The deal header cells (template_cells.yaml deal.*). Empty fields are left blank so they stay on the pending list."""
     deal = state.deal
     writes: list[CellWrite] = []
     if deal.acquirer:
-        writes.append(CellWrite("Inputs_v2", "C20", deal.acquirer, agent="deal", state_path="deal.acquirer"))
+        writes.append(CellWrite(*cells.ref("deal.acquirer"), deal.acquirer, agent="deal", state_path="deal.acquirer"))
     if deal.target:
-        writes.append(CellWrite("Inputs_v2", "C21", deal.target, agent="deal", state_path="deal.target"))
+        writes.append(CellWrite(*cells.ref("deal.target"), deal.target, agent="deal", state_path="deal.target"))
     from ppa.state.dates import effective_valuation_date
     date_text, provisional = effective_valuation_date(state)
     valuation = _parse_date(date_text or "")
     if valuation is not None:
         fmt = '"Not given: using "dd-mmm-yyyy' if provisional else "dd-mmm-yyyy"
         writes.append(CellWrite(
-            "Inputs_v2", "C23", excel_serial(valuation), number_format=fmt,
+            *cells.ref("deal.valuation_date"), excel_serial(valuation), number_format=fmt,
             agent="deal", state_path="deal.valuation_date"))
     if valuation is not None:
         nxt = next_fiscal_year_end(valuation, deal.fiscal_year_end or "03-31")
         if nxt is not None:
             writes.append(CellWrite(
-                "Inputs_v2", "C24", excel_serial(nxt), number_format="dd-mmm-yyyy",
+                *cells.ref("deal.next_year_end"), excel_serial(nxt), number_format="dd-mmm-yyyy",
                 agent="deal", state_path="deal.fiscal_year_end"))
     return writes
 
@@ -107,9 +108,9 @@ def _contribute(state: DealState, wb, rep: dict, template_path) -> None:
             if (sheet, cell) in written_keys:
                 continue
             agent = "customer_relationships" if sheet == "Attrition" else "data_entry"
-            if sheet == "Inputs_v2" and cell == "C143":
+            if (sheet, cell) == cells.ref("cr.base_year"):
                 agent, path = "customer_relationships", "intangibles.customer_relationships.base_year"
-            elif sheet == "Inputs_v2" and cell == "C148":
+            elif (sheet, cell) == cells.ref("cr.sga_not_required"):
                 agent, path = "customer_relationships", "intangibles.customer_relationships.sga_share"
             else:
                 path = ""

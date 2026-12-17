@@ -6,6 +6,9 @@ Blanks count as zero, which is how the sheet's arithmetic treats an empty input.
 from __future__ import annotations
 
 from typing import Any
+from openpyxl.utils import get_column_letter, range_boundaries
+
+from ppa.excel import cells
 
 YEAR_RULES = ("valuation_year", "valuation_year_plus_5", "average_next_5")
 
@@ -111,15 +114,22 @@ def chain(*, rf_pct: float, erp_pct: float, size: float, crp1: float, crp2: floa
 
 
 def asset_rates(result: dict[str, float], nwc_w: float, fa_w: float, premiums: list[float]) -> dict[str, float]:
-    """Inputs_v2!C67:C75. Premiums are D69:D75 in row order."""
+    """The asset rates block (Inputs_v2!C67:C75): NWC, fixed assets, then one row per premium in row order."""
     ke, kd_post, wacc = result["ke"], result["kd_post"], result["wacc"]
+    rows = _asset_rate_cells()
     out = {
-        "C67": kd_post * nwc_w + ke * (1.0 - nwc_w),
-        "C68": kd_post * fa_w + ke * (1.0 - fa_w),
+        rows[0]: kd_post * nwc_w + ke * (1.0 - nwc_w),
+        rows[1]: kd_post * fa_w + ke * (1.0 - fa_w),
     }
-    for cell, premium in zip(("C69", "C70", "C71", "C72", "C73", "C74", "C75"), premiums):
+    for cell, premium in zip(rows[2:], premiums):
         out[cell] = wacc + premium
     return out
+
+
+def _asset_rate_cells() -> list[str]:
+    _, block = cells.ref("wacc.asset_rates")
+    col, first, _, last = range_boundaries(block)
+    return [f"{get_column_letter(col)}{r}" for r in range(first, last + 1)]
 
 
 def _num(node: Any) -> float:
@@ -168,17 +178,10 @@ def inputs_from_state(state) -> dict[str, float]:
     }
 
 
-READBACK_TO_CHAIN = {
-    "WACC_US!C14": "relevered",
-    "WACC_US!C17": "base_ke",
-    "WACC_US!C19": "crp",
-    "WACC_US!C21": "irp",
-    "WACC_US!C22": "ke",
-    "WACC_US!C24": "kd",
-    "WACC_US!C27": "kd_post",
-    "WACC_US!C29": "wacc",
-    "WACC_US!L28": "growth",
-}
+READBACK_TO_CHAIN = {"!".join(cells.ref(name)): key for name, key in (
+    ("wacc_us.relevered_beta", "relevered"), ("wacc_us.base_ke", "base_ke"), ("wacc_us.crp", "crp"),
+    ("wacc_us.irp", "irp"), ("wacc_us.ke", "ke"), ("wacc_us.kd", "kd"), ("wacc_us.kd_post_tax", "kd_post"),
+    ("wacc_us.wacc", "wacc"), ("wacc_us.long_term_growth", "growth"))}
 
 
 def compare_readback(state, readback: dict) -> list[dict]:
@@ -201,8 +204,9 @@ def compare_readback(state, readback: dict) -> list[dict]:
             continue
         if abs(float(got) - result[key]) > 1e-9:
             failed.append(f"{cell} template {got} python {result[key]}")
-    for row, cell in enumerate(("C67", "C68", "C69", "C70", "C71", "C72", "C73", "C74", "C75"), start=67):
-        key = f"Inputs_v2!{cell}"
+    rates_sheet = cells.sheet("wacc.asset_rates")
+    for cell in _asset_rate_cells():
+        key = f"{rates_sheet}!{cell}"
         got = readback.get(key)
         if isinstance(got, dict) or got is None:
             reported.append(key)

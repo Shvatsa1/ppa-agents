@@ -15,6 +15,7 @@ from ppa.agents.consideration_fv.parsing import (
 from ppa.excel.contributions import excel_serial
 from ppa.intake import units
 from ppa.state.models import Question, SourceRef
+from ppa.excel import cells as tc
 
 AGENT = "consideration_fv"
 
@@ -24,10 +25,12 @@ _ESTIMATE = re.compile(r"\b(estimate|estimated|expected|target|peg|normalised|no
 _PAYABLE = re.compile(r"\bpayable\b", re.I)
 _RECEIVABLE = re.compile(r"\breceivable\b", re.I)
 
-HOLD_AMOUNT = (("Inputs_v2", "C158"), ("Inputs_v2", "C159"))
-HOLD_DATE = (("Consideration", "C51"), ("Consideration", "C52"))
-HOLD_FACTOR = (("Consideration", "F51"), ("Consideration", "F52"))
-OTHER_CLOSING = (("Inputs_v2", "C81"), ("Inputs_v2", "C82"))
+HOLD_AMOUNT = (tc.ref("cfv.holdback1"), tc.ref("cfv.holdback2"))
+HOLD_DATE = (tc.ref("cfv.holdback1_date"), tc.ref("cfv.holdback2_date"))
+HOLD_FACTOR = (tc.ref("cfv.holdback1_factor"), tc.ref("cfv.holdback2_factor"))
+OTHER_CLOSING = (tc.ref("cfv.other_closing1"), tc.ref("cfv.other_closing2"))
+UPFRONT = tc.ref("cfv.upfront")
+CLOSING_DATE = tc.ref("cfv.closing_date")
 
 DATE_FORMAT = "dd-mmm-yyyy"
 AMOUNT_FORMAT = "#,##0.00"
@@ -182,13 +185,13 @@ def build_part_a(state, kd_rates: list[float | None], rf_rates: list[float | Non
         rows.extend(priced)
         questions.extend(_price_question_if_needed(state, base))
         if answer(state, f"{AGENT}:price_at_closing") and not any(
-                r["cell"] == "C50" for r in priced):
+                (r["sheet"], r["cell"]) == CLOSING_DATE for r in priced):
             questions.append(Question(
                 id=f"{AGENT}:price_date", agent=AGENT, field_path="consideration.closing_date",
                 blocking=True,
                 text="Closing date for the price paid at closing. Enter it as YYYY-MM-DD."))
         pieces = {}
-        upfront = next((r for r in priced if r["cell"] == "C157"), None)
+        upfront = next((r for r in priced if (r["sheet"], r["cell"]) == UPFRONT), None)
         if upfront and upfront["value"]["value"] is not None:
             pieces["upfront"] = upfront["value"]["value"]
         return _pack(rows, questions, notes, acquirer_kd, basis, pieces)
@@ -301,7 +304,7 @@ def build_part_a(state, kd_rates: list[float | None], rf_rates: list[float | Non
         conf = "high"
         status = "overridden" if any(e["status"] == "overridden" for e in cash_vals) else "filled"
         rows.append(_cell(
-            "consideration.items[cash_at_close]", "Inputs_v2", "C157",
+            "consideration.items[cash_at_close]", *UPFRONT,
             _val(total_cash, status=status, set_by=AGENT if status == "filled" else "user:analyst",
                  unit=base, sources=cash_src, confidence=conf,
                  reasoning="Python sum of cash at close: " + " + ".join(
@@ -463,13 +466,13 @@ def _write_deferred(entries, valuation, rates, basis, day_count, rows, pieces, n
     status = "overridden" if any(e["status"] == "overridden" for e in dated) else "filled"
     set_by = "user:analyst" if status == "overridden" else AGENT
     rows.append(_cell(
-        dated[0]["ref"] + ".date", "Consideration", "D25",
+        dated[0]["ref"] + ".date", *tc.ref("cfv.deferred_date"),
         _val(excel_serial(earliest), status=status, set_by=set_by,
              reasoning=f"Deferred payment date {earliest.isoformat()}.",
              sources=sources, confidence="high"),
         DATE_FORMAT))
     rows.append(_cell(
-        "+".join(e["ref"] for e in dated), "Consideration", "H25",
+        "+".join(e["ref"] for e in dated), *tc.ref("cfv.deferred_pv"),
         _val(round(pv, 6), status="filled", set_by=AGENT, unit=dated[0]["unit"],
              reasoning="Present value of deferred consideration: " + "; ".join(reasons),
              sources=sources, confidence="high"),
@@ -544,13 +547,13 @@ def _price_from_answer(state, base: str) -> list[dict]:
     if amount is None:
         return rows
     rows.append(_cell(
-        "price_at_closing", "Inputs_v2", "C157",
+        "price_at_closing", *UPFRONT,
         _val(amount, status="overridden", set_by="user:analyst", unit=base,
              reasoning=f"Price paid at closing, from the answer: {text}"),
         AMOUNT_FORMAT))
     if closing is not None:
         rows.append(_cell(
-            "price_at_closing.date", "Consideration", "C50",
+            "price_at_closing.date", *CLOSING_DATE,
             _val(excel_serial(closing), status="overridden", set_by="user:analyst",
                  reasoning=f"Closing date {closing.isoformat()}, from the answer: {text}"),
             DATE_FORMAT))
@@ -558,7 +561,7 @@ def _price_from_answer(state, base: str) -> list[dict]:
 
 
 def _closing_date(state, rows, questions, notes):
-    if any(r["sheet"] == "Consideration" and r["cell"] == "C50" for r in rows):
+    if any((r["sheet"], r["cell"]) == CLOSING_DATE for r in rows):
         return
     closing = state.consideration.closing_date
     when = _as_date(_g(closing, "value"))
@@ -584,13 +587,13 @@ def _closing_date(state, rows, questions, notes):
             return
         when = parsed
         rows.append(_cell(
-            "consideration.closing_date", "Consideration", "C50",
+            "consideration.closing_date", *CLOSING_DATE,
             _val(excel_serial(when), status="overridden", set_by="user:analyst",
                  reasoning=f"Closing date {when.isoformat()}, from the answer."),
             DATE_FORMAT))
         return
     rows.append(_cell(
-        "consideration.closing_date", "Consideration", "C50",
+        "consideration.closing_date", *CLOSING_DATE,
         _val(excel_serial(when), status="filled", set_by=AGENT,
              sources=_sources(closing), reasoning=f"Closing date {when.isoformat()}."),
         DATE_FORMAT))
@@ -629,7 +632,7 @@ def _working_capital(state, base, currency, questions, notes) -> list[dict]:
         if amount is None:
             return []
         return [_cell(
-            "working_capital_trueup", "Inputs_v2", "C85",
+            "working_capital_trueup", *tc.ref("cfv.wc_trueup"),
             _val(amount, status="overridden", set_by="user:analyst", unit=base,
                  reasoning=f"Final working-capital true-up from the answer: {ans}. "
                            "Shown at Consideration!H17, outside the total H36."),
@@ -639,7 +642,7 @@ def _working_capital(state, base, currency, questions, notes) -> list[dict]:
         if _PAYABLE.search(blob) and not _RECEIVABLE.search(blob) and amount > 0:
             amount = -amount
         return [_cell(
-            "working_capital_trueup", "Inputs_v2", "C85",
+            "working_capital_trueup", *tc.ref("cfv.wc_trueup"),
             _val(round(amount, 6), status="filled", set_by=AGENT, unit=base,
                  reasoning="Final working-capital true-up stated in the agreement. "
                            "Shown at Consideration!H17, outside the total H36."),

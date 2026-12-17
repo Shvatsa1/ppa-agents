@@ -16,6 +16,7 @@ from ppa.config import flag
 from ppa.intake import doc_text, units
 from ppa.llm.provider import LLMRequest
 from ppa.state.models import Question
+from ppa.excel import cells
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 _CONFIRM = "Use the projected exceptional items"
@@ -439,8 +440,9 @@ def _irr(state, ctx, payload):
         pending = _irr_payload_pending([f"the model could not be assembled ({type(exc).__name__})"])
         return pending, [], [f"The model could not be assembled ({type(exc).__name__})."], None
     if locked is not None:
-        if "Inputs_v2" in book.sheetnames:
-            book["Inputs_v2"]["C118"].value = locked
+        irr_sheet, irr_cell = cells.ref("dcf.irr")
+        if irr_sheet in book.sheetnames:
+            book[irr_sheet][irr_cell].value = locked
         return state.dcf.get("irr"), [], ["The IRR already in the model was kept."], book
     from ppa.excel.solve import solve_irr
     save = ctx.outputs.path("model.xlsx") if (ctx.options or {}).get("assembled_wb") is None else (ctx.options or {}).get("goal_seek_path")
@@ -499,9 +501,10 @@ def _range_question(solved) -> Question:
 
 def _irr_payload(solved) -> dict:
     if solved.status == "solved" and solved.value is not None:
-        value = _val(solved.value, "filled", "solved so that DCF!L73 = 0", sources=[
-            {"file": "model.xlsx", "sheet": "DCF", "cell": "L73"},
-            {"file": "model.xlsx", "sheet": "Inputs_v2", "cell": "C118"},
+        gap, irr = cells.ref("dcf.irr_gap"), cells.ref("dcf.irr")
+        value = _val(solved.value, "filled", f"solved so that {gap[0]}!{gap[1]} = 0", sources=[
+            {"file": "model.xlsx", "sheet": gap[0], "cell": gap[1]},
+            {"file": "model.xlsx", "sheet": irr[0], "cell": irr[1]},
         ])
     else:
         value = _val(None, "pending", "; ".join(solved.notes) or "The IRR was not solved.")
@@ -526,7 +529,7 @@ def _prepare_workbook(state, ctx, payload):
     else:
         book = _open_assembled(preview, ctx)
     for write in model_writes(preview):
-        if (write.sheet, write.cell) == ("Inputs_v2", "C118"):
+        if (write.sheet, write.cell) == cells.ref("dcf.irr"):
             continue
         if write.sheet in book.sheetnames:
             book[write.sheet][write.cell].value = write.value
@@ -545,11 +548,11 @@ def _readback(book, solved_rate):
     from ppa.excel.calc import Calc, Unsupported, XlError
     from openpyxl.utils import coordinate_to_tuple
     calc = Calc(book)
-    cells = (("c61", "DCF", "C61"), ("c62", "DCF", "C62"), ("c63", "DCF", "C63"),
-             ("c70", "DCF", "C70"), ("c74", "DCF", "C74"),
-             ("wacc", "WACC_US", "C29"), ("wara", "WARA", "F20"))
+    read = [(key, *cells.ref(name)) for key, name in (
+        ("c61", "dcf.discounted_cash_flows"), ("c62", "dcf.pv_terminal_value"), ("c63", "dcf.gross_enterprise_value"),
+        ("c70", "dcf.fair_equity_value"), ("c74", "dcf.irr_shown"), ("wacc", "wacc_us.wacc"), ("wara", "wara.total"))]
     out = {}
-    for key, sheet, cell in cells:
+    for key, sheet, cell in read:
         out[key] = None
         if sheet not in book.sheetnames:
             continue
@@ -588,7 +591,7 @@ def _pending_links(state, ctx, payload):
         pending = pending_inputs(template, written)
         if "Summary" not in template.sheetnames:
             return [], ""
-        found, truncated = precedent_report(template, "Summary", "E37")
+        found, truncated = precedent_report(template, *cells.ref("summary.goodwill"))
         grouped = group_pending(pending, found)
     finally:
         template.close()

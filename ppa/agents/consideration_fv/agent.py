@@ -17,10 +17,12 @@ from ppa.agents.consideration_fv.part_a import (
 )
 from ppa.agents.consideration_fv.part_b import build_part_b
 from ppa.state.models import DealState, Question
+from ppa.excel import cells as tc
 
 # Consideration!H36 = H11:H16 + H24:H28 + H31:H34. H17 (working-capital true-up) is outside it.
-_EARN_H = ("H24", "H25", "H26", "H27", "H28", "H31", "H32", "H33", "H34")
-_KD_CELLS = ("C163", "C164", "C165")
+_EARN_H = tuple(tc.cell(f"cfv.{n}_pv") for n in ("g1_y1", "deferred", "g1_y2", "g1_y3", "g1_catch_up",
+                                                  "g2_y1", "g2_y2", "g2_y3", "g2_catch_up"))
+_KD_CELLS = tuple(tc.cell(f"cfv.kd_tenor{i}") for i in (1, 2, 3))
 
 
 class ConsiderationFvAgent(Agent):
@@ -147,13 +149,13 @@ def _h36(rows: list[dict]) -> float:
     def n(sheet, cell, default=None):
         return got.get((sheet, cell), default)
 
-    total = float(n("Inputs_v2", "C157") or 0.0)
-    for amount, factor in (("C158", "F51"), ("C159", "F52")):
-        amt = n("Inputs_v2", amount)
+    total = float(n(*tc.ref("cfv.upfront")) or 0.0)
+    for i in (1, 2):
+        amt = n(*tc.ref(f"cfv.holdback{i}"))
         if amt is not None:
-            total += float(amt) * float(n("Consideration", factor, 1.0))
-    for cell in ("C81", "C82"):
-        amt = n("Inputs_v2", cell)
+            total += float(amt) * float(n(*tc.ref(f"cfv.holdback{i}_factor"), 1.0))
+    for name in ("cfv.other_closing1", "cfv.other_closing2"):
+        amt = n(*tc.ref(name))
         if amt is not None:
             total += float(amt)
     for cell in _EARN_H:

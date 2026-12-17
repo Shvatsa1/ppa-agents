@@ -6,8 +6,13 @@ same walk aimed at one target cell: which of its input cells are still blank. A 
 """
 from __future__ import annotations
 
-# Inputs_v2 shows these from GT's supporting WACC tab, which is blank in the template: the same lines of WACC_US
-WACC_LINES = {"C16": "C16", "C18": "C18", "C19": "C19", "C22": "C22", "C24": "C24", "C26": "C27"}
+from ppa.excel import cells
+
+# Inputs_v2 shows these from GT's supporting WACC tab, which is blank in the template: the same lines of WACC_US.
+# Keys are WACC tab cells (laid out as WACC_US); values are the WACC_US lines in template_cells.yaml.
+WACC_LINES = {k: cells.cell(v) for k, v in {
+    "C16": "wacc_us.erp", "C18": "wacc_us.csrp", "C19": "wacc_us.crp", "C22": "wacc_us.ke",
+    "C24": "wacc_us.kd", "C26": "wacc_us.kd_post_tax"}.items()}
 
 
 def read_wacc_us(wb) -> None:

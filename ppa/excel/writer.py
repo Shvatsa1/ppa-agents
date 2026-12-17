@@ -32,6 +32,7 @@ from ppa.excel import client_sheets
 from ppa.intake import fsa, mapper, units
 from ppa.intake.periods import parse_period
 from ppa.state.models import DealState
+from ppa.excel import cells as _cells_map
 
 NUM_FMT = '#,##0.0;(#,##0.0);"-"'
 HEAD_FILL = PatternFill("solid", fgColor="000000")
@@ -223,15 +224,15 @@ def build_default_template(path: Path, periods: list[str], target: str, unit: st
         heads = [_fy_text(p, stmt) for p in actual] + extra + [_fy_text(p, stmt) for p in proj]
         col_of = {p: 3 + i for i, p in enumerate(actual)}
         col_of.update({p: 3 + len(actual) + len(extra) + i for i, p in enumerate(proj)})
-        ws.cell(row=10, column=2, value="Profit & Loss" if stmt == "pnl" else "Balance Sheet")
+        ws.cell(row=FSA_HEAD, column=2, value="Profit & Loss" if stmt == "pnl" else "Balance Sheet")
         for j, h in enumerate(heads):
-            ws.cell(row=10, column=3 + j, value=h)
+            ws.cell(row=FSA_HEAD, column=3 + j, value=h)
         last = 2 + len(heads)
         for c in range(2, last + 1):
-            cell = ws.cell(row=10, column=c)
+            cell = ws.cell(row=FSA_HEAD, column=c)
             cell.fill, cell.font = BAND_FILL, HEAD_FONT
             cell.alignment = Alignment(horizontal="center" if c > 2 else "left", vertical="center", wrap_text=True)
-        ws.row_dimensions[10].height = 28
+        ws.row_dimensions[FSA_HEAD].height = 28
         for name, cols in (("Actual", [col_of[p] for p in actual]), ("Projected", [col_of[p] for p in proj])):
             if cols:
                 ws.cell(row=9, column=cols[0], value=name).font = Font(bold=True, italic=True)
@@ -274,7 +275,7 @@ def build_default_template(path: Path, periods: list[str], target: str, unit: st
         ws.column_dimensions["B"].width = 46
         for c in range(3, last + 1):
             ws.column_dimensions[get_column_letter(c)].width = 11
-        ws.freeze_panes = "C11"
+        ws.freeze_panes = f"C{FSA_HEAD + 1}"
     wb.save(path)
     return path
 
@@ -283,6 +284,7 @@ def build_default_template(path: Path, periods: list[str], target: str, unit: st
 MASTER_SHEET = "Master Data"
 MASTER_FIRST_ROW = 7
 MASTER_LAST_ROW = 2000
+FSA_HEAD = _cells_map.row("fsa.header")              # GT's FSA period header row
 FACE_TOTAL = "Face total"       # a face line broken down by its note: the FSA sheets add up the note lines, not this          # SUMIFS ranges stop here
 _YEAR_CHAIN = re.compile(r"^=\s*\$?([A-Z]{1,3})\$?(\d+)\s*\+\s*1\s*$")
 
@@ -885,11 +887,11 @@ def _write_tallies(state, wb, clients, periods, report, closing_key=None):
             check_row = last_used + 1
             ws.cell(check_row, 2, row_label)
         for p in periods:
-            pcol = _period_columns(ws, 10, [x for x in periods if not str(x).startswith("I:")], [], report).get(p)
+            pcol = _period_columns(ws, FSA_HEAD, [x for x in periods if not str(x).startswith("I:")], [], report).get(p)
             if stmt == "bs" and p == closing_key:
                 pcol = next((c for c in range(2, min(ws.max_column, 80) + 1)
-                             if isinstance(ws.cell(10, c).value, str)
-                             and re.search(r"\b(ytd\s+bs|ytd.*period)\b", ws.cell(10, c).value, re.I)), None)
+                             if isinstance(ws.cell(FSA_HEAD, c).value, str)
+                             and re.search(r"\b(ytd\s+bs|ytd.*period)\b", ws.cell(FSA_HEAD, c).value, re.I)), None)
             client = _client_total(fin.master_rows or [], client_key, p)
             if client is None or not fsa_row or not pcol or not check_row:
                 results.append({"check": key, "period": p, "fsa": None, "client": None, "diff": None,

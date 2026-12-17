@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import hashlib
 
-from openpyxl.utils import coordinate_to_tuple
+from openpyxl.utils import coordinate_to_tuple, get_column_letter
 
+from ppa.excel import cells
 from ppa.excel.ownership import OWNERSHIP, VARIABLE
 from ppa.workbook import store
 from ppa.workbook.session import FSA, MASTER, Case, is_client
@@ -58,8 +59,10 @@ def _sheet_hash(ws) -> str:
 
 
 def _typed(case: Case) -> set[str]:
+    """Cells typed by a person, at their address in GT's template (the list below is keyed that way)."""
     done, _ = store.effective(case.records)
-    return {f"{op.get('sheet')}!{op.get('cell')}" for op in done if op.get("type") == "set" and op.get("cell")}
+    return {f"{op.get('sheet')}!{case.in_template.get(op['id'], op.get('cell'))}" for op in done
+            if op.get("type") == "set" and op.get("cell") and case.in_template.get(op["id"], op.get("cell"))}
 
 
 def items(case: Case) -> list[dict]:
@@ -73,7 +76,10 @@ def items(case: Case) -> list[dict]:
         if (sheet, cell) in VARIABLE or owner in SKIP_OWNERS or sheet not in names or sheet in FSA or sheet == MASTER:
             continue
         ws = case.wb[sheet]
-        row, col = coordinate_to_tuple(cell)
+        try:
+            row, col = cells.at(sheet, cell, case)       # GT's address, moved by the analyst's inserts
+        except cells.Gone:
+            continue
         here = ws._cells.get((row, col))
         value = here.value if here is not None else None
         if isinstance(value, str) and value.startswith("="):
@@ -83,7 +89,7 @@ def items(case: Case) -> list[dict]:
         documented = bool(src) or owner in DOCUMENTED_OWNERS
         held = kept.get(key)
         mine = key in typed
-        out.append({"key": key, "sheet": sheet, "cell": cell, "label": _label(ws, row, col) or key, "value": _shown(value),
+        out.append({"key": key, "sheet": sheet, "cell": f"{get_column_letter(col)}{row}", "label": _label(ws, row, col) or key, "value": _shown(value),
                     "kind": "documented" if documented else "heuristic", "agent": owner,
                     "source": [{"file": s.get("file"), "page": s.get("page"), "quote": s.get("quote")} for s in src[:2]
                                if isinstance(s, dict)],
@@ -113,7 +119,7 @@ def confirm(case: Case, key: str, user: str, undo: bool = False) -> None:
         if cell == "*":
             v = _sheet_hash(ws)
         else:
-            here = ws._cells.get(coordinate_to_tuple(cell))
+            here = ws._cells.get(cells.at(sheet, cell, case))      # the key holds GT's address
             v = repr(_shown(here.value if here is not None else None))
         kept[key] = {"v": v, "user": user, "at": store.now()}
     store.write(case.deal_id, "confirmed.json", kept)

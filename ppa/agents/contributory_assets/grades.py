@@ -17,13 +17,18 @@ A blank or zero headcount is the template's #DIV/0!.
 """
 from __future__ import annotations
 
+from openpyxl.utils import range_boundaries
+
+from ppa.excel import cells
+
 GRADE_IDS = (1, 2, 3, 4)
-APPENDIX_ROW = {1: 5, 2: 8, 3: 11, 4: 14}
-PARAM_START = {1: 95, 2: 99, 3: 103, 4: 107}   # Inputs_v2 productivity row; the next three follow
+APPENDIX_ROW = dict(zip(GRADE_IDS, cells.block_rows("appendix2.grades")))           # 5, 8, 11, 14
 PARAM_KEYS = ("productivity", "months_to_full", "training_months", "recruiting_months")
+_PARAM_FIRST = range_boundaries(cells.cell("ca.workforce_inputs"))[1]
+PARAM_START = {g: _PARAM_FIRST + len(PARAM_KEYS) * (g - 1) for g in GRADE_IDS}       # Inputs_v2 productivity row
 
 # Contributory Assets rows the spec asks to read back. Columns C-I are the ones with formulas.
-READBACK_ROWS = (13, 15, 19, 21, 26, 27)
+READBACK_ROWS = tuple(cells.block_rows("ca.readback"))
 
 
 def grade_cost(headcount: float | None, total_pay: float | None,

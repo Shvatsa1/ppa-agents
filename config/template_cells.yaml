@@ -1,0 +1,218 @@
+# Every cell, block and anchor row of GT's model template that the code reads or writes, by name.
+#
+# Addresses are in GT's template as shipped (templates/GT_PPA_Model_Template.xlsx). GT's template itself is
+# not changed: no named ranges are added to it, and nothing is found by its labels. When GT moves a cell,
+# change the address here, in local/template_cells.yaml on the laptop.
+#
+# A case whose analyst inserted or deleted rows or columns reaches these through ppa/excel/cells.py, which
+# moves each address by the case's recorded edits. A cell whose row or column was deleted is never written.
+#
+# owners: which agent may write each cell (a cell has one owner).
+#   cells     single inputs; each must be blank or a value in the template, never a formula
+#   fixed     blocks of such inputs (a block's `rows` limits it to those rows)
+#   ranges    blocks where only the template's non-formula cells are owned
+#   variable  tables an agent fills whole; left out of the cell-by-cell pending list
+
+cells:
+  # Deal header (the builder, no agent)
+  deal.acquirer:                 {sheet: Inputs_v2, cell: C20}
+  deal.target:                   {sheet: Inputs_v2, cell: C21}
+  deal.valuation_date:           {sheet: Inputs_v2, cell: C23}
+  deal.next_year_end:            {sheet: Inputs_v2, cell: C24}
+
+  # DCF
+  dcf.tax_rate:                  {sheet: Inputs_v2, cell: C55}
+  dcf.irr:                       {sheet: Inputs_v2, cell: C118}
+  dcf.opening_tax_loss:          {sheet: DCF, cell: C93}
+  dcf.long_term_growth:          {sheet: DCF, cell: C51}
+  dcf.discounted_cash_flows:     {sheet: DCF, cell: C61}
+  dcf.pv_terminal_value:         {sheet: DCF, cell: C62}
+  dcf.gross_enterprise_value:    {sheet: DCF, cell: C63}
+  dcf.fair_equity_value:         {sheet: DCF, cell: C70}
+  dcf.consideration_paid:        {sheet: DCF, cell: C73}
+  dcf.irr_shown:                 {sheet: DCF, cell: C74}
+  dcf.irr_gap:                   {sheet: DCF, cell: L73}
+  summary.goodwill:              {sheet: Summary, cell: E37}
+  wara.total:                    {sheet: WARA, cell: F20}
+
+  # Cost of capital
+  wacc.rf:                       {sheet: Rf_US, cell: K16680}
+  wacc.rf_tenor1:                {sheet: Rf_US, cell: G16693}
+  wacc.rf_tenor2:                {sheet: Rf_US, cell: G16694}
+  wacc.rf_tenor3:                {sheet: Rf_US, cell: G16695}
+  wacc.erp:                      {sheet: ERP, cell: D9}
+  wacc.size_premium:             {sheet: Size Premium, cell: T11}
+  wacc.crp_currency1:            {sheet: CRP, cell: F159}
+  wacc.crp_currency2:            {sheet: CRP, cell: F72}
+  wacc.irp_currency1:            {sheet: IRP, cell: DL189}
+  wacc.irp_currency2:            {sheet: IRP, cell: DK3996}
+  wacc.kd_addon:                 {sheet: WACC_US, cell: K5}
+  wacc.billing_geo1:             {sheet: WACC_US, cell: K18}
+  wacc.billing_geo2:             {sheet: WACC_US, cell: K19}
+  wacc.csrp:                     {sheet: Inputs_v2, cell: C113}
+  wacc.billing_share1:           {sheet: Inputs_v2, cell: C114}
+  wacc.billing_share2:           {sheet: Inputs_v2, cell: C115}
+  wacc.nwc_debt_weight:          {sheet: Inputs_v2, cell: D67}
+  wacc.fixed_assets_debt_weight: {sheet: Inputs_v2, cell: D68}
+  # WACC_US results read back
+  wacc_us.relevered_beta:        {sheet: WACC_US, cell: C14}
+  wacc_us.erp:                   {sheet: WACC_US, cell: C16}
+  wacc_us.base_ke:               {sheet: WACC_US, cell: C17}
+  wacc_us.csrp:                  {sheet: WACC_US, cell: C18}
+  wacc_us.crp:                   {sheet: WACC_US, cell: C19}
+  wacc_us.irp:                   {sheet: WACC_US, cell: C21}
+  wacc_us.ke:                    {sheet: WACC_US, cell: C22}
+  wacc_us.kd:                    {sheet: WACC_US, cell: C24}
+  wacc_us.tax:                   {sheet: WACC_US, cell: C26}
+  wacc_us.kd_post_tax:           {sheet: WACC_US, cell: C27}
+  wacc_us.wacc:                  {sheet: WACC_US, cell: C29}
+  wacc_us.long_term_growth:      {sheet: WACC_US, cell: L28}
+
+  # Comparables
+  ciq.de:                        {sheet: CIQ, cell: CJ19}
+  ciq.beta:                      {sheet: CIQ, cell: CK19}
+  ciq.anchor:                    {sheet: CIQ, cell: A3}
+
+  # Customer relationships
+  cr.base_year:                  {sheet: Inputs_v2, cell: C143}
+  cr.lost_threshold:             {sheet: Inputs_v2, cell: C144}
+  cr.attrition_override:         {sheet: Inputs_v2, cell: C145}
+  cr.sga_not_required:           {sheet: Inputs_v2, cell: C148}
+  cr.new_customer_share:         {sheet: Inputs_v2, cell: C149}
+  cr.renewal_probability:        {sheet: Inputs_v2, cell: C150}
+  cr.existing_growth:            {sheet: Inputs_v2, cell: C151}
+
+  # Customer contracts
+  order_book.total:              {sheet: Order book details, cell: B32}
+  order_book.anchor:             {sheet: Order book details, cell: D5}
+
+  # Assembled workforce, read back
+  workforce.headcount:           {sheet: Workforce, cell: C14}
+  workforce.total:               {sheet: Workforce, cell: J14}
+  workforce.value_mn:            {sheet: Workforce, cell: J18}
+
+  # Consideration at fair value
+  cfv.other_closing1:            {sheet: Inputs_v2, cell: C81}
+  cfv.other_closing2:            {sheet: Inputs_v2, cell: C82}
+  cfv.wc_trueup:                 {sheet: Inputs_v2, cell: C85}
+  cfv.fixed_cost_share:          {sheet: Inputs_v2, cell: C125}
+  cfv.target_revenue1:           {sheet: Inputs_v2, cell: C128}
+  cfv.target_revenue2:           {sheet: Inputs_v2, cell: C129}
+  cfv.target_revenue3:           {sheet: Inputs_v2, cell: C130}
+  cfv.target_ebitda1:            {sheet: Inputs_v2, cell: C131}
+  cfv.target_ebitda2:            {sheet: Inputs_v2, cell: C132}
+  cfv.target_ebitda3:            {sheet: Inputs_v2, cell: C133}
+  cfv.max_amount1:               {sheet: Inputs_v2, cell: C134}
+  cfv.max_amount2:               {sheet: Inputs_v2, cell: C135}
+  cfv.upfront:                   {sheet: Inputs_v2, cell: C157}
+  cfv.holdback1:                 {sheet: Inputs_v2, cell: C158}
+  cfv.holdback2:                 {sheet: Inputs_v2, cell: C159}
+  cfv.kd_tenor1:                 {sheet: Inputs_v2, cell: C163}
+  cfv.kd_tenor2:                 {sheet: Inputs_v2, cell: C164}
+  cfv.kd_tenor3:                 {sheet: Inputs_v2, cell: C165}
+  cfv.closing_date:              {sheet: Consideration, cell: C50}
+  cfv.holdback1_date:            {sheet: Consideration, cell: C51}
+  cfv.holdback2_date:            {sheet: Consideration, cell: C52}
+  cfv.holdback1_factor:          {sheet: Consideration, cell: F51}
+  cfv.holdback2_factor:          {sheet: Consideration, cell: F52}
+  cfv.deferred_date:             {sheet: Consideration, cell: D25}
+  cfv.deferred_pv:               {sheet: Consideration, cell: H25}
+  cfv.g1_y1_date:                {sheet: Consideration, cell: D24}
+  cfv.g1_y1_pv:                  {sheet: Consideration, cell: H24}
+  cfv.g1_y2_date:                {sheet: Consideration, cell: D26}
+  cfv.g1_y2_pv:                  {sheet: Consideration, cell: H26}
+  cfv.g1_y3_date:                {sheet: Consideration, cell: D27}
+  cfv.g1_y3_pv:                  {sheet: Consideration, cell: H27}
+  cfv.g1_catch_up_date:          {sheet: Consideration, cell: D28}
+  cfv.g1_catch_up_pv:            {sheet: Consideration, cell: H28}
+  cfv.g2_y1_date:                {sheet: Consideration, cell: D31}
+  cfv.g2_y1_pv:                  {sheet: Consideration, cell: H31}
+  cfv.g2_y2_date:                {sheet: Consideration, cell: D32}
+  cfv.g2_y2_pv:                  {sheet: Consideration, cell: H32}
+  cfv.g2_y3_date:                {sheet: Consideration, cell: D33}
+  cfv.g2_y3_pv:                  {sheet: Consideration, cell: H33}
+  cfv.g2_catch_up_date:          {sheet: Consideration, cell: D34}
+  cfv.g2_catch_up_pv:            {sheet: Consideration, cell: H34}
+  cfv.total_consideration:       {sheet: Consideration, cell: H36}
+  cfv.period_end1:               {sheet: Operational Leverage, cell: F7}
+  cfv.period_end2:               {sheet: Operational Leverage, cell: G7}
+  cfv.period_end3:               {sheet: Operational Leverage, cell: H7}
+  cfv.revenue1:                  {sheet: Operational Leverage, cell: F10}
+  cfv.revenue2:                  {sheet: Operational Leverage, cell: G10}
+  cfv.revenue3:                  {sheet: Operational Leverage, cell: H10}
+  cfv.ebitda1:                   {sheet: Operational Leverage, cell: F18}
+  cfv.ebitda2:                   {sheet: Operational Leverage, cell: G18}
+  cfv.ebitda3:                   {sheet: Operational Leverage, cell: H18}
+  cfv.pv_fixed:                  {sheet: Operational Leverage, cell: H28}
+  cfv.pv_ebitda:                 {sheet: Operational Leverage, cell: H29}
+  earnout.kd1:                   {sheet: Earnout, cell: D12}
+  earnout.kd2:                   {sheet: Earnout, cell: E12}
+  earnout.kd3:                   {sheet: Earnout, cell: F12}
+  earnout.k_revenue1:            {sheet: Earnout, cell: D14}
+  earnout.k_revenue2:            {sheet: Earnout, cell: E14}
+  earnout.k_revenue3:            {sheet: Earnout, cell: F14}
+  earnout.k_ebitda1:             {sheet: Earnout, cell: D15}
+  earnout.k_ebitda2:             {sheet: Earnout, cell: E15}
+  earnout.k_ebitda3:             {sheet: Earnout, cell: F15}
+  earnout.rf1:                   {sheet: Earnout, cell: D18}
+  earnout.rf2:                   {sheet: Earnout, cell: E18}
+  earnout.rf3:                   {sheet: Earnout, cell: F18}
+
+blocks:
+  dcf.adjustments:               {sheet: DCF, range: "D19:J35", rows: [19, 21, 23, 25, 27, 29, 31, 33, 35]}
+  wacc.geography_table:          {sheet: WACC_US, range: "J34:M36"}
+  wacc.debt_weights:             {sheet: Inputs_v2, range: "D67:D75"}   # D67 NWC, D68 fixed assets, D69:D75 premiums
+  wacc.asset_rates:              {sheet: Inputs_v2, range: "C67:C75"}   # the rate each asset class earns
+  ca.workforce_inputs:           {sheet: Inputs_v2, range: "C95:C110"}   # four rows a grade, grade 1 first
+  ca.readback:                   {sheet: Contributory Assets, range: "C13:I27", rows: [13, 15, 19, 21, 26, 27]}
+  cfv.earnout_targets:           {sheet: Inputs_v2, range: "C128:C135"}
+  appendix2.grades:              {sheet: Appendix 2, range: "B5:D14", rows: [5, 8, 11, 14]}   # one grade a row
+  ciq.peers:                     {sheet: CIQ, range: "A3:M200"}
+  order_book.table:              {sheet: Order book details, range: "D5:I200"}
+  attrition.names:               {sheet: Attrition, range: "B11:C210"}
+  attrition.revenue:             {sheet: Attrition, range: "E11:L210"}
+  fsa_pl.statement:              {sheet: FSA-PL, range: "C1:S150"}       # periods run C to S
+  fsa_bs.statement:              {sheet: FSA -BS, range: "C1:S150"}
+
+rows:
+  attrition.header:              {sheet: Attrition, row: 10}
+  attrition.first_customer:      {sheet: Attrition, row: 11}
+  fsa.header:                    {sheet: FSA-PL, row: 10}
+  fsa.first_line:                {sheet: FSA-PL, row: 11}
+
+owners:
+  deal:
+    cells: [deal.acquirer, deal.target, deal.valuation_date, deal.next_year_end]
+  customer_relationships:
+    cells: [cr.base_year, cr.lost_threshold, cr.attrition_override, cr.sga_not_required]
+    variable: [attrition.names, attrition.revenue]
+  comparables:
+    cells: [ciq.de, ciq.beta]
+    variable: [ciq.peers]
+  wacc:
+    cells: [wacc.rf, wacc.rf_tenor1, wacc.rf_tenor2, wacc.rf_tenor3, wacc.erp, wacc.size_premium,
+            wacc.crp_currency1, wacc.crp_currency2, wacc.irp_currency1, wacc.irp_currency2,
+            wacc.kd_addon, wacc.billing_geo1, wacc.billing_geo2, wacc.csrp, wacc.billing_share1, wacc.billing_share2]
+    fixed: [wacc.geography_table]
+    ranges: [wacc.debt_weights]
+  contributory_assets:
+    fixed: [appendix2.grades]
+    ranges: [ca.workforce_inputs]
+  customer_contracts:
+    cells: [order_book.total]
+    variable: [order_book.table]
+  dcf:
+    cells: [dcf.tax_rate, dcf.irr, dcf.opening_tax_loss]
+    fixed: [dcf.adjustments]
+  consideration_fv:
+    cells: [cfv.other_closing1, cfv.other_closing2, cfv.wc_trueup, cfv.fixed_cost_share, cfv.upfront,
+            cfv.holdback1, cfv.holdback2, cfv.kd_tenor1, cfv.kd_tenor2, cfv.kd_tenor3,
+            cfv.closing_date, cfv.holdback1_date, cfv.holdback2_date, cfv.holdback1_factor, cfv.holdback2_factor,
+            cfv.g1_y1_date, cfv.deferred_date, cfv.g1_y2_date, cfv.g1_y3_date, cfv.g1_catch_up_date,
+            cfv.g2_y1_date, cfv.g2_y2_date, cfv.g2_y3_date, cfv.g2_catch_up_date,
+            cfv.g1_y1_pv, cfv.deferred_pv, cfv.g1_y2_pv, cfv.g1_y3_pv, cfv.g1_catch_up_pv,
+            cfv.g2_y1_pv, cfv.g2_y2_pv, cfv.g2_y3_pv, cfv.g2_catch_up_pv,
+            cfv.period_end1, cfv.period_end2, cfv.period_end3]
+    ranges: [cfv.earnout_targets]
+  data_entry:
+    variable: [fsa_pl.statement, fsa_bs.statement]

@@ -11,17 +11,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from openpyxl import load_workbook
+from ppa.excel import cells as tc
 
 # (sheet, cells) in year order 1, 2, 3.
-_ROWS = {
-    "revenue": ("Operational Leverage", ("F10", "G10", "H10")),
-    "ebitda": ("Operational Leverage", ("F18", "G18", "H18")),
-    "k_revenue": ("Earnout", ("D14", "E14", "F14")),
-    "k_ebitda": ("Earnout", ("D15", "E15", "F15")),
-    "rf": ("Earnout", ("D18", "E18", "F18")),
-    "kd": ("Earnout", ("D12", "E12", "F12")),
-}
-_KD_INPUTS = ("C163", "C164", "C165")
+_ROWS = {key: (tc.sheet(f"{prefix}1"), tuple(tc.cell(f"{prefix}{i}") for i in (1, 2, 3))) for key, prefix in (
+    ("revenue", "cfv.revenue"), ("ebitda", "cfv.ebitda"), ("k_revenue", "earnout.k_revenue"),
+    ("k_ebitda", "earnout.k_ebitda"), ("rf", "earnout.rf"), ("kd", "earnout.kd"))}
+_KD_INPUTS = tuple(tc.cell(f"cfv.kd_tenor{i}") for i in (1, 2, 3))
 
 
 def locate_model(ctx) -> Path | None:
@@ -67,15 +63,18 @@ def read_model(path: Path | None) -> dict:
     wb = load_workbook(path, data_only=True)
     try:
         out = {key: [_num(wb, sheet, cell) for cell in cells] for key, (sheet, cells) in _ROWS.items()}
-        out["pv_fixed"] = _num(wb, "Operational Leverage", "H28")
-        out["pv_ebitda"] = _num(wb, "Operational Leverage", "H29")
-        out["h36"] = _num(wb, "Consideration", "H36")
+        out.update(_totals(wb))
         out["source"] = str(path)
     finally:
         wb.close()
     if all(v is None for v in out["kd"]):
         out["kd"] = _kd_from_inputs(path)
     return out
+
+
+def _totals(wb) -> dict:
+    return {"pv_fixed": _num(wb, *tc.ref("cfv.pv_fixed")), "pv_ebitda": _num(wb, *tc.ref("cfv.pv_ebitda")),
+            "h36": _num(wb, *tc.ref("cfv.total_consideration"))}
 
 
 def _blank() -> dict:
@@ -86,9 +85,7 @@ def _blank() -> dict:
 
 def _from_book(wb) -> dict:
     out = {key: [_num(wb, sheet, cell) for cell in cells] for key, (sheet, cells) in _ROWS.items()}
-    out["pv_fixed"] = _num(wb, "Operational Leverage", "H28")
-    out["pv_ebitda"] = _num(wb, "Operational Leverage", "H29")
-    out["h36"] = _num(wb, "Consideration", "H36")
+    out.update(_totals(wb))
     out["source"] = "assemble"
     return out
 
@@ -114,10 +111,12 @@ def _kd_from_inputs(path: Path) -> list[float | None]:
     wb = load_workbook(path, data_only=False)
     try:
         linked = []
-        for cell, src in zip(("D12", "E12", "F12"), _KD_INPUTS):
-            formula = wb["Earnout"][cell].value if "Earnout" in wb.sheetnames else None
+        kd_sheet, kd_cells = _ROWS["kd"]
+        src_sheet = tc.sheet("cfv.kd_tenor1")
+        for cell, src in zip(kd_cells, _KD_INPUTS):
+            formula = wb[kd_sheet][cell].value if kd_sheet in wb.sheetnames else None
             if isinstance(formula, str) and src in formula.replace("$", ""):
-                linked.append(_num(wb, "Inputs_v2", src))
+                linked.append(_num(wb, src_sheet, src))
             else:
                 linked.append(None)
         return linked

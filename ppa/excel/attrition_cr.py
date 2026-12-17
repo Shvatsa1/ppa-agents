@@ -51,14 +51,25 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter as L
 
 from ppa import config
+from ppa.excel import cells
 
 MODEL_TEMPLATE = config.ROOT / "templates" / "GT_PPA_Model_Template.xlsx"
 SHEET = "Attrition"
-FIRST = 11                                     # first customer row
-T_REF = "Inputs_v2!$C$144"                     # lost / new threshold
-OVERRIDE_REF = "Inputs_v2!$C$145"              # consultant's attrition rate
-BASE_YEAR_CELL = ("Inputs_v2", "C143")
-SGA_CELL = ("Inputs_v2", "C148")
+FIRST = cells.row("attrition.first_customer")  # first customer row
+
+
+def _absolute(name: str) -> str:
+    sheet, a1 = cells.ref(name)
+    col, row = re.fullmatch(r"([A-Z]+)(\d+)", a1).groups()
+    return f"{sheet}!${col}${row}"
+
+
+T_REF = _absolute("cr.lost_threshold")         # lost / new threshold
+OVERRIDE_REF = _absolute("cr.attrition_override")   # consultant's attrition rate
+BASE_YEAR_CELL = cells.ref("cr.base_year")
+SGA_CELL = cells.ref("cr.sga_not_required")
+OVERRIDE_CELLS = tuple(cells.cell(n) for n in ("cr.lost_threshold", "cr.attrition_override", "cr.sga_not_required",
+                                               "cr.new_customer_share", "cr.renewal_probability", "cr.existing_growth"))
 RULES = ("first_drop", "gt_next_year", "template", "gt_top_n")
 TOP_N_DEFAULT = 10
 EXCLUDE_REASONS = ("related_party", "not_a_customer")
@@ -601,7 +612,7 @@ def read_overrides(path: Path) -> dict:
     wb = load_workbook(path)
     if "Inputs_v2" in wb.sheetnames:
         ws = wb["Inputs_v2"]
-        for coord in ("C144", "C145", "C148", "C149", "C150", "C151"):
+        for coord in OVERRIDE_CELLS:
             v = ws[coord].value
             if v is not None and not (isinstance(v, str) and v.startswith("=")):
                 out["inputs"][coord] = v
@@ -920,8 +931,8 @@ def verify_model(path: Path, cr_state: dict, values: dict | None = None) -> dict
     if len(years) >= 2:
         kept, _ = apply_exclusions(wbin.get("customers") or [], cr_state.get("exclusions"))
         n = size_for(len(kept))
-        ov = (cr_state.get("overrides") or {}).get("C145")
-        stats = python_stats(kept, years, float((cr_state.get("overrides") or {}).get("C144") or 0),
+        ov = (cr_state.get("overrides") or {}).get(cells.cell("cr.attrition_override"))
+        stats = python_stats(kept, years, float((cr_state.get("overrides") or {}).get(cells.cell("cr.lost_threshold")) or 0),
                              wbin.get("lost_rule") or "first_drop", float(ov) if isinstance(ov, (int, float)) else None,
                              wbin.get("top_n"))
         diffs = compare_rates(workbook_rates(values, n, len(years)), stats, years)
