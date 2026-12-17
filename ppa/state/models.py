@@ -242,6 +242,7 @@ class Consideration(BaseModel):
 class AgentState(BaseModel):
     status: AgentRunStatus = "not_run"
     last_run: str | None = None
+    started: str | None = None       # when its last run began: with last_run, how long it took
     notes: list[str] = []
     error: str | None = None
 

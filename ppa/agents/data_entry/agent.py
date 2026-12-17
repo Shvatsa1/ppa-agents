@@ -39,6 +39,17 @@ _SCENARIO = re.compile(rf"\b{_SCEN_WORD}\s*[-_ ]?\s*(?:case|scenario)\b|\b(?:cas
                        rf"|^\s*{_SCEN_WORD}\s*$|\(\s*{_SCEN_WORD}\s*(?:case|scenario)?\s*\)", re.I)
 
 
+STATEMENT_KINDS = ("financial_statements", "projections")
+
+
+def _statements(f) -> bool:
+    """Data entry reads the financial statements, historical and projected, and nothing else: an SPA, a contract or
+    a fixed asset register is read by the agent it belongs to. A file kept as client data with no kind recognised
+    yet is still read."""
+    return (f.role == "client_data" and (f.file_kind in STATEMENT_KINDS or f.file_kind is None)
+            and f.kind in ("excel", "csv", "pdf", "word", "html") and not f.superseded_by)
+
+
 def _qid(*parts: str) -> str:
     return "data_entry:" + ":".join(re.sub(r"\s+", "_", p) for p in parts)
 
@@ -109,8 +120,7 @@ class DataEntryAgent(Agent):
     FEW_QUESTIONS = True
 
     def precheck(self, state: DealState) -> str | None:
-        if not any("client_data" in f.uses and f.kind in ("excel", "csv", "pdf", "word", "html")
-                   and not f.superseded_by for f in state.files):
+        if not any(_statements(f) for f in state.files):
             return "Upload at least one client financials file (Excel, CSV, PDF or Word)." + waiting(state)
         return None
 
@@ -129,9 +139,9 @@ class DataEntryAgent(Agent):
         read_files: list[tuple] = []                        # (file, its tables, questions about them)
         self._companies: dict[str, str] = {}                # file -> the company its tables are printed for
         read_ahead([(ctx.inputs.path(f.name), f.original_name) for f in state.files
-                    if "client_data" in f.uses and f.kind == "pdf" and not f.superseded_by])
+                    if _statements(f) and f.kind == "pdf"])
         for f in state.files:
-            if "client_data" not in f.uses or f.kind not in ("excel", "csv", "pdf", "word", "html") or f.superseded_by:
+            if not _statements(f):
                 continue
             try:
                 digest = hashlib.sha256(ctx.inputs.path(f.name).read_bytes()).hexdigest()
@@ -191,7 +201,9 @@ class DataEntryAgent(Agent):
         source_tables = [{"file": t.file, "stored": t.stored, "sheet": t.sheet, "page": t.page, "unit": t.unit,
                           "classification": t.classification, "periods": list(t.periods), "title": t.title,
                           # the printed lines read as rows, so the PDF tab cuts the same lines into columns
-                          "lines": [int(r.key.rsplit("|L", 1)[1]) for r in t.rows] if t.page is not None else []}
+                          # printed lines (L) and transcribed lines of a scanned page (S) are numbered alike
+                          "lines": [int(m.group(1)) for r in t.rows if (m := re.search(r"\|[LS](\d+)$", r.key))]
+                          if t.page is not None else []}
                          for t in tables]
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]

@@ -5,6 +5,7 @@ Agents never touch the current workbook. Their model becomes the new base and ev
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 from openpyxl.utils import get_column_letter
@@ -39,11 +40,32 @@ def open_template(deal) -> None:
         blank = deal.model_copy(deep=True)
         blank.output_workbook = None
         wb = assemble(blank, deals.upload_dir(deal_id), include_attrition=False)
+        from ppa.excel.writer import blank_master
+        blank_master(wb, blank)
         store.write(deal_id, "base_inputs.json", {"sources": {}, "pending": [
             {"sheet": c["sheet"], "cell": c["cell"]} for c in wb.assemble_report.get("pending") or []]})
         wb.save(store.folder(deal_id) / "base.tmp.xlsx")
         (store.folder(deal_id) / "base.tmp.xlsx").replace(store.folder(deal_id) / "base.xlsx")
         forget(deal_id)
+
+
+_early: dict[str, threading.Thread] = {}
+
+
+def open_soon(deal) -> None:
+    """GT's template as the case's workbook as soon as the deal is opened, in the background, so the grid is there
+    before any run. The first run then fills this workbook as it would one it opened itself."""
+    deal_id = deal.deal.id
+    if store.exists(deal_id) or (deal_id in _early and _early[deal_id].is_alive()):
+        return
+
+    def go():
+        try:
+            open_template(deal)
+        except Exception:              # the first run opens it again, and records why it could not
+            pass
+    _early[deal_id] = threading.Thread(target=go, daemon=True, name=f"open-{deal_id}")
+    _early[deal_id].start()
 
 
 def cells_written(deal, agent: str) -> None:

@@ -231,10 +231,14 @@ def sheet_view(path: Path, sheet: str | None, marks: list[Mark] | None = None, f
 def _pdf_lines(path: str, mtime: float, page_no: int) -> tuple[float, float, list[dict]]:
     import pdfplumber
     from ppa.intake.tables import clean_page
+    from ppa.intake.tables import fast_text, page_sort
+    quick = fast_text(Path(path))
     with pdfplumber.open(path) as pdf:
         if not 1 <= page_no <= len(pdf.pages):
             return 1.0, 1.0, []
         page = pdf.pages[page_no - 1]
+        if quick and page_no <= len(quick) and page_sort(quick[page_no - 1]) == "picture":
+            return float(page.width), float(page.height), []      # a scan: the picture is shown, no text lines
         cp = clean_page(page)
         lines = []
         for ln in cp.extract_text_lines(return_chars=True):

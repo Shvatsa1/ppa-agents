@@ -67,10 +67,11 @@ def run_step(state: DealState, agent: Agent, ctx: RunContext, deps: dict[str, se
     reason = blocked_reason(agent, state, deps, by_name)
     if reason:
         st.status, st.notes, st.last_run = "blocked", [reason], now_iso()
+        st.started = st.last_run
         on_event(RunEvent(kind="agent_blocked", agent=name, message=reason), True)
         return StepOutcome("blocked", [reason])
 
-    st.status, st.error = "running", None
+    st.status, st.error, st.started = "running", None, now_iso()
     on_event(RunEvent(kind="agent_start", agent=name), True)
     ctx.log = lambda msg, _n=name: on_event(RunEvent(kind="info", agent=_n, message=msg), False)
     outcome = StepOutcome("done")

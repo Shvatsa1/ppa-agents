@@ -48,7 +48,7 @@ export default function Workbook({ wanted, embedded, first }) {
     catch (e) { if (/reason/i.test(e.message)) setPanel('changes'); setMessage(e.message); }
     setStepping('');
   };
-  const g = () => grid.current, over = data.agents.filter(a => ['done', 'blocked', 'error'].includes(a.status)).length;
+  const g = () => grid.current;
   return <main className={`book-view${embedded ? ' in-page' : ''}`}>
     <div className="toolbar">
       {!embedded && <button className="btn small ghost" aria-pressed={pane} onClick={() => setPane(!pane)}>Needs attention <span className="count">{data.attention.fixes.length + data.questions.length}</span></button>}
@@ -61,7 +61,7 @@ export default function Workbook({ wanted, embedded, first }) {
         <button className="btn small" onClick={() => setPanel('changes')}>Download</button>
         {meta.status !== 'In review' && <button className="btn small primary" disabled={meta.filling || !!stepping} onClick={() => step('send')}>{stepping === 'send' && <span className="spin on" />}Send for review</button>}</>}
     </div>
-    {meta?.filling && <div className="band"><span className="spin on" /><span>Agents are still filling the workbook · {over} of {data.agents.length} done. You can edit it when they finish.</span><span className="sp" /></div>}
+    {meta?.filling && <div className="band"><span className="spin on" /><span>Agents are still filling the workbook. You can edit it when they finish.</span><span className="sp" /></div>}
     {meta?.running && !meta.filling && <div className="band"><span className="spin on" /><span>New client files are being read.</span></div>}
     {meta?.editor && <div className="band warn">Being edited by {meta.editor}. You can view the workbook.</div>}
     {meta?.status === 'In review' && <div className="band"><b>In review</b><span className="sp" /><button className="btn small" disabled={!!stepping} onClick={() => step('return')}>Request changes</button><button className="btn small primary" disabled={!!stepping} onClick={() => step('approve')}>{stepping === 'approve' && <span className="spin on" />}Approve</button></div>}

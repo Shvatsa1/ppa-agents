@@ -190,7 +190,7 @@ def agent_board(state: DealState) -> list[dict]:
             "description": a.description, "stage": stage[name],
             "plain": PLAIN.get(name, (a.description, ""))[0], "reads_plain": PLAIN.get(name, ("", ""))[1],
             "needs": [by_name[u].title for u in sorted(deps[name], key=order.index)],
-            "status": status, "last_run": st.last_run if st else None,
+            "status": status, "last_run": st.last_run if st else None, "started": st.started if st else None,
             "notes": st.notes if st else [], "error": st.error if st else None,
             "open_questions": sum(1 for q in state.questions if q.agent == name and not q.answer),
         })

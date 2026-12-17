@@ -198,6 +198,8 @@ def page(deal_id: str) -> dict:
     state = _load(deal_id)
     from ppa.workbook.session import warm
     warm(deal_id)                       # the Workbook tab is usually next: open the model now
+    from ppa.workbook.update import open_soon
+    open_soon(state)                    # before any run: GT's template, so the grid is never empty
     ctx = workspace_context(state)
     labels = ctx["fsa_labels"]
     deal = state.deal

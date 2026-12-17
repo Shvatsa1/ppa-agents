@@ -77,10 +77,15 @@ def pages_of(path: Path, allow_ocr: bool = True) -> list[tuple[int, str]]:
 
         def read() -> list:
             import pdfplumber
+
+            from ppa.intake.tables import fast_text, page_sort
+            quick = fast_text(path)
             with pdfplumber.open(str(path)) as pdf:
                 out = []
                 for i, page in enumerate(pdf.pages, 1):
-                    out.append([i, page.extract_text() or ""])
+                    # a scanned page has no text to give, and the layout reader took 24 s to find that out
+                    picture = bool(quick) and i <= len(quick) and page_sort(quick[i - 1]) == "picture"
+                    out.append([i, "" if picture else page.extract_text() or ""])
                     page.close()                       # else every parsed page stays in memory
                 return out
         pages = [(int(i), t) for i, t in pdf_cache.cached("text", path, "", (__file__,), read)]

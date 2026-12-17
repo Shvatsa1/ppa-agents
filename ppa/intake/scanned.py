@@ -46,6 +46,10 @@ class ScannedPage(BaseModel):
 
 def picture_pages(path: Path) -> list[int]:
     """1-based numbers of the pages with (almost) no text layer."""
+    from ppa.intake.tables import picture_pages as quick
+    found = quick(path)                     # seconds for a whole document; the layout reader below, minutes
+    if found is not None:
+        return found
     import pdfplumber
     out = []
     with pdfplumber.open(str(path)) as pdf:
@@ -104,11 +108,27 @@ def read(path: Path, display_name: str, llm, agent: str, cwd: Path, pages: list[
     return tables, failed
 
 
-def _table(page: ScannedPage, display_name: str, pno: int) -> SourceTable | None:
-    if page.kind not in ("pnl", "bs", "notes") or not page.columns or not page.lines:
+def page_lines(path: Path, pno: int) -> list[str] | None:
+    """A transcribed page as printed lines, one per line the model read, so line i is 'p<n> line <i>' in sources.
+    Figures stand in the columns of their years, a blank as '-'. None when the page was not transcribed."""
+    try:
+        got = json.loads(_cache(path).read_text(encoding="utf-8")).get(str(pno))
+        page = ScannedPage.model_validate(got) if got else None
+    except (OSError, ValueError):
         return None
-    heads = " ".join(page.columns)
-    part_year = bool(PARTIAL_YEAR.search(f"{page.title} {heads}")) and not ANNUAL_PERIOD.search(page.title)
+    if page is None:
+        return None
+    labels, _ = _labels(page)
+    out = []
+    for ln in page.lines:
+        vals = list(ln.values) + [None] * (len(labels) - len(ln.values))
+        figs = [(v or "-").strip() or "-" for lab, v in zip(labels, vals) if lab]
+        figs = figs if any(f != "-" for f in figs) else []          # a heading: no figures
+        out.append(" ".join([ln.label.strip()] + ([ln.note.strip()] if (ln.note or "").strip() else []) + figs))
+    return out
+
+
+def _labels(page: ScannedPage) -> tuple[list[str | None], dict[str, str]]:
     labels, dated = [], {}
     for col in page.columns:
         p = parse_period(col)
@@ -121,6 +141,15 @@ def _table(page: ScannedPage, display_name: str, pno: int) -> SourceTable | None
         labels.append(lab)
         if lab and iso:
             dated[lab] = iso
+    return labels, dated
+
+
+def _table(page: ScannedPage, display_name: str, pno: int) -> SourceTable | None:
+    if page.kind not in ("pnl", "bs", "notes") or not page.columns or not page.lines:
+        return None
+    heads = " ".join(page.columns)
+    part_year = bool(PARTIAL_YEAR.search(f"{page.title} {heads}")) and not ANNUAL_PERIOD.search(page.title)
+    labels, dated = _labels(page)
     if not any(labels):
         return None
     rows = []

@@ -63,6 +63,8 @@ def _first_build_over(deal_id: str) -> None:
     from ppa.orchestrator import runner
     if not store.building(deal_id):
         return
+    if not (store.read(deal_id, "building.json") or {}).get("path") and not runner.is_running(deal_id):
+        return                       # GT's template only, no agent's work yet: editable, and the first run still fills it
     if runner.is_running(deal_id):
         raise Busy("Agents are still filling the workbook. You can edit it when they finish.")
     (store.folder(deal_id) / "building.json").unlink(missing_ok=True)

@@ -14,7 +14,7 @@ export default function Embedded({ id, first, onCell, onSheet }) {
   }, [api]);
 
   useEffect(() => { refresh(); }, [refresh]);
-  const quick = !!data && (data.running || data.filling);
+  const quick = !!data && (data.running || data.filling || !data.built);   // GT's template is being opened
   useEffect(() => {
     let live = true, timer;
     const tick = async () => { if (!document.hidden) await refresh(); if (live) timer = setTimeout(tick, quick ? 2000 : 15000); };
@@ -42,12 +42,11 @@ export default function Embedded({ id, first, onCell, onSheet }) {
     },
   };
   if (!data) return <div className="empty-state">{error ? <span className="err">{error}</span> : <span className="spin on" />}</div>;
-  const over = data.agents.filter(a => ['done', 'blocked', 'error'].includes(a.status)).length;
   return <Screen.Provider value={screen}>
     {notice && <div className="say" role="status">{notice}</div>}
     {data.built ? <Workbook embedded wanted={cell} first={first} />
-      : <div className="empty-state">{data.running ? <><span className="spin on" /><span>Agents are still filling the workbook · {over} of {data.agents.length} done. You can edit it when they finish.</span></>
-        : null}</div>}
+      : <div className="empty-state">{data.running ? <><span className="spin on" /><span>Agents are still filling the workbook. You can edit it when they finish.</span></>
+        : <span className="spin on" />}</div>}
     {asking && <Ask {...asking} />}
   </Screen.Provider>;
 }

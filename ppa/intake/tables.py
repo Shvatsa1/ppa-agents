@@ -10,6 +10,7 @@ import csv
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
@@ -871,7 +872,65 @@ def _statement_kind(title: str) -> str | None:
 
 def _page_text(page) -> str:
     """Page text without phantom spaces (see clean_page). Line i of this text is 'p<n> line <i+1>' in sources."""
+    if isinstance(page, _Plain):
+        return page.text
     return clean_page(page).extract_text() or ""
+
+
+PICTURE_TEXT = 60          # fewer characters of text than this: the page is a picture (a scan)
+
+
+class _Plain:
+    """A page read without layout: one with no text layer (a scan, read by ppa/intake/scanned.py), or text with no
+    line of figures, which holds no table. Opening such a page with the layout reader costs about a second, and a
+    scanned page drawn as outlines took 24 s; neither gives a table."""
+
+    def __init__(self, text: str):
+        self.text = text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+@lru_cache(maxsize=16)
+def _fast_text(path: str, mtime: float) -> tuple[str, ...] | None:
+    try:
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument(path)
+    except Exception:
+        return None
+    try:
+        out = []
+        for i in range(len(doc)):
+            tp = doc[i].get_textpage()
+            out.append(tp.get_text_range() or "")
+            tp.close()
+        return tuple(out)
+    except Exception:
+        return None
+    finally:
+        doc.close()
+
+
+def fast_text(path: Path) -> tuple[str, ...] | None:
+    """Each page's text, read without layout: a whole document in seconds. It decides which pages the layout
+    reader opens. None when the file cannot be read this way; then every page is opened, as before."""
+    try:
+        return _fast_text(str(path), Path(path).stat().st_mtime)
+    except OSError:
+        return None
+
+
+def page_sort(text: str | None) -> str:
+    """'picture' (no text layer), 'plain' (text, but no line with two figures: no table) or 'full'."""
+    if text is None:
+        return "full"
+    if len(text.strip()) < PICTURE_TEXT:
+        return "picture"
+    return "full" if any(len(_PDF_AMOUNT.findall(ln)) >= 2 for ln in text.splitlines()) else "plain"
+
+
+def picture_pages(path: Path) -> list[int] | None:
+    """1-based numbers of the pages with (almost) no text layer; None when the fast reader cannot open the file."""
+    quick = fast_text(path)
+    return None if quick is None else [i for i, t in enumerate(quick, 1) if page_sort(t) == "picture"]
 
 
 class _FigureColumns:
@@ -974,12 +1033,17 @@ def _spread_halves(page) -> list[tuple[str, Any]]:
     return [("L", left), ("R", right)]
 
 
-def _parts(pdf):
+def _parts(pdf, quick: tuple[str, ...] | None = None):
     """(page number, side, page or half) one at a time. A parsed page is dropped before the next is read: kept
-    to the end, one annual report took 3.9 GB."""
+    to the end, one annual report took 3.9 GB. A page with no table to read (see _Plain) comes as its plain text;
+    a picture as no text at all, so it still counts as a part between the parts around it."""
     for pno, page in enumerate(pdf.pages, 1):
-        for side, half in _spread_halves(page):
-            yield pno, side, half
+        sort = page_sort(quick[pno - 1] if quick and pno <= len(quick) else None)
+        if sort == "full":
+            for side, half in _spread_halves(page):
+                yield pno, side, half
+        else:
+            yield pno, "", _Plain("" if sort == "picture" else quick[pno - 1])
         page.close()
 
 
@@ -1106,7 +1170,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     unread: list[int] = []
     tail_before: list[str] = []                    # the last lines of the page before: what introduces a table
     with pdfplumber.open(str(path)) as pdf:
-        for part_i, (pno, side, page) in enumerate(_parts(pdf)):
+        for part_i, (pno, side, page) in enumerate(_parts(pdf, fast_text(path))):
             pk = f"p{pno}{side}"                         # row keys: unique per half of a spread
             pc = f"p{pno}" + (f" {_SIDE[side]}" if side else "")    # what a reviewer reads: "p1 right line 9"
             lines = _page_text(page).splitlines()
@@ -1189,7 +1253,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             start = 0 if is_notes else header_idx + 1
             last_row_line = None               # line index of the last row read, for wrapped labels
             text_line = None                   # (line index, heading and section before it) of the last text-only line
-            columns_at = None if is_notes or len(labels) < 2 else _FigureColumns(page, lines, len(labels))
+            columns_at = (None if is_notes or len(labels) < 2 or isinstance(page, _Plain)
+                         else _FigureColumns(page, lines, len(labels)))
             for i, line in enumerate(lines[start:], start=start + 1):
                 if _PDF_FOOTER.search(line):
                     closed = True

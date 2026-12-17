@@ -1022,6 +1022,34 @@ def _gap_formula(m: dict, p: str, masters: list[dict], col: str, clients) -> tup
     return text + "-(" + "".join(("-" if s < 0 else "+") + f"{col}{r}" for s, r, _ in rows).lstrip("+") + ")", ""
 
 
+def _master_head(ws, state: DealState, periods: list[str]) -> None:
+    """Master Data's title and column headings: the same before any figure is read and after."""
+    fin = state.financials
+    unit = units.LABELS.get(fin.unit or "", fin.unit or "")
+    ws["A1"] = "Master Data: client line items feeding FSA-PL and FSA -BS"
+    ws["A1"].font = Font(bold=True, size=13)
+    ws["A2"] = f"{state.deal.target or state.deal.name} · figures in {unit} · expenses shown as positive numbers"
+    _issue_notes(ws, state)
+    head = ["#", "Statement", "Client line item", "Heading in client file", "FSA line"] + \
+           [_fy_head(p) for p in periods] + ["Source", "Review", "Level"]
+    for i, h in enumerate(head, 1):
+        c = ws.cell(row=MASTER_FIRST_ROW - 1, column=i, value=h)
+        c.fill, c.font = HEAD_FILL, HEAD_FONT
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+
+def blank_master(wb, state: DealState) -> None:
+    """Master Data laid out before data entry has read anything, so the sheet is in the workbook from the start.
+    Its years come with the figures."""
+    if MASTER_SHEET in wb.sheetnames:
+        return
+    ws = wb.create_sheet(MASTER_SHEET)
+    _master_head(ws, state, [])
+    for col, width in (("A", 6), ("B", 10), ("C", 44), ("D", 30), ("E", 40), ("F", 30), ("G", 40), ("H", 12)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = f"F{MASTER_FIRST_ROW}"
+
+
 def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str], keys: dict[str, str],
                   clients: "client_sheets.ClientBook", trace: list[dict]):
     """Every client line item: statement, label, heading, FSA line (dropdown), figures per period, source,
@@ -1031,19 +1059,8 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
     if name in wb.sheetnames:            # never touch an existing template sheet
         name = f"{MASTER_SHEET} (PPA)"
     ws = wb.create_sheet(name)
-    fin = state.financials
-    unit = units.LABELS.get(fin.unit or "", fin.unit or "")
-    ws["A1"] = "Master Data: client line items feeding FSA-PL and FSA -BS"
-    ws["A1"].font = Font(bold=True, size=13)
-    ws["A2"] = f"{state.deal.target or state.deal.name} · figures in {unit} · expenses shown as positive numbers"
-    _issue_notes(ws, state)
-    head = ["#", "Statement", "Client line item", "Heading in client file", "FSA line"] + \
-           [_fy_head(p) for p in periods] + ["Source", "Review", "Level"]
+    _master_head(ws, state, periods)
     hr = MASTER_FIRST_ROW - 1
-    for i, h in enumerate(head, 1):
-        c = ws.cell(row=hr, column=i, value=h)
-        c.fill, c.font = HEAD_FILL, HEAD_FONT
-        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     grey = Font(color="808080", italic=True)
     flag = PatternFill("solid", fgColor="FFF2CC")
     src_col, rev_col = 6 + len(periods), 7 + len(periods)

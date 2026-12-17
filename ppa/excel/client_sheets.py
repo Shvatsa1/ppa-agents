@@ -259,7 +259,8 @@ class ClientBook:
     def _pdf(self, n: int, f, path: Path, taken: set[str]) -> None:
         read = [t for t in self.state.financials.source_tables if t["stored"] == f.name]
         wanted = sorted({t["page"] for t in read})
-        total, pages = pdf_lines(str(path), path.stat().st_mtime, tuple(wanted))
+        scan = path.with_name(path.name + ".scan.json")
+        total, pages = pdf_lines(str(path), path.stat().st_mtime, tuple(wanted), scan.stat().st_mtime if scan.exists() else 0.0)
         pages = {p: ls for p, ls in pages.items() if any(x.strip() for x in ls)}
         if not pages:
             self.left_out.append((f.original_name, f"{total} page(s)", "No readable text (a scan), so not converted."))
@@ -574,10 +575,23 @@ def _split_line(line: str, years: int, is_row: bool = False) -> tuple[str, list[
 
 
 @lru_cache(maxsize=12)
-def pdf_lines(path: str, mtime: float, wanted: tuple[int, ...]) -> tuple[int, dict[int, list[str]]]:
-    """(page count, page -> printed lines). The same text the table reader saw, so line numbers agree."""
+def pdf_lines(path: str, mtime: float, wanted: tuple[int, ...], scans: float = 0.0) -> tuple[int, dict[int, list[str]]]:
+    """(page count, page -> printed lines). The same text the table reader saw, so line numbers agree: a page
+    without a table as its plain text, a scanned page as the lines the model transcribed (`scans`, the time of that
+    transcription, renews the cache)."""
     import pdfplumber
+
+    from ppa.intake import scanned
+    from ppa.intake.tables import _Plain, fast_text, page_sort
+    quick = fast_text(Path(path))
     with pdfplumber.open(path) as pdf:
         total = len(pdf.pages)
         pages = range(1, total + 1) if total <= ALL_PAGES_UP_TO else wanted
-        return total, {p: _page_text(pdf.pages[p - 1]).splitlines() for p in pages}
+        out = {}
+        for p in pages:
+            sort = page_sort(quick[p - 1] if quick and p <= len(quick) else None)
+            if sort == "picture":
+                out[p] = scanned.page_lines(Path(path), p) or []
+            else:
+                out[p] = _page_text(_Plain(quick[p - 1]) if sort == "plain" else pdf.pages[p - 1]).splitlines()
+        return total, out

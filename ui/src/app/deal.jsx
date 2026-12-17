@@ -1,6 +1,6 @@
 // One deal: its header and actions, the tabs (Documents, Workbook, Agents) and what each shows
 // (was app/templates/workspace.html, partials/dealbar.html, summary.html).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Embedded from '../embed.jsx';
 import { AgentList, AgentPage } from './agents.jsx';
 import SheetPanel from './sheetpanel.jsx';
@@ -8,15 +8,19 @@ import Documents from './documents.jsx';
 import LineMapping from './mapping.jsx';
 import { Icon, Link, act, enc, getJson, openEvidence, post, useDeal } from './util.jsx';
 
-// Agents are how the work is split, not something the user deals with: their pages stay reachable by address
-// (?step=agents) for us, off the tabs.
-const TABS = [['documents', 'Documents', 'file-text'], ['workspace', 'Workbook', 'table-2']];
+// Agents: back on the tabs for now, to see what each agent did and how long it took.
+const TABS = [['documents', 'Documents', 'file-text'], ['workspace', 'Workbook', 'table-2'], ['agents', 'Agents', 'list-checks']];
 
 export default function Deal({ id, query }) {
   const { data: d, error } = useDeal(id);
   const asked = query.get('step') || '';
+  // with no tab named, the tab is chosen once, when the deal opens: an upload or a run must not move the user
+  const opened = useRef('');
+  if (d && !opened.current) opened.current = pickStep(d, asked, query);
+  const named = asked || query.get('fid') || query.get('goto') || query.get('mid');
+  const current = () => (named ? pickStep(d, asked, query) : opened.current);
   useEffect(() => { if (d) document.title = `${d.deal.name} · PPA Workbench`; }, [d]);
-  const fit = !!d && pickStep(d, asked, query) === 'workspace';
+  const fit = !!d && current() === 'workspace';
   useEffect(() => { document.body.classList.toggle('fit', fit); return () => document.body.classList.remove('fit'); }, [fit]);
   // links from elsewhere: ?fid=&period= opens that figure, ?mid= the evidence for one client line
   const fid = query.get('fid'), period = query.get('period'), mid = query.get('mid');
@@ -27,7 +31,7 @@ export default function Deal({ id, query }) {
     if (mid) openEvidence(`/deals/${enc(id)}/evidence/mapping?mid=${enc(mid)}`);
   }, [!!d, fid, period, mid]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="empty-state">{error ? <span>{error}</span> : <Icon name="loader-circle" cls="spin" />}</div>;
-  const step = pickStep(d, asked, query);
+  const step = current();
   return <>
     <section className="deal-hd"><div className="deal-row">
       <div className="deal-id">
@@ -52,8 +56,7 @@ export default function Deal({ id, query }) {
     })}</nav>
 
     {step === 'documents' ? <>
-      <div className="block-hd"><div><h2>Documents</h2></div>
-        {!!d.files.length && <a className="btn" href={`/deals/${enc(id)}/docs`}>Open document viewer</a>}</div>
+      <div className="block-hd"><div><h2>Documents</h2></div></div>
       <Documents d={d} />
     </> : step === 'mapping' ? <>
       <div className="block-hd"><div><h2>Line mapping</h2></div></div>

@@ -3,18 +3,28 @@ import { useEffect, useState } from 'react';
 import AgentPanel, { openCount } from './panel.jsx';
 import { Badge, Icon, Link, enc, getJson, navigate, toast, when } from './util.jsx';
 
+// how long the agent's last run took; while it runs, how long so far
+function took(a, busy) {
+  if (!a.started) return '';
+  const end = busy && a.status === 'running' ? Date.now() : Date.parse(a.last_run || '');
+  const s = Math.round((end - Date.parse(a.started)) / 1000);
+  if (!(s >= 0)) return '';
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
 export function AgentList({ d }) {
   const id = d.deal.id;
   return <>
     <div className="block-hd"><div><h2>Agents</h2></div></div>
     <section className="panel"><table className="tbl agent-list">
-      <thead><tr><th>Agent</th><th>Status</th><th>Last run</th><th className="r">Open</th><th></th></tr></thead>
+      <thead><tr><th>Agent</th><th>Status</th><th>Last run</th><th className="r">Time</th><th className="r">Open</th><th></th></tr></thead>
       <tbody>{d.board.map(a => {
         const busy = d.running && ['queued', 'running'].includes(a.status), k = openCount(d, a), href = `/deals/${enc(id)}?step=agents&agent=${a.name}`;
         return <tr key={a.name} onClick={() => navigate(href)}>
           <td><Link href={href}><strong>{a.title}</strong></Link><small>{a.plain}</small></td>
           <td>{a.status !== 'not_run' && <Badge dot tone={busy ? 'brand' : a.tone}>{busy ? 'Running' : a.status_label}</Badge>}</td>
           <td className="muted">{when(a.last_run)}</td>
+          <td className="r muted">{took(a, busy)}</td>
           <td className="r">{!!k && <Badge tone="amber">{k}</Badge>}</td>
           <td className="r"><Icon name="chevron-right" /></td></tr>;
       })}</tbody>
